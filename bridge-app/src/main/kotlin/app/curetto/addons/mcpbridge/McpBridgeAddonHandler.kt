@@ -29,6 +29,9 @@ class McpBridgeAddonHandler : AddonHandler {
     private var cachedHealth: CachedHealth? = null
     private var healthCacheGeneration: Long = 0L
 
+    @Volatile
+    private var lastKnownSettings: CachedSettings? = null
+
     override fun describe(context: Context, localeTag: String?): AddonDescriptor {
         val localizedContext = AddonLocaleHelper.localizedContext(context, localeTag)
         return AddonDescriptor(
@@ -47,18 +50,30 @@ class McpBridgeAddonHandler : AddonHandler {
         val localizedContext = AddonLocaleHelper.localizedContext(context, localeTag)
         val snapshot = runBounded(PROVIDER_CALL_TIMEOUT_MS) {
             val preferences = BridgePreferences(context)
-            StatusSnapshot(
+            val settings = CachedSettings(
                 port = preferences.currentPort(),
                 token = preferences.ensureBearerToken(),
-                idleTimeoutMinutes = preferences.currentIdleTimeoutMinutes(),
+                idleTimeoutMinutes = preferences.currentIdleTimeoutMinutes()
+            )
+            lastKnownSettings = settings
+            StatusSnapshot(
+                port = settings.port,
+                token = settings.token,
+                idleTimeoutMinutes = settings.idleTimeoutMinutes,
                 health = cachedOrFreshHealth(localizedContext, localeTag)
             )
-        } ?: StatusSnapshot(
-            port = BridgePreferences.DEFAULT_PORT,
-            token = "",
-            idleTimeoutMinutes = BridgePreferences.DEFAULT_IDLE_TIMEOUT_MINUTES,
-            health = BridgeHealth.Error(localizedContext.getString(R.string.health_error_not_ready))
-        )
+        } ?: run {
+            val previous = lastKnownSettings
+            StatusSnapshot(
+                port = previous?.port ?: BridgePreferences.DEFAULT_PORT,
+                token = previous?.token.orEmpty(),
+                idleTimeoutMinutes = previous?.idleTimeoutMinutes
+                    ?: BridgePreferences.DEFAULT_IDLE_TIMEOUT_MINUTES,
+                health = BridgeHealth.Error(
+                    localizedContext.getString(R.string.health_error_not_ready)
+                )
+            )
+        }
         val serviceState = BridgeRuntime.state.value
         val quotaExhausted = AddonRuntimeState.dataSyncQuotaExhausted.value
         val strings = object : BridgeStringProvider {
@@ -246,6 +261,8 @@ class McpBridgeAddonHandler : AddonHandler {
         val health: BridgeHealth,
         val checkedAtMs: Long
     )
+
+    private data class CachedSettings(val port: Int, val token: String, val idleTimeoutMinutes: Int)
 
     private data class StatusSnapshot(
         val port: Int,

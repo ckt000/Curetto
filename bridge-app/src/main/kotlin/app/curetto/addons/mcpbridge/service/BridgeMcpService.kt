@@ -25,6 +25,7 @@ import app.curetto.addons.runtime.AddonHostPreferences
 import app.curetto.addons.runtime.AddonLocaleHelper
 import app.curetto.addons.runtime.AddonRuntimeState
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,8 +55,15 @@ data class BridgeServiceState(
 object BridgeRuntime {
     private val _state = MutableStateFlow(BridgeServiceState())
     val state: StateFlow<BridgeServiceState> = _state.asStateFlow()
+    private val nextGeneration = AtomicLong(0L)
 
-    internal fun onStarted(port: Int, remainingMs: Long) {
+    @Volatile
+    private var activeGeneration = 0L
+
+    internal fun acquireGeneration(): Long = nextGeneration.incrementAndGet()
+
+    internal fun onStarted(generation: Long, port: Int, remainingMs: Long) {
+        activeGeneration = generation
         _state.value = BridgeServiceState(
             isRunning = true,
             port = port,
@@ -64,17 +72,24 @@ object BridgeRuntime {
         )
     }
 
-    internal fun onCountdown(remainingMs: Long) {
+    internal fun onCountdown(generation: Long, remainingMs: Long) {
         _state.update { current ->
-            if (current.isRunning) current.copy(remainingMs = remainingMs) else current
+            if (current.isRunning && activeGeneration == generation) {
+                current.copy(remainingMs = remainingMs)
+            } else {
+                current
+            }
         }
     }
 
-    internal fun onStopped() {
+    internal fun onStopped(generation: Long? = null) {
+        if (generation != null && activeGeneration != generation) return
         _state.update { current -> current.copy(isRunning = false, remainingMs = 0L) }
     }
 
-    internal fun onError(message: String) {
+    internal fun onError(generation: Long, message: String) {
+        if (activeGeneration != 0L && activeGeneration != generation) return
+        activeGeneration = generation
         _state.value = BridgeServiceState(isRunning = false, error = message)
     }
 }
@@ -86,6 +101,7 @@ object BridgeRuntime {
  */
 class BridgeMcpService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val serviceGeneration = BridgeRuntime.acquireGeneration()
     private lateinit var preferences: BridgePreferences
     private lateinit var ipcClient: CurettoIpcClient
 
@@ -119,6 +135,7 @@ class BridgeMcpService : Service() {
                 .filterNotNull()
                 .distinctUntilChanged()
                 .collect { localeTag ->
+                    // Ignore stale DataStore emissions superseded by a newer in-memory update.
                     if (localeTag != AddonHostPreferences.cachedHostLocaleTag()) {
                         return@collect
                     }
@@ -158,7 +175,7 @@ class BridgeMcpService : Service() {
     override fun onTimeout(startId: Int, fgsType: Int) {
         val message = localizedContext().getString(R.string.service_error_timeout)
         AddonRuntimeState.markQuotaExhausted(message)
-        BridgeRuntime.onError(message)
+        BridgeRuntime.onError(serviceGeneration, message)
         stopSelf()
     }
 
@@ -191,7 +208,7 @@ class BridgeMcpService : Service() {
             throw e
         } catch (e: Exception) {
             val fallback = localizedContext().getString(R.string.service_error_start_failed)
-            BridgeRuntime.onError(e.message ?: fallback)
+            BridgeRuntime.onError(serviceGeneration, e.message ?: fallback)
             stopSelf()
         }
     }
@@ -199,7 +216,7 @@ class BridgeMcpService : Service() {
     private fun markActivity() {
         lastActivityElapsedMs = SystemClock.elapsedRealtime()
         if (server != null) {
-            BridgeRuntime.onStarted(activePort, idleTimeoutMs)
+            BridgeRuntime.onStarted(serviceGeneration, activePort, idleTimeoutMs)
         }
     }
 
@@ -208,7 +225,7 @@ class BridgeMcpService : Service() {
             delay(1_000L)
             val elapsed = SystemClock.elapsedRealtime() - lastActivityElapsedMs
             val remaining = (idleTimeoutMs - elapsed).coerceAtLeast(0L)
-            BridgeRuntime.onCountdown(remaining)
+            BridgeRuntime.onCountdown(serviceGeneration, remaining)
             if (remaining <= 0L) {
                 stopSelf()
                 return
@@ -224,16 +241,11 @@ class BridgeMcpService : Service() {
         server = null
         serviceScope.cancel()
         stopForeground(Service.STOP_FOREGROUND_REMOVE)
+        BridgeRuntime.onStopped(serviceGeneration)
         if (serverToStop != null) {
             shutdownExecutor.execute {
-                try {
-                    serverToStop.stop()
-                } finally {
-                    BridgeRuntime.onStopped()
-                }
+                serverToStop.stop()
             }
-        } else {
-            BridgeRuntime.onStopped()
         }
         super.onDestroy()
     }
@@ -319,7 +331,10 @@ class BridgeMcpService : Service() {
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, BridgeMcpService::class.java))
+            val stopped = context.stopService(Intent(context, BridgeMcpService::class.java))
+            if (!stopped) {
+                BridgeRuntime.onStopped()
+            }
         }
 
         fun createNotificationChannel(context: Context, localeTag: String? = null) {

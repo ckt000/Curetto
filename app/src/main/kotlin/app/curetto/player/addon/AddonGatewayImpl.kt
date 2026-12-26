@@ -52,6 +52,9 @@ class AddonGatewayImpl @Inject constructor(
     private val refreshMutex = Mutex()
     private var cacheLoaded = false
     private val lastKnownDescriptors = HashMap<String, List<AddonDescriptor>>()
+
+    @Volatile
+    private var cachedDescriptorsSnapshot: Map<String, List<AddonDescriptor>> = emptyMap()
     private val _addons = MutableStateFlow<List<InstalledAddon>>(emptyList())
 
     override val addons: StateFlow<List<InstalledAddon>> = _addons.asStateFlow()
@@ -131,7 +134,12 @@ class AddonGatewayImpl @Inject constructor(
                 detail = "Add-on package is not signed with the host certificate: $packageName"
             )
         }
-        if (!AddonDiscovery.isDeclaredService(_addons.value, packageName, serviceClassName)) {
+        val declaredInLiveList =
+            AddonDiscovery.isDeclaredService(_addons.value, packageName, serviceClassName)
+        val declaredInCache = cachedDescriptorsSnapshot[packageName].orEmpty().any { descriptor ->
+            descriptor.serviceClassName == serviceClassName
+        }
+        if (!declaredInLiveList && !declaredInCache) {
             return AddonStartResult.Failed(
                 reason = AddonStartFailureReason.INVALID_STATE,
                 detail = "Service is not declared by discovered add-on: $serviceClassName"
@@ -152,6 +160,7 @@ class AddonGatewayImpl @Inject constructor(
         if (cacheLoaded) return
         lastKnownDescriptors.clear()
         lastKnownDescriptors.putAll(descriptorStore.loadAll())
+        cachedDescriptorsSnapshot = lastKnownDescriptors.toMap()
         cacheLoaded = true
     }
 
@@ -237,6 +246,7 @@ class AddonGatewayImpl @Inject constructor(
             }
         }
         lastKnownDescriptors.keys.retainAll(activePackages)
+        cachedDescriptorsSnapshot = lastKnownDescriptors.toMap()
         _addons.value = AddonDiscovery.aggregate(discovered)
     }
 
@@ -399,11 +409,13 @@ class AddonGatewayImpl @Inject constructor(
 
     private suspend fun storeDescriptors(packageName: String, descriptors: List<AddonDescriptor>) {
         lastKnownDescriptors[packageName] = descriptors
+        cachedDescriptorsSnapshot = lastKnownDescriptors.toMap()
         runCatching { descriptorStore.put(packageName, descriptors) }
     }
 
     private suspend fun removeDescriptors(packageName: String) {
         lastKnownDescriptors.remove(packageName)
+        cachedDescriptorsSnapshot = lastKnownDescriptors.toMap()
         runCatching { descriptorStore.remove(packageName) }
     }
 
