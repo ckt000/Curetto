@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
@@ -34,7 +35,9 @@ private val LYRIC_SLOT_GAP = 6.dp
 
 /**
  * Two centered lyric lines: the active line is highlighted and, when [showNextLine] is true, the
- * following line is shown as a faded preview. Tapping a line seeks to it via [onLineClick]. The
+ * following line is shown as a faded preview. When [onLineClick] is provided, tapping a line
+ * invokes it (for example to seek); when it is null, lines do not intercept taps so a parent
+ * container's click action can handle the whole preview. The
  * active line renders its [LrcLine.primaryText], optional [LrcLine.transliterationText]
  * (pronunciation), and optional [LrcLine.secondaryText] (translation) in that order. The preview
  * renders only the next line's primary text, without transliteration or translation.
@@ -54,15 +57,16 @@ private val LYRIC_SLOT_GAP = 6.dp
  * preview and its reserved slot are omitted, and the fixed height shrinks to the active row's
  * three-layer footprint. Within one track, the active row still reserves transliteration or
  * translation slots based on whether any line uses them, so switching to a line such as an
- * instrumental marker does not shift the active row inside the frame. Each row is one line high
- * and long lines scroll horizontally via [MarqueeText] instead of wrapping.
+ * instrumental marker does not shift the active row inside the frame. Each row is one line high;
+ * long text on the active line scrolls horizontally via [MarqueeText], while the non-active next
+ * line stays still and truncates with an ellipsis.
  */
 @Composable
 fun TwoLineLyricsView(
     lines: List<LrcLine>,
     currentTimeMs: Long,
-    onLineClick: (LrcLine) -> Unit,
     modifier: Modifier = Modifier,
+    onLineClick: ((LrcLine) -> Unit)? = null,
     emptyText: String = stringResource(R.string.no_lyrics),
     showNextLine: Boolean = true
 ) {
@@ -135,8 +139,7 @@ fun TwoLineLyricsView(
                     highlighted = true,
                     reserveTransliteration = hasTransliteration,
                     reserveTranslation = hasTranslations,
-                    enabled = true,
-                    onClick = { onLineClick(current) },
+                    onClick = onLineClick?.let { handler -> { handler(current) } },
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (showNextLine) {
@@ -152,8 +155,11 @@ fun TwoLineLyricsView(
                         highlighted = false,
                         reserveTransliteration = false,
                         reserveTranslation = false,
-                        enabled = next != null,
-                        onClick = { next?.let(onLineClick) },
+                        onClick = if (next != null) {
+                            onLineClick?.let { handler -> { handler(next) } }
+                        } else {
+                            null
+                        },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -173,8 +179,7 @@ private fun LyricLine(
     highlighted: Boolean,
     reserveTransliteration: Boolean,
     reserveTranslation: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     val primaryColor = if (highlighted) {
@@ -195,7 +200,11 @@ private fun LyricLine(
     val translation = secondaryText
         ?.takeIf { it.isNotBlank() }
         ?.replace("\n", " / ")
-    val clickableModifier = if (enabled) Modifier.clickable(onClick = onClick) else Modifier
+    val clickableModifier = if (onClick != null) {
+        Modifier.clickable(onClick = onClick)
+    } else {
+        Modifier
+    }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -218,29 +227,56 @@ private fun LyricLine(
             verticalArrangement = Arrangement.Top
         ) {
             if (primary != null) {
-                MarqueeText(
+                LyricText(
                     text = primary,
                     style = style,
-                    color = primaryColor
+                    color = primaryColor,
+                    marquee = highlighted
                 )
             }
             if (reserveTransliteration && transliteration != null) {
                 Spacer(modifier = Modifier.height(LYRIC_TRANSLATION_SPACING))
-                MarqueeText(
+                LyricText(
                     text = transliteration,
                     style = transliterationStyle,
-                    color = transliterationColor
+                    color = transliterationColor,
+                    marquee = highlighted
                 )
             }
             if (reserveTranslation && translation != null) {
                 Spacer(modifier = Modifier.height(LYRIC_TRANSLATION_SPACING))
-                MarqueeText(
+                LyricText(
                     text = translation,
                     style = translationStyle,
-                    color = translationColor
+                    color = translationColor,
+                    marquee = highlighted
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun LyricText(text: String, style: TextStyle, color: Color, marquee: Boolean) {
+    if (marquee) {
+        MarqueeText(
+            text = text,
+            style = style,
+            color = color
+        )
+    } else {
+        Text(
+            text = text,
+            style = style,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .fixedLineHeightSlot(style)
+        )
     }
 }
 

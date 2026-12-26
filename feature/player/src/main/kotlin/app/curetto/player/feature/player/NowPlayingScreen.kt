@@ -319,7 +319,6 @@ private fun NowPlayingContent(
                             onExpandLyrics = { isLyricsExpanded = true },
                             onOpenTrackDetail = onOpenTrackDetail,
                             onTogglePlayPause = onTogglePlayPause,
-                            onSeek = onSeek,
                             onDragUpdate = onDragUpdate,
                             onSeekToFraction = onSeekToFraction,
                             onSkipNext = onSkipNext,
@@ -421,7 +420,6 @@ private fun NowPlayingContent(
                                 shownFraction = shownFraction,
                                 onOpenTrackDetail = onOpenTrackDetail,
                                 onExpandLyrics = { isLyricsExpanded = true },
-                                onSeek = onSeek,
                                 onDragUpdate = onDragUpdate,
                                 onSeekToFraction = onSeekToFraction,
                                 onTogglePlayPause = onTogglePlayPause,
@@ -621,7 +619,6 @@ private fun ExpandedNowPlayingLayout(
     onExpandLyrics: () -> Unit,
     onOpenTrackDetail: () -> Unit,
     onTogglePlayPause: () -> Unit,
-    onSeek: (Long) -> Unit,
     onDragUpdate: (Float?) -> Unit,
     onSeekToFraction: (Float) -> Unit,
     onSkipNext: () -> Unit,
@@ -694,7 +691,6 @@ private fun ExpandedNowPlayingLayout(
                     shownFraction = shownFraction,
                     onOpenTrackDetail = onOpenTrackDetail,
                     onExpandLyrics = onExpandLyrics,
-                    onSeek = onSeek,
                     onDragUpdate = onDragUpdate,
                     onSeekToFraction = onSeekToFraction,
                     onTogglePlayPause = onTogglePlayPause,
@@ -722,7 +718,6 @@ private fun TrackMetadataAndControls(
     shownFraction: Float,
     onOpenTrackDetail: () -> Unit,
     onExpandLyrics: () -> Unit,
-    onSeek: (Long) -> Unit,
     onDragUpdate: (Float?) -> Unit,
     onSeekToFraction: (Float) -> Unit,
     onTogglePlayPause: () -> Unit,
@@ -897,7 +892,6 @@ private fun TrackMetadataAndControls(
         TwoLineLyricsView(
             lines = lyrics,
             currentTimeMs = shownPositionMs,
-            onLineClick = { line -> onSeek(line.startTimeMs) },
             modifier = Modifier.fillMaxWidth(),
             showNextLine = !compact
         )
