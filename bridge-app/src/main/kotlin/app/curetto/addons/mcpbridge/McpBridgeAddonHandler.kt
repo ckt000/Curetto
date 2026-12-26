@@ -29,7 +29,7 @@ class McpBridgeAddonHandler : AddonHandler {
     private var cachedHealth: CachedHealth? = null
     private var healthCacheGeneration: Long = 0L
 
-    @Volatile
+    private val settingsCacheLock = Any()
     private var lastKnownSettings: CachedSettings? = null
 
     override fun describe(context: Context, localeTag: String?): AddonDescriptor {
@@ -55,17 +55,17 @@ class McpBridgeAddonHandler : AddonHandler {
                 token = preferences.ensureBearerToken(),
                 idleTimeoutMinutes = preferences.currentIdleTimeoutMinutes()
             )
-            lastKnownSettings = settings
+            synchronized(settingsCacheLock) {
+                lastKnownSettings = settings
+            }
             StatusSnapshot(
                 settings = settings,
                 health = cachedOrFreshHealth(localizedContext, localeTag)
             )
         } ?: run {
-            val previous = lastKnownSettings ?: CachedSettings(
-                port = BridgePreferences.DEFAULT_PORT,
-                token = "",
-                idleTimeoutMinutes = BridgePreferences.DEFAULT_IDLE_TIMEOUT_MINUTES
-            )
+            val previous = synchronized(settingsCacheLock) {
+                lastKnownSettings ?: defaultSettings()
+            }
             StatusSnapshot(
                 settings = previous,
                 health = BridgeHealth.Error(
@@ -160,7 +160,7 @@ class McpBridgeAddonHandler : AddonHandler {
                         true
                     } == true
                     if (saved) {
-                        lastKnownSettings = lastKnownSettings?.copy(port = port)
+                        updateCachedSettings { it.copy(port = port) }
                         AddonActionResponse(success = true)
                     } else {
                         AddonActionResponse(
@@ -183,7 +183,7 @@ class McpBridgeAddonHandler : AddonHandler {
                         true
                     } == true
                     if (saved) {
-                        lastKnownSettings = lastKnownSettings?.copy(idleTimeoutMinutes = minutes)
+                        updateCachedSettings { it.copy(idleTimeoutMinutes = minutes) }
                         AddonActionResponse(success = true)
                     } else {
                         AddonActionResponse(
@@ -203,7 +203,7 @@ class McpBridgeAddonHandler : AddonHandler {
                         message = localizedContext.getString(R.string.health_error_not_ready)
                     )
                 }
-                lastKnownSettings = lastKnownSettings?.copy(token = newToken)
+                updateCachedSettings { it.copy(token = newToken) }
                 stop(context)
                 AddonActionResponse(
                     success = true,
@@ -262,6 +262,18 @@ class McpBridgeAddonHandler : AddonHandler {
         val localeTag: String?,
         val health: BridgeHealth,
         val checkedAtMs: Long
+    )
+
+    private fun updateCachedSettings(transform: (CachedSettings) -> CachedSettings) {
+        synchronized(settingsCacheLock) {
+            lastKnownSettings = transform(lastKnownSettings ?: defaultSettings())
+        }
+    }
+
+    private fun defaultSettings(): CachedSettings = CachedSettings(
+        port = BridgePreferences.DEFAULT_PORT,
+        token = "",
+        idleTimeoutMinutes = BridgePreferences.DEFAULT_IDLE_TIMEOUT_MINUTES
     )
 
     private data class CachedSettings(val port: Int, val token: String, val idleTimeoutMinutes: Int)
