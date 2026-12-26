@@ -1,6 +1,5 @@
 package app.curetto.player.core.designsystem.component
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,12 +34,11 @@ private val LYRIC_SLOT_GAP = 6.dp
 
 /**
  * Two centered lyric lines: the active line is highlighted and, when [showNextLine] is true, the
- * following line is shown as a faded preview. When [onLineClick] is provided, tapping a line
- * invokes it (for example to seek); when it is null, lines do not intercept taps so a parent
- * container's click action can handle the whole preview. The
- * active line renders its [LrcLine.primaryText], optional [LrcLine.transliterationText]
- * (pronunciation), and optional [LrcLine.secondaryText] (translation) in that order. The preview
- * renders only the next line's primary text, without transliteration or translation.
+ * following line is shown as a faded preview. The view does not handle taps itself, so a parent
+ * container's click action can treat the whole preview as one target. The active line renders
+ * its [LrcLine.primaryText], optional [LrcLine.transliterationText] (pronunciation), and
+ * optional [LrcLine.secondaryText] (translation) in that order. The preview renders only the
+ * next line's primary text, without transliteration or translation.
  *
  * The view keeps one fixed outer height across tracks and lyric shapes: empty lyrics, one-line
  * LRC, two-line LRC, and three-line TTML all occupy the same frame, whether or not the song has
@@ -66,7 +64,6 @@ fun TwoLineLyricsView(
     lines: List<LrcLine>,
     currentTimeMs: Long,
     modifier: Modifier = Modifier,
-    onLineClick: ((LrcLine) -> Unit)? = null,
     emptyText: String = stringResource(R.string.no_lyrics),
     showNextLine: Boolean = true
 ) {
@@ -139,7 +136,6 @@ fun TwoLineLyricsView(
                     highlighted = true,
                     reserveTransliteration = hasTransliteration,
                     reserveTranslation = hasTranslations,
-                    onClick = onLineClick?.let { handler -> { handler(current) } },
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (showNextLine) {
@@ -155,11 +151,6 @@ fun TwoLineLyricsView(
                         highlighted = false,
                         reserveTransliteration = false,
                         reserveTranslation = false,
-                        onClick = if (next != null) {
-                            onLineClick?.let { handler -> { handler(next) } }
-                        } else {
-                            null
-                        },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -179,7 +170,6 @@ private fun LyricLine(
     highlighted: Boolean,
     reserveTransliteration: Boolean,
     reserveTranslation: Boolean,
-    onClick: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     val primaryColor = if (highlighted) {
@@ -200,15 +190,9 @@ private fun LyricLine(
     val translation = secondaryText
         ?.takeIf { it.isNotBlank() }
         ?.replace("\n", " / ")
-    val clickableModifier = if (onClick != null) {
-        Modifier.clickable(onClick = onClick)
-    } else {
-        Modifier
-    }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
-            .then(clickableModifier)
     ) {
         LyricSlotSizer(
             style = style,
