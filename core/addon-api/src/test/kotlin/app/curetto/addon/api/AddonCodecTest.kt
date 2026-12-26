@@ -68,12 +68,13 @@ class AddonCodecTest {
                                 text = "Quota is low",
                                 tone = AddonTone.WARNING,
                                 actionLabel = "Reset",
-                                actionId = "reset_quota",
-                                effect = LaunchAddonPermissionActivity(
-                                    activityClassName = "app.curetto.addon.PermissionActivity",
-                                    requestNotifications = true,
-                                    resetQuota = true,
-                                    requestIgnoreBatteryOptimizations = true
+                                trigger = EffectTrigger(
+                                    LaunchAddonPermissionActivity(
+                                        activityClassName = "app.curetto.addon.PermissionActivity",
+                                        requestNotifications = true,
+                                        resetQuota = true,
+                                        requestIgnoreBatteryOptimizations = true
+                                    )
                                 ),
                                 testTag = "quota_banner"
                             ),
@@ -220,11 +221,20 @@ class AddonCodecTest {
         )
 
         val buttonJson =
-            """{"type":"action_button","label":"Go","actionId":"go","primary":false}"""
+            """{"type":"action_button","label":"Go",""" +
+                """"trigger":{"type":"action","actionId":"go"},"primary":false}"""
         assertEquals(
-            ActionButton(label = "Go", actionId = "go", primary = false),
+            ActionButton(label = "Go", trigger = ActionTrigger(actionId = "go"), primary = false),
             AddonCodec.decode<AddonUiElement>(buttonJson)
         )
+
+        val effectButton = ActionButton(
+            label = "Open",
+            trigger = EffectTrigger(OpenAppDetails),
+            primary = true
+        )
+        val encodedEffectButton = AddonCodec.encode<AddonUiElement>(effectButton)
+        assertEquals(effectButton, AddonCodec.decode<AddonUiElement>(encodedEffectButton))
     }
 
     @Test
@@ -254,7 +264,12 @@ class AddonCodecTest {
 
     @Test
     fun isCompatibleEnforcesHostAndAddonApiVersions() {
-        val baseline = AddonDescriptor(addonId = "baseline")
+        assertEquals(1, AddonContract.ADDON_API_VERSION)
+        val baseline = AddonDescriptor(
+            addonId = "baseline",
+            apiVersion = 1,
+            minHostApiVersion = 1
+        )
         assertTrue(AddonCodec.isCompatible(hostApiVersion = 1, descriptor = baseline))
         assertTrue(AddonCodec.isCompatible(hostApiVersion = 2, descriptor = baseline))
 

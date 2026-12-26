@@ -8,12 +8,12 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.net.Uri
 import android.os.IBinder
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.net.toUri
 import app.curetto.addon.api.AddonContract
 import app.curetto.addons.R
 import app.curetto.addons.mcpbridge.McpBridgeAddonHandler
@@ -24,6 +24,7 @@ import app.curetto.addons.mcpbridge.mcp.McpDispatcher
 import app.curetto.addons.runtime.AddonHostPreferences
 import app.curetto.addons.runtime.AddonLocaleHelper
 import app.curetto.addons.runtime.AddonRuntimeState
+import java.util.concurrent.Executors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -114,7 +115,7 @@ class BridgeMcpService : Service() {
         activeLocaleTag = AddonHostPreferences.cachedHostLocaleTag()
         createNotificationChannel(this, activeLocaleTag)
         localeJob = serviceScope.launch {
-            AddonHostPreferences(applicationContext).hostLocaleTag
+            AddonHostPreferences.hostLocaleTagFlow(applicationContext)
                 .filterNotNull()
                 .distinctUntilChanged()
                 .collect { localeTag ->
@@ -219,11 +220,21 @@ class BridgeMcpService : Service() {
         idleJob?.cancel()
         startJob?.cancel()
         localeJob?.cancel()
-        server?.stop()
+        val serverToStop = server
         server = null
         serviceScope.cancel()
-        BridgeRuntime.onStopped()
         stopForeground(Service.STOP_FOREGROUND_REMOVE)
+        if (serverToStop != null) {
+            shutdownExecutor.execute {
+                try {
+                    serverToStop.stop()
+                } finally {
+                    BridgeRuntime.onStopped()
+                }
+            }
+        } else {
+            BridgeRuntime.onStopped()
+        }
         super.onDestroy()
     }
 
@@ -264,7 +275,7 @@ class BridgeMcpService : Service() {
         } else {
             Intent(
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.parse("package:$packageName")
+                "package:$packageName".toUri()
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         val openPendingIntent = PendingIntent.getActivity(
@@ -303,10 +314,12 @@ class BridgeMcpService : Service() {
         private const val CHANNEL_ID = "curetto_bridge_mcp"
         private const val STOP_REQUEST_CODE = 1
         private const val OPEN_REQUEST_CODE = 2
+        private val shutdownExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "curetto-bridge-shutdown").apply { isDaemon = true }
+        }
 
         fun stop(context: Context) {
             context.stopService(Intent(context, BridgeMcpService::class.java))
-            BridgeRuntime.onStopped()
         }
 
         fun createNotificationChannel(context: Context, localeTag: String? = null) {

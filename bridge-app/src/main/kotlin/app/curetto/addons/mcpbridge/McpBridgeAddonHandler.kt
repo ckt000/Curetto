@@ -20,6 +20,7 @@ import app.curetto.addons.runtime.AddonLocaleHelper
 import app.curetto.addons.runtime.AddonRuntimeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Headless add-on handler for the local MCP bridge. */
 class McpBridgeAddonHandler : AddonHandler {
@@ -44,7 +45,7 @@ class McpBridgeAddonHandler : AddonHandler {
 
     override fun status(context: Context, localeTag: String?): AddonStatus {
         val localizedContext = AddonLocaleHelper.localizedContext(context, localeTag)
-        val snapshot = runBlocking(Dispatchers.IO) {
+        val snapshot = runBounded(PROVIDER_CALL_TIMEOUT_MS) {
             val preferences = BridgePreferences(context)
             StatusSnapshot(
                 port = preferences.currentPort(),
@@ -52,16 +53,14 @@ class McpBridgeAddonHandler : AddonHandler {
                 idleTimeoutMinutes = preferences.currentIdleTimeoutMinutes(),
                 health = cachedOrFreshHealth(localizedContext, localeTag)
             )
-        }
-        val port = snapshot.port
-        val token = snapshot.token
-        val idleTimeout = snapshot.idleTimeoutMinutes
+        } ?: StatusSnapshot(
+            port = BridgePreferences.DEFAULT_PORT,
+            token = "",
+            idleTimeoutMinutes = BridgePreferences.DEFAULT_IDLE_TIMEOUT_MINUTES,
+            health = BridgeHealth.Error(localizedContext.getString(R.string.health_error_not_ready))
+        )
         val serviceState = BridgeRuntime.state.value
-        val health = snapshot.health
-        val ignoringBattery = isIgnoringBatteryOptimizations(context)
-        val notificationsGranted = hasNotificationPermission(context)
         val quotaExhausted = AddonRuntimeState.dataSyncQuotaExhausted.value
-        val logs = McpLogBus.entries.value
         val strings = object : BridgeStringProvider {
             override fun get(id: Int, vararg args: Any): String = if (args.isEmpty()) {
                 localizedContext.getString(id)
@@ -71,19 +70,21 @@ class McpBridgeAddonHandler : AddonHandler {
         }
         val schema = BridgeUiSchema.build(
             strings = strings,
-            health = health,
-            ignoringBatteryOptimization = ignoringBattery,
-            notificationsGranted = notificationsGranted,
-            quotaExhausted = quotaExhausted,
-            isRunning = serviceState.isRunning,
-            port = if (serviceState.isRunning) serviceState.port else port,
-            error = serviceState.error,
-            idleTimeoutMinutes = idleTimeout,
-            token = token,
-            logs = logs,
-            buildShortHash = BuildConfig.GIT_SHORT_HASH,
-            buildCommitTime = BuildConfig.GIT_COMMIT_TIME,
-            buildTime = BuildConfig.BUILD_TIME
+            state = BridgeUiState(
+                health = snapshot.health,
+                ignoringBatteryOptimization = isIgnoringBatteryOptimizations(context),
+                notificationsGranted = hasNotificationPermission(context),
+                quotaExhausted = quotaExhausted,
+                isRunning = serviceState.isRunning,
+                port = if (serviceState.isRunning) serviceState.port else snapshot.port,
+                error = serviceState.error,
+                idleTimeoutMinutes = snapshot.idleTimeoutMinutes,
+                token = snapshot.token,
+                logs = McpLogBus.entries.value,
+                buildShortHash = BuildConfig.GIT_SHORT_HASH,
+                buildCommitTime = BuildConfig.GIT_COMMIT_TIME,
+                buildTime = BuildConfig.BUILD_TIME
+            )
         )
         val statusLabel = if (serviceState.isRunning) {
             localizedContext.getString(R.string.service_running, serviceState.port)
@@ -139,8 +140,18 @@ class McpBridgeAddonHandler : AddonHandler {
                         message = localizedContext.getString(R.string.port_dialog_error)
                     )
                 } else {
-                    runBlocking(Dispatchers.IO) { BridgePreferences(context).setPort(port) }
-                    AddonActionResponse(success = true)
+                    val saved = runBounded(PROVIDER_CALL_TIMEOUT_MS) {
+                        BridgePreferences(context).setPort(port)
+                        true
+                    } == true
+                    if (saved) {
+                        AddonActionResponse(success = true)
+                    } else {
+                        AddonActionResponse(
+                            success = false,
+                            message = localizedContext.getString(R.string.health_error_not_ready)
+                        )
+                    }
                 }
             }
             ACTION_SET_IDLE_TIMEOUT -> {
@@ -151,14 +162,31 @@ class McpBridgeAddonHandler : AddonHandler {
                         message = localizedContext.getString(R.string.idle_timeout_error)
                     )
                 } else {
-                    runBlocking(Dispatchers.IO) {
+                    val saved = runBounded(PROVIDER_CALL_TIMEOUT_MS) {
                         BridgePreferences(context).setIdleTimeoutMinutes(minutes)
+                        true
+                    } == true
+                    if (saved) {
+                        AddonActionResponse(success = true)
+                    } else {
+                        AddonActionResponse(
+                            success = false,
+                            message = localizedContext.getString(R.string.health_error_not_ready)
+                        )
                     }
-                    AddonActionResponse(success = true)
                 }
             }
             ACTION_RESET_TOKEN -> {
-                runBlocking(Dispatchers.IO) { BridgePreferences(context).resetBearerToken() }
+                val reset = runBounded(PROVIDER_CALL_TIMEOUT_MS) {
+                    BridgePreferences(context).resetBearerToken()
+                    true
+                } == true
+                if (!reset) {
+                    return AddonActionResponse(
+                        success = false,
+                        message = localizedContext.getString(R.string.health_error_not_ready)
+                    )
+                }
                 stop(context)
                 AddonActionResponse(
                     success = true,
@@ -181,6 +209,11 @@ class McpBridgeAddonHandler : AddonHandler {
     override fun stop(context: Context) {
         BridgeMcpService.stop(context)
     }
+
+    private fun <T> runBounded(timeoutMs: Long, block: suspend () -> T): T? =
+        runBlocking(Dispatchers.IO) {
+            withTimeoutOrNull(timeoutMs) { block() }
+        }
 
     private fun cachedOrFreshHealth(localizedContext: Context, localeTag: String?): BridgeHealth {
         val now = SystemClock.elapsedRealtime()
@@ -223,6 +256,7 @@ class McpBridgeAddonHandler : AddonHandler {
 
     companion object {
         private const val HEALTH_CACHE_TTL_MS = 3_000L
+        private const val PROVIDER_CALL_TIMEOUT_MS = 8_000L
         const val ADDON_ID = "mcp_bridge"
         const val SERVICE_CLASS_NAME = "app.curetto.addons.mcpbridge.service.BridgeMcpService"
         const val PERMISSION_ACTIVITY_CLASS_NAME =

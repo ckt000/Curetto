@@ -490,6 +490,38 @@ class McpDispatcherTest {
     }
 
     @Test
+    fun rejectsQuotedPrimitivesForIntegerAndBooleanArguments() {
+        val quotedLimit = callTool(
+            id = 1,
+            name = "get_missing_sort_keys",
+            arguments = """{"limit":"50"}"""
+        )
+        assertEquals(-32602, errorCode(quotedLimit))
+
+        val quotedBoolean = callTool(
+            id = 2,
+            name = "get_missing_sort_keys",
+            arguments = """{"includeAlreadySorted":"true"}"""
+        )
+        assertEquals(-32602, errorCode(quotedBoolean))
+
+        val quotedTopLimit = callTool(
+            id = 3,
+            name = "get_playback_stats",
+            arguments = """{"startDate":"2026-12-01","endDate":"2026-12-19","topLimit":"10"}"""
+        )
+        assertEquals(-32602, errorCode(quotedTopLimit))
+
+        val quotedDaily = callTool(
+            id = 4,
+            name = "get_playback_stats",
+            arguments = """{"startDate":"2026-12-01","endDate":"2026-12-19",""" +
+                """"includeDaily":"true"}"""
+        )
+        assertEquals(-32602, errorCode(quotedDaily))
+    }
+
+    @Test
     fun searchTracksRequiresQuery() {
         val response = callTool(
             id = 1,

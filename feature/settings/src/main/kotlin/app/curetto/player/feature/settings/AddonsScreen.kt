@@ -1,6 +1,5 @@
 package app.curetto.player.feature.settings
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -135,9 +134,9 @@ private fun AddonRow(addon: InstalledAddon, onOpen: () -> Unit) {
     val forceStopped = addon.isForceStopped || !addon.isAvailable
     val quotaExhausted = status?.quotaExhausted == true
     Card(
+        onClick = onOpen,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onOpen)
             .testTag("addon_row_${addon.packageName}_${addon.addonId}")
     ) {
         Row(

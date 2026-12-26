@@ -3,6 +3,7 @@ package app.curetto.player.core.scanner
 import app.curetto.player.core.model.LrcLine
 import app.curetto.player.core.model.LyricsInfo
 import app.curetto.player.core.model.LyricsSource
+import java.util.Locale
 
 data class ResolvedLyrics(val lines: List<LrcLine>, val info: LyricsInfo)
 
@@ -22,19 +23,24 @@ object LyricsResolver {
     fun resolve(
         externalLrcUri: String?,
         embeddedLyrics: String?,
-        readExternalBytes: (String) -> ByteArray?
+        readExternalBytes: (String) -> ByteArray?,
+        preferredLocale: Locale = Locale.getDefault()
     ): ResolvedLyrics {
         val externalUri = externalLrcUri?.takeIf { it.isNotBlank() }
         val hasExternalLrc = externalUri != null
         val external = if (externalUri != null) {
             val bytes = readExternalBytes(externalUri)
-            if (bytes != null && bytes.isNotEmpty()) parseExternal(bytes) else null
+            if (bytes != null && bytes.isNotEmpty()) {
+                parseExternal(bytes, preferredLocale)
+            } else {
+                null
+            }
         } else {
             null
         }
         val embedded = embeddedLyrics
             ?.takeIf { it.isNotBlank() }
-            ?.let { parseEmbedded(it) }
+            ?.let { parseEmbedded(it, preferredLocale) }
             ?.takeIf { it.isNotEmpty() }
         val lines = external?.lines ?: embedded.orEmpty()
         val source = when {
@@ -52,17 +58,21 @@ object LyricsResolver {
         )
     }
 
-    private fun parseExternal(bytes: ByteArray): ParsedLyrics? =
+    private fun parseExternal(bytes: ByteArray, preferredLocale: Locale): ParsedLyrics? =
         if (TtmlParser.looksLikeTtml(bytes)) {
-            val lines = TtmlParser.parse(bytes)
+            val lines = TtmlParser.parse(bytes, preferredLocale)
             if (lines.isEmpty()) null else ParsedLyrics(lines, LyricsSource.EXTERNAL_TTML)
         } else {
             val lines = LrcParser.parse(bytes)
             if (lines.isEmpty()) null else ParsedLyrics(lines, LyricsSource.EXTERNAL_LRC)
         }
 
-    private fun parseEmbedded(text: String): List<LrcLine> =
-        if (TtmlParser.looksLikeTtml(text)) TtmlParser.parse(text) else LrcParser.parse(text)
+    private fun parseEmbedded(text: String, preferredLocale: Locale): List<LrcLine> =
+        if (TtmlParser.looksLikeTtml(text)) {
+            TtmlParser.parse(text, preferredLocale)
+        } else {
+            LrcParser.parse(text)
+        }
 
     private data class ParsedLyrics(val lines: List<LrcLine>, val source: LyricsSource)
 }

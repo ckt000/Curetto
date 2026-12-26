@@ -11,17 +11,20 @@ import app.curetto.player.core.model.AddonGateway
 import app.curetto.player.core.model.AddonStartFailureReason
 import app.curetto.player.core.model.AddonStartResult
 import app.curetto.player.core.model.InstalledAddon
+import app.curetto.player.feature.settings.navigation.AddonDetailKey
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedFactory
+import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
-import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -33,9 +36,11 @@ sealed interface AddonDetailEvent {
         AddonDetailEvent
 }
 
-@HiltViewModel
-class AddonDetailViewModel @Inject constructor(private val addonGateway: AddonGateway) :
-    ViewModel() {
+@HiltViewModel(assistedFactory = AddonDetailViewModel.Factory::class)
+class AddonDetailViewModel @AssistedInject constructor(
+    @Assisted val key: AddonDetailKey,
+    private val addonGateway: AddonGateway
+) : ViewModel() {
 
     private val _addon = MutableStateFlow<InstalledAddon?>(null)
     val addon: StateFlow<InstalledAddon?> = _addon.asStateFlow()
@@ -46,36 +51,22 @@ class AddonDetailViewModel @Inject constructor(private val addonGateway: AddonGa
     private val _remainingMs = MutableStateFlow<Long?>(null)
     val remainingMs: StateFlow<Long?> = _remainingMs.asStateFlow()
 
-    private val _events = MutableSharedFlow<AddonDetailEvent>(extraBufferCapacity = 16)
-    val events: SharedFlow<AddonDetailEvent> = _events.asSharedFlow()
+    private val _isActionInFlight = MutableStateFlow(false)
+    val isActionInFlight: StateFlow<Boolean> = _isActionInFlight.asStateFlow()
 
-    private var packageName: String? = null
-    private var addonId: String? = null
-    private var addonsJob: Job? = null
+    private val _events = Channel<AddonDetailEvent>(Channel.BUFFERED)
+    val events: Flow<AddonDetailEvent> = _events.receiveAsFlow()
+
     private var refreshJob: Job? = null
     private var tickerJob: Job? = null
     private var startServiceJob: Job? = null
     private var resumed: Boolean = false
 
-    /** Binds this view model to one add-on; repeated calls with the same key are ignored. */
-    fun bind(packageName: String, addonId: String) {
-        if (this.packageName == packageName && this.addonId == addonId) return
-        this.packageName = packageName
-        this.addonId = addonId
-        addonsJob?.cancel()
-        refreshJob?.cancel()
-        refreshJob = null
-        tickerJob?.cancel()
-        tickerJob = null
-        startServiceJob?.cancel()
-        startServiceJob = null
-        _addon.value = null
-        _status.value = null
-        _remainingMs.value = null
-        addonsJob = viewModelScope.launch {
+    init {
+        viewModelScope.launch {
             addonGateway.addons.collect { addons ->
                 val match = addons.firstOrNull { addon ->
-                    addon.packageName == packageName && addon.addonId == addonId
+                    addon.packageName == key.packageName && addon.addonId == key.addonId
                 }
                 _addon.value = match
                 val addonStatus = match?.status
@@ -100,7 +91,6 @@ class AddonDetailViewModel @Inject constructor(private val addonGateway: AddonGa
     }
 
     fun refresh() {
-        if (packageName == null || addonId == null) return
         if (refreshJob?.isActive == true) return
         refreshJob = viewModelScope.launch {
             try {
@@ -115,44 +105,71 @@ class AddonDetailViewModel @Inject constructor(private val addonGateway: AddonGa
     }
 
     fun performAction(actionId: String, input: String? = null) {
-        val pkg = packageName ?: return
-        val id = addonId ?: return
+        if (_isActionInFlight.value) return
+        _isActionInFlight.value = true
         viewModelScope.launch {
-            addonGateway.performAction(pkg, id, actionId, input)
-                .onSuccess { response ->
-                    val message = response.message
-                    if (message != null) {
-                        _events.emit(
-                            AddonDetailEvent.Effect(
-                                ShowMessage(message = message, isError = !response.success)
+            try {
+                addonGateway.performAction(key.packageName, key.addonId, actionId, input)
+                    .onSuccess { response ->
+                        val message = response.message
+                        if (message != null) {
+                            _events.send(
+                                AddonDetailEvent.Effect(
+                                    ShowMessage(message = message, isError = !response.success)
+                                )
+                            )
+                        } else if (!response.success && response.effects.isEmpty()) {
+                            _events.send(
+                                AddonDetailEvent.Message(
+                                    messageRes = R.string.addon_action_failed,
+                                    detail = null
+                                )
+                            )
+                        }
+                        response.effects.forEach { effect ->
+                            _events.send(AddonDetailEvent.Effect(effect))
+                        }
+                        syncStatus()
+                    }
+                    .onFailure { error ->
+                        _events.send(
+                            AddonDetailEvent.Message(
+                                messageRes = R.string.addon_action_failed,
+                                detail = error.message ?: error.javaClass.simpleName
                             )
                         )
                     }
-                    response.effects.forEach { effect ->
-                        _events.emit(AddonDetailEvent.Effect(effect))
-                    }
-                    syncStatus()
-                }
-                .onFailure { error ->
-                    _events.emit(
-                        AddonDetailEvent.Message(
-                            messageRes = R.string.addon_action_failed,
-                            detail = error.message ?: error.javaClass.simpleName
-                        )
-                    )
-                }
+            } finally {
+                _isActionInFlight.value = false
+            }
         }
     }
 
     fun startService(serviceClassName: String) {
-        val pkg = packageName ?: return
-        if (addonId == null) return
         if (startServiceJob?.isActive == true) return
+        val expectedService = _addon.value?.descriptor?.serviceClassName?.takeIf { it.isNotBlank() }
+        if (expectedService == null || expectedService != serviceClassName) {
+            viewModelScope.launch {
+                _events.send(
+                    AddonDetailEvent.Message(
+                        messageRes = R.string.addon_start_failed_invalid_state,
+                        detail = serviceClassName
+                    )
+                )
+            }
+            return
+        }
         startServiceJob = viewModelScope.launch {
-            when (val result = addonGateway.startAddonService(pkg, serviceClassName, null)) {
+            when (
+                val result = addonGateway.startAddonService(
+                    key.packageName,
+                    serviceClassName,
+                    null
+                )
+            ) {
                 is AddonStartResult.Started -> awaitServiceRunning()
                 is AddonStartResult.Failed -> {
-                    _events.emit(
+                    _events.send(
                         AddonDetailEvent.Message(
                             messageRes = mapStartFailureRes(result.reason),
                             detail = result.detail
@@ -178,9 +195,7 @@ class AddonDetailViewModel @Inject constructor(private val addonGateway: AddonGa
     }
 
     private suspend fun syncStatus() {
-        val pkg = packageName ?: return
-        val id = addonId ?: return
-        addonGateway.getStatus(pkg, id).onSuccess { status ->
+        addonGateway.getStatus(key.packageName, key.addonId).onSuccess { status ->
             applyStatus(status)
         }
     }
@@ -202,8 +217,6 @@ class AddonDetailViewModel @Inject constructor(private val addonGateway: AddonGa
             return
         }
         if (tickerJob?.isActive == true) return
-        val pkg = packageName ?: return
-        val id = addonId ?: return
         tickerJob = viewModelScope.launch {
             var lastSyncElapsedMs = SystemClock.elapsedRealtime()
             var zeroCountdownSynced = false
@@ -225,7 +238,8 @@ class AddonDetailViewModel @Inject constructor(private val addonGateway: AddonGa
                 if (!zeroReached && !periodicSync) continue
                 if (zeroReached) zeroCountdownSynced = true
                 lastSyncElapsedMs = now
-                val updated = addonGateway.getStatus(pkg, id).getOrNull() ?: continue
+                val updated = addonGateway.getStatus(key.packageName, key.addonId)
+                    .getOrNull() ?: continue
                 _status.value = updated
                 val updatedRemainingMs = interpolatedRemainingMs(
                     countdownRemainingMs = updated.countdownRemainingMs,
@@ -248,6 +262,11 @@ class AddonDetailViewModel @Inject constructor(private val addonGateway: AddonGa
         AddonStartFailureReason.PERMISSION_DENIED -> R.string.addon_start_failed_permission
         AddonStartFailureReason.INVALID_STATE -> R.string.addon_start_failed_invalid_state
         AddonStartFailureReason.UNKNOWN -> R.string.addon_start_failed_unknown
+    }
+
+    @AssistedFactory
+    interface Factory {
+        fun create(key: AddonDetailKey): AddonDetailViewModel
     }
 }
 

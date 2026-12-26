@@ -1,6 +1,7 @@
 package app.curetto.addons.mcpbridge
 
 import app.curetto.addon.api.ActionButton
+import app.curetto.addon.api.ActionTrigger
 import app.curetto.addon.api.AddonCardSection
 import app.curetto.addon.api.AddonTone
 import app.curetto.addon.api.AddonUiElement
@@ -9,6 +10,7 @@ import app.curetto.addon.api.Banner
 import app.curetto.addon.api.ChoiceChips
 import app.curetto.addon.api.ConfirmDialog
 import app.curetto.addon.api.CopyableField
+import app.curetto.addon.api.EffectTrigger
 import app.curetto.addon.api.FooterLines
 import app.curetto.addon.api.LaunchAddonPermissionActivity
 import app.curetto.addon.api.LogList
@@ -31,28 +33,30 @@ class BridgeUiSchemaTest {
         val strings = FakeStrings()
         val schema = BridgeUiSchema.build(
             strings = strings,
-            health = BridgeHealth.Ok(version = "1.0.0", missingSortKeyCount = 2),
-            ignoringBatteryOptimization = false,
-            notificationsGranted = false,
-            quotaExhausted = true,
-            isRunning = false,
-            port = 38420,
-            error = null,
-            idleTimeoutMinutes = 10,
-            token = "secret",
-            logs = listOf(
-                BridgeLogEntry(
-                    id = 7L,
-                    timestampMs = 1_700_000_000_000L,
-                    toolName = "search_tracks",
-                    summary = "Found 1 track",
-                    isError = false,
-                    updatedCount = 2
-                )
-            ),
-            buildShortHash = "abc1234",
-            buildCommitTime = "2026-01-01 00:00:00 UTC",
-            buildTime = "2026-01-02 00:00:00 UTC"
+            state = BridgeUiState(
+                health = BridgeHealth.Ok(version = "1.0.0", missingSortKeyCount = 2),
+                ignoringBatteryOptimization = false,
+                notificationsGranted = false,
+                quotaExhausted = true,
+                isRunning = false,
+                port = 38420,
+                error = null,
+                idleTimeoutMinutes = 10,
+                token = "secret",
+                logs = listOf(
+                    BridgeLogEntry(
+                        id = 7L,
+                        timestampMs = 1_700_000_000_000L,
+                        toolName = "search_tracks",
+                        summary = "Found 1 track",
+                        isError = false,
+                        updatedCount = 2
+                    )
+                ),
+                buildShortHash = "abc1234",
+                buildCommitTime = "2026-01-01 00:00:00 UTC",
+                buildTime = "2026-01-02 00:00:00 UTC"
+            )
         )
 
         assertEquals(6, schema.sections.size)
@@ -86,11 +90,13 @@ class BridgeUiSchemaTest {
         val batteryButton = elements.filterIsInstance<ActionButton>()
             .single { it.testTag == "bridge_battery_settings_button" }
         assertEquals(
-            LaunchAddonPermissionActivity(
-                activityClassName = McpBridgeAddonHandler.PERMISSION_ACTIVITY_CLASS_NAME,
-                requestIgnoreBatteryOptimizations = true
+            EffectTrigger(
+                LaunchAddonPermissionActivity(
+                    activityClassName = McpBridgeAddonHandler.PERMISSION_ACTIVITY_CLASS_NAME,
+                    requestIgnoreBatteryOptimizations = true
+                )
             ),
-            batteryButton.effect
+            batteryButton.trigger
         )
         assertFalse(batteryButton.primary)
 
@@ -109,10 +115,9 @@ class BridgeUiSchemaTest {
 
         val toggle = elements.filterIsInstance<ActionButton>()
             .single { it.testTag == "bridge_service_toggle_button" }
-        assertNull(toggle.actionId)
         assertEquals(
-            StartAddonForegroundService(McpBridgeAddonHandler.SERVICE_CLASS_NAME),
-            toggle.effect
+            EffectTrigger(StartAddonForegroundService(McpBridgeAddonHandler.SERVICE_CLASS_NAME)),
+            toggle.trigger
         )
 
         val portDialog = elements.filterIsInstance<TextInputDialog>()
@@ -134,24 +139,28 @@ class BridgeUiSchemaTest {
         val quotaBanner = elements.filterIsInstance<Banner>()
             .single { it.testTag == "bridge_quota_banner" }
         assertEquals(
-            LaunchAddonPermissionActivity(
-                activityClassName = McpBridgeAddonHandler.PERMISSION_ACTIVITY_CLASS_NAME,
-                resetQuota = true
+            EffectTrigger(
+                LaunchAddonPermissionActivity(
+                    activityClassName = McpBridgeAddonHandler.PERMISSION_ACTIVITY_CLASS_NAME,
+                    resetQuota = true
+                )
             ),
-            quotaBanner.effect
+            quotaBanner.trigger
         )
         val notificationBanner = elements.filterIsInstance<Banner>()
             .single { it.testTag == "bridge_notification_banner" }
         assertEquals(
-            LaunchAddonPermissionActivity(
-                activityClassName = McpBridgeAddonHandler.PERMISSION_ACTIVITY_CLASS_NAME,
-                requestNotifications = true
+            EffectTrigger(
+                LaunchAddonPermissionActivity(
+                    activityClassName = McpBridgeAddonHandler.PERMISSION_ACTIVITY_CLASS_NAME,
+                    requestNotifications = true
+                )
             ),
-            notificationBanner.effect
+            notificationBanner.trigger
         )
         val notificationSettingsButton = elements.filterIsInstance<ActionButton>()
             .single { it.testTag == "bridge_notification_settings_button" }
-        assertEquals(OpenNotificationSettings, notificationSettingsButton.effect)
+        assertEquals(EffectTrigger(OpenNotificationSettings), notificationSettingsButton.trigger)
         assertFalse(notificationSettingsButton.primary)
 
         val logList = elements.filterIsInstance<LogList>()
@@ -174,26 +183,27 @@ class BridgeUiSchemaTest {
         val strings = FakeStrings()
         val schema = BridgeUiSchema.build(
             strings = strings,
-            health = BridgeHealth.Ok(version = "1.0.0", missingSortKeyCount = 0),
-            ignoringBatteryOptimization = true,
-            notificationsGranted = true,
-            quotaExhausted = false,
-            isRunning = true,
-            port = 40000,
-            error = null,
-            idleTimeoutMinutes = 30,
-            token = "secret",
-            logs = emptyList(),
-            buildShortHash = "abc1234",
-            buildCommitTime = "2026-01-01 00:00:00 UTC",
-            buildTime = "2026-01-02 00:00:00 UTC"
+            state = BridgeUiState(
+                health = BridgeHealth.Ok(version = "1.0.0", missingSortKeyCount = 0),
+                ignoringBatteryOptimization = true,
+                notificationsGranted = true,
+                quotaExhausted = false,
+                isRunning = true,
+                port = 40000,
+                error = null,
+                idleTimeoutMinutes = 30,
+                token = "secret",
+                logs = emptyList(),
+                buildShortHash = "abc1234",
+                buildCommitTime = "2026-01-01 00:00:00 UTC",
+                buildTime = "2026-01-02 00:00:00 UTC"
+            )
         )
 
         val elements = schema.allElements()
         val toggle = elements.filterIsInstance<ActionButton>()
             .single { it.testTag == "bridge_service_toggle_button" }
-        assertEquals(McpBridgeAddonHandler.ACTION_STOP, toggle.actionId)
-        assertNull(toggle.effect)
+        assertEquals(ActionTrigger(McpBridgeAddonHandler.ACTION_STOP), toggle.trigger)
 
         val portDialog = elements.filterIsInstance<TextInputDialog>()
             .single { it.testTag == "bridge_edit_port_button" }

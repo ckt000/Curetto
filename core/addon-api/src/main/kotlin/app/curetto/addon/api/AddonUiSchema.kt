@@ -6,10 +6,10 @@ import kotlinx.serialization.Serializable
 /**
  * Declarative UI tree rendered by the host.
  *
- * Clicking an [ActionButton] or [Banner] with `actionId` sends
- * `AddonActionRequest(actionId, input)`; [ChoiceChips] sends the input as
- * `{"value":"<option.id>"}`. When an element has an `effect`, the host executes the effect
- * locally without calling the add-on. Fields with `sensitive = true` must be copied with
+ * Interactive controls declare a strongly typed [AddonTrigger]: [ActionTrigger] invokes
+ * `AddonActionRequest(actionId, input)` on the add-on provider, while [EffectTrigger] runs a
+ * local host [AddonEffect] without calling the add-on. [ChoiceChips] sends the selected option id
+ * encoded as `{"value":"<option.id>"}`. Fields with `sensitive = true` must be copied with
  * `ClipDescription.EXTRA_IS_SENSITIVE` on API 33+.
  */
 @Serializable
@@ -17,7 +17,7 @@ data class AddonUiSchema(val sections: List<AddonUiElement> = emptyList())
 
 /** Base type for host-rendered UI elements. */
 @Serializable
-sealed class AddonUiElement
+sealed interface AddonUiElement
 
 /** A titled card grouping nested [elements]. */
 @Serializable
@@ -27,7 +27,7 @@ data class AddonCardSection(
     val subtitle: String? = null,
     val elements: List<AddonUiElement> = emptyList(),
     val testTag: String? = null
-) : AddonUiElement()
+) : AddonUiElement
 
 /** Visual tone applied to text, banners, and status rows. */
 @Serializable
@@ -48,32 +48,29 @@ data class StatusRow(
     val value: String,
     val tone: AddonTone = AddonTone.NEUTRAL,
     val testTag: String? = null
-) : AddonUiElement()
+) : AddonUiElement
 
-/** An inline message banner with an optional action and local effect. */
+/** An inline message banner with an optional action button driven by [trigger]. */
 @Serializable
 @SerialName("banner")
 data class Banner(
     val text: String,
     val tone: AddonTone = AddonTone.NEUTRAL,
     val actionLabel: String? = null,
-    val actionId: String? = null,
-    val effect: AddonEffect? = null,
+    val trigger: AddonTrigger? = null,
     val testTag: String? = null
-) : AddonUiElement()
+) : AddonUiElement
 
-/** A button that triggers an add-on action or executes a local effect. */
+/** A button that executes a remote action or local effect defined by [trigger]. */
 @Serializable
 @SerialName("action_button")
 data class ActionButton(
     val label: String,
-    val actionId: String? = null,
-    val input: String? = null,
-    val effect: AddonEffect? = null,
+    val trigger: AddonTrigger,
     val enabled: Boolean = true,
     val primary: Boolean = true,
     val testTag: String? = null
-) : AddonUiElement()
+) : AddonUiElement
 
 /** One selectable option inside [ChoiceChips]. */
 @Serializable
@@ -92,7 +89,7 @@ data class ChoiceChips(
     val actionId: String,
     val enabled: Boolean = true,
     val testTag: String? = null
-) : AddonUiElement()
+) : AddonUiElement
 
 /** A button that opens a host text-input dialog and submits the entered value. */
 @Serializable
@@ -112,7 +109,7 @@ data class TextInputDialog(
     val maxValue: Int? = null,
     val enabled: Boolean = true,
     val testTag: String? = null
-) : AddonUiElement()
+) : AddonUiElement
 
 /** A button that opens a confirmation dialog and triggers [actionId] on confirm. */
 @Serializable
@@ -127,7 +124,7 @@ data class ConfirmDialog(
     val destructive: Boolean = false,
     val enabled: Boolean = true,
     val testTag: String? = null
-) : AddonUiElement()
+) : AddonUiElement
 
 /**
  * A read-only field with a copy button. Values with [sensitive] set must be marked with
@@ -142,7 +139,7 @@ data class CopyableField(
     val sensitive: Boolean = false,
     val enabled: Boolean = true,
     val testTag: String? = null
-) : AddonUiElement()
+) : AddonUiElement
 
 /** A list of log entries with an optional clear action. */
 @Serializable
@@ -155,10 +152,10 @@ data class LogList(
     val clearActionId: String? = null,
     val enabled: Boolean = true,
     val testTag: String? = null
-) : AddonUiElement()
+) : AddonUiElement
 
 /** Static lines rendered at the bottom of the add-on screen. */
 @Serializable
 @SerialName("footer_lines")
 data class FooterLines(val lines: List<String> = emptyList(), val testTag: String? = null) :
-    AddonUiElement()
+    AddonUiElement

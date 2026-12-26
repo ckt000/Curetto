@@ -1,17 +1,15 @@
 package app.curetto.player.addon
 
-import android.app.ForegroundServiceStartNotAllowedException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import app.curetto.addon.api.AddonActionResponse
 import app.curetto.addon.api.AddonCodec
 import app.curetto.addon.api.AddonContract
@@ -27,9 +25,8 @@ import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,13 +44,14 @@ class AddonGatewayImpl @Inject constructor(
     @ApplicationContext private val context: Context,
     private val signatureVerifier: AddonSignatureVerifier,
     private val packageMonitor: AddonPackageMonitor,
-    private val appLanguageGateway: AppLanguageGateway
+    private val appLanguageGateway: AppLanguageGateway,
+    private val descriptorStore: AddonDescriptorStore,
+    @AddonScope private val scope: CoroutineScope,
+    @AddonIoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : AddonGateway {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val refreshMutex = Mutex()
-    private val discoveryPreferences =
-        context.getSharedPreferences(DISCOVERY_PREFERENCES_NAME, Context.MODE_PRIVATE)
-    private val lastKnownDescriptors = loadCachedDescriptors()
+    private var cacheLoaded = false
+    private val lastKnownDescriptors = HashMap<String, List<AddonDescriptor>>()
     private val _addons = MutableStateFlow<List<InstalledAddon>>(emptyList())
 
     override val addons: StateFlow<List<InstalledAddon>> = _addons.asStateFlow()
@@ -67,15 +65,16 @@ class AddonGatewayImpl @Inject constructor(
     }
 
     override suspend fun refreshAddons() {
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             refreshMutex.withLock {
+                ensureCacheLoadedLocked()
                 refreshAddonsLocked()
             }
         }
     }
 
     override suspend fun getStatus(packageName: String, addonId: String): Result<AddonStatus> =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             runProviderCall(packageName) { authority ->
                 val extras = Bundle().apply {
                     putString(AddonContract.EXTRA_ADDON_ID, addonId)
@@ -91,7 +90,7 @@ class AddonGatewayImpl @Inject constructor(
         addonId: String,
         actionId: String,
         input: String?
-    ): Result<AddonActionResponse> = withContext(Dispatchers.IO) {
+    ): Result<AddonActionResponse> = withContext(ioDispatcher) {
         runProviderCall(packageName) { authority ->
             val extras = Bundle().apply {
                 putString(AddonContract.EXTRA_ADDON_ID, addonId)
@@ -107,7 +106,7 @@ class AddonGatewayImpl @Inject constructor(
     }
 
     override suspend fun stopAddon(packageName: String, addonId: String): Result<Unit> =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             runProviderCall(packageName) { authority ->
                 val extras = Bundle().apply {
                     putString(AddonContract.EXTRA_ADDON_ID, addonId)
@@ -126,21 +125,37 @@ class AddonGatewayImpl @Inject constructor(
         serviceClassName: String,
         localeTag: String?
     ): AddonStartResult {
+        if (!signatureVerifier.isTrustedPackage(packageName)) {
+            return AddonStartResult.Failed(
+                reason = AddonStartFailureReason.PERMISSION_DENIED,
+                detail = "Add-on package is not signed with the host certificate: $packageName"
+            )
+        }
+        if (!AddonDiscovery.isDeclaredService(_addons.value, packageName, serviceClassName)) {
+            return AddonStartResult.Failed(
+                reason = AddonStartFailureReason.INVALID_STATE,
+                detail = "Service is not declared by discovered add-on: $serviceClassName"
+            )
+        }
         val intent = Intent()
             .setComponent(ComponentName(packageName, serviceClassName))
             .putExtra(AddonContract.EXTRA_LOCALE_TAG, resolveLocaleTag(localeTag))
         return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                startForegroundServiceOnS(intent)
-            } else {
-                startForegroundServiceLegacy(intent)
-            }
+            ContextCompat.startForegroundService(context, intent)
+            AddonStartResult.Started
         } catch (error: RuntimeException) {
             mapStartFailure(error)
         }
     }
 
-    private fun refreshAddonsLocked() {
+    private suspend fun ensureCacheLoadedLocked() {
+        if (cacheLoaded) return
+        lastKnownDescriptors.clear()
+        lastKnownDescriptors.putAll(descriptorStore.loadAll())
+        cacheLoaded = true
+    }
+
+    private suspend fun refreshAddonsLocked() {
         val endpoints = try {
             queryProviderEndpoints()
         } catch (cancelled: CancellationException) {
@@ -166,12 +181,13 @@ class AddonGatewayImpl @Inject constructor(
                 }
                 val descriptors = fetchDescriptors(endpoint.authority, localeTag)
                 if (descriptors == null) {
-                    if (forceStoppedBeforeFetch) {
-                        appendForceStoppedEntries(discovered, packageName)
-                        activePackages += packageName
-                    } else {
-                        removeDescriptors(packageName)
-                    }
+                    // Retain cached descriptors on transient IPC failures so force-stopped or
+                    // briefly unavailable companions do not vanish from the list.
+                    appendCachedEntries(
+                        discovered = discovered,
+                        packageName = packageName,
+                        isForceStopped = forceStoppedBeforeFetch
+                    )
                     continue
                 }
                 // A successful provider call wakes the package, so re-read FLAG_STOPPED
@@ -198,7 +214,12 @@ class AddonGatewayImpl @Inject constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                removeDescriptors(packageName)
+                val forceStopped = readForceStopped(packageName)
+                if (forceStopped == null) {
+                    removeDescriptors(packageName)
+                } else {
+                    appendCachedEntries(discovered, packageName, isForceStopped = forceStopped)
+                }
             }
         }
         for (packageName in lastKnownDescriptors.keys.toList()) {
@@ -209,27 +230,27 @@ class AddonGatewayImpl @Inject constructor(
             }
             when (readForceStopped(packageName)) {
                 true -> {
-                    appendForceStoppedEntries(discovered, packageName)
+                    appendCachedEntries(discovered, packageName, isForceStopped = true)
                     activePackages += packageName
                 }
-                null -> removeDescriptors(packageName)
-                false -> removeDescriptors(packageName)
+                null, false -> removeDescriptors(packageName)
             }
         }
         lastKnownDescriptors.keys.retainAll(activePackages)
         _addons.value = AddonDiscovery.aggregate(discovered)
     }
 
-    private fun appendForceStoppedEntries(
+    private fun appendCachedEntries(
         discovered: MutableList<DiscoveredAddon>,
-        packageName: String
+        packageName: String,
+        isForceStopped: Boolean
     ) {
         val cached = lastKnownDescriptors[packageName] ?: return
         for (descriptor in cached) {
             discovered += DiscoveredAddon(
                 packageName = packageName,
                 descriptor = descriptor,
-                isForceStopped = true,
+                isForceStopped = isForceStopped,
                 status = null
             )
         }
@@ -354,7 +375,7 @@ class AddonGatewayImpl @Inject constructor(
 
     private fun callProvider(authority: String, method: String, extras: Bundle): Bundle? =
         context.contentResolver.call(
-            Uri.parse("content://$authority"),
+            "content://$authority".toUri(),
             method,
             null,
             extras
@@ -376,51 +397,15 @@ class AddonGatewayImpl @Inject constructor(
         return Locale.getDefault().toLanguageTag()
     }
 
-    private fun loadCachedDescriptors(): HashMap<String, List<AddonDescriptor>> {
-        val result = HashMap<String, List<AddonDescriptor>>()
-        for ((key, value) in discoveryPreferences.all) {
-            if (key.isBlank() || value !is String) continue
-            val descriptors = runCatching {
-                AddonCodec.decodeDescriptorList(value)
-            }.getOrNull() ?: continue
-            if (descriptors.isNotEmpty()) {
-                result[key] = descriptors
-            }
-        }
-        return result
-    }
-
-    private fun storeDescriptors(packageName: String, descriptors: List<AddonDescriptor>) {
+    private suspend fun storeDescriptors(packageName: String, descriptors: List<AddonDescriptor>) {
         lastKnownDescriptors[packageName] = descriptors
-        discoveryPreferences.edit()
-            .putString(packageName, AddonCodec.encodeDescriptorList(descriptors))
-            .apply()
+        runCatching { descriptorStore.put(packageName, descriptors) }
     }
 
-    private fun removeDescriptors(packageName: String) {
+    private suspend fun removeDescriptors(packageName: String) {
         lastKnownDescriptors.remove(packageName)
-        discoveryPreferences.edit().remove(packageName).apply()
-    }
-
-    @RequiresApi(Build.VERSION_CODES.S)
-    private fun startForegroundServiceOnS(intent: Intent): AddonStartResult = try {
-        ContextCompat.startForegroundService(context, intent)
-        AddonStartResult.Started
-    } catch (error: ForegroundServiceStartNotAllowedException) {
-        AddonStartResult.Failed(
-            reason = AddonStartFailureReason.NOT_ALLOWED_IN_BACKGROUND,
-            detail = error.message
-        )
-    }
-
-    private fun startForegroundServiceLegacy(intent: Intent): AddonStartResult {
-        ContextCompat.startForegroundService(context, intent)
-        return AddonStartResult.Started
+        runCatching { descriptorStore.remove(packageName) }
     }
 
     private data class ProviderEndpoint(val packageName: String, val authority: String)
-
-    private companion object {
-        const val DISCOVERY_PREFERENCES_NAME = "curetto_addon_discovery"
-    }
 }

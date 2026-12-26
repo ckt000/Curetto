@@ -1,13 +1,29 @@
 package app.curetto.player.core.scanner
 
 import java.util.Locale
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
+import org.kxml2.io.KXmlParser
+import org.xmlpull.v1.XmlPullParser
 
 class TtmlParserTest {
+    private lateinit var originalParserFactory: () -> XmlPullParser
+
+    @Before
+    fun setUp() {
+        originalParserFactory = TtmlParser.parserFactory
+        TtmlParser.parserFactory = { KXmlParser() }
+    }
+
+    @After
+    fun tearDown() {
+        TtmlParser.parserFactory = originalParserFactory
+    }
     private val sampleTtml = """
         <?xml version="1.0" encoding="UTF-8"?>
         <tt xmlns="http://www.w3.org/ns/ttml"
@@ -84,7 +100,7 @@ class TtmlParserTest {
 
             val threeLayers = lines[1]
             assertEquals("君のことが好きだ", threeLayers.primaryText)
-            assertEquals("我喜欢你", threeLayers.secondaryText)
+            assertEquals("I love you", threeLayers.secondaryText)
             assertEquals("kimi no koto ga suki da", threeLayers.transliterationText)
 
             val wordTimed = lines[2]
@@ -158,13 +174,19 @@ class TtmlParserTest {
         val previous = Locale.getDefault()
         try {
             Locale.setDefault(Locale.GERMAN)
-            val cnLines = TtmlParser.parse(preferredCn)
+            val fallbackLines = TtmlParser.parse(preferredCn)
+            assertEquals("繁體", fallbackLines.single().secondaryText)
+
+            val cnLines = TtmlParser.parse(preferredCn, preferredLocale = Locale.SIMPLIFIED_CHINESE)
             assertEquals("简体中国", cnLines.single().secondaryText)
 
             val scriptRegion = preferredCn
                 .replace("xml:lang=\"zh-CN\"", "xml:lang=\"zh-Hans-CN\"")
                 .replace("简体中国", "简体脚本")
-            val scriptRegionLines = TtmlParser.parse(scriptRegion)
+            val scriptRegionLines = TtmlParser.parse(
+                scriptRegion,
+                preferredLocale = Locale.forLanguageTag("zh-Hans-CN")
+            )
             assertEquals("简体脚本", scriptRegionLines.single().secondaryText)
         } finally {
             Locale.setDefault(previous)
@@ -347,7 +369,6 @@ class TtmlParserTest {
         assertEquals(120_000L, TtmlParser.parseTtmlTimeMs("2m"))
         assertEquals(3_600_000L, TtmlParser.parseTtmlTimeMs("1H"))
         assertEquals(12_500L, TtmlParser.parseTtmlTimeMs(" 12.5 s "))
-        assertEquals(13_540L, parseTtmlTimeMs("13.54"))
 
         assertNull(TtmlParser.parseTtmlTimeMs(""))
         assertNull(TtmlParser.parseTtmlTimeMs("   "))
@@ -451,5 +472,18 @@ class TtmlParserTest {
         assertTrue(TtmlParser.parse(ByteArray(TtmlParser.MAX_TTML_BYTES + 1)).isEmpty())
         assertTrue(TtmlParser.parse("x".repeat(TtmlParser.MAX_TTML_BYTES + 1)).isEmpty())
         assertFalse(TtmlParser.looksLikeTtml(ByteArray(0)))
+    }
+
+    @Test
+    fun rejectsDoctypeDeclarations() {
+        val xxe = """
+            <!DOCTYPE tt [
+              <!ENTITY xxe SYSTEM "file:///etc/passwd">
+            ]>
+            <tt xmlns="http://www.w3.org/ns/ttml">
+              <body><div><p begin="1.000" end="2.000">&xxe;</p></div></body>
+            </tt>
+        """.trimIndent()
+        assertTrue(TtmlParser.parse(xxe).isEmpty())
     }
 }

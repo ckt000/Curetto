@@ -1,6 +1,7 @@
 package app.curetto.addons.mcpbridge
 
 import app.curetto.addon.api.ActionButton
+import app.curetto.addon.api.ActionTrigger
 import app.curetto.addon.api.AddonCardSection
 import app.curetto.addon.api.AddonLogItem
 import app.curetto.addon.api.AddonTone
@@ -12,6 +13,7 @@ import app.curetto.addon.api.ChoiceChips
 import app.curetto.addon.api.ConfirmDialog
 import app.curetto.addon.api.CopyToClipboard
 import app.curetto.addon.api.CopyableField
+import app.curetto.addon.api.EffectTrigger
 import app.curetto.addon.api.FooterLines
 import app.curetto.addon.api.LaunchAddonPermissionActivity
 import app.curetto.addon.api.LogList
@@ -28,47 +30,49 @@ internal interface BridgeStringProvider {
     fun get(id: Int, vararg args: Any): String
 }
 
+/** Snapshot of all inputs rendered by [BridgeUiSchema]. */
+internal data class BridgeUiState(
+    val health: BridgeHealth,
+    val ignoringBatteryOptimization: Boolean,
+    val notificationsGranted: Boolean,
+    val quotaExhausted: Boolean,
+    val isRunning: Boolean,
+    val port: Int,
+    val error: String?,
+    val idleTimeoutMinutes: Int,
+    val token: String,
+    val logs: List<BridgeLogEntry>,
+    val buildShortHash: String,
+    val buildCommitTime: String,
+    val buildTime: String
+)
+
 /** Builds the declarative host-rendered UI schema for the MCP Bridge add-on. */
 internal object BridgeUiSchema {
-    fun build(
-        strings: BridgeStringProvider,
-        health: BridgeHealth,
-        ignoringBatteryOptimization: Boolean,
-        notificationsGranted: Boolean,
-        quotaExhausted: Boolean,
-        isRunning: Boolean,
-        port: Int,
-        error: String?,
-        idleTimeoutMinutes: Int,
-        token: String,
-        logs: List<BridgeLogEntry>,
-        buildShortHash: String,
-        buildCommitTime: String,
-        buildTime: String
-    ): AddonUiSchema {
+    fun build(strings: BridgeStringProvider, state: BridgeUiState): AddonUiSchema {
         val healthElements = buildHealthElements(
             strings = strings,
-            health = health,
-            ignoringBatteryOptimization = ignoringBatteryOptimization
+            health = state.health,
+            ignoringBatteryOptimization = state.ignoringBatteryOptimization
         )
         val permissionElements = buildPermissionElements(
             strings = strings,
-            notificationsGranted = notificationsGranted,
-            quotaExhausted = quotaExhausted
+            notificationsGranted = state.notificationsGranted,
+            quotaExhausted = state.quotaExhausted
         )
         val serviceElements = buildServiceElements(
             strings = strings,
-            isRunning = isRunning,
-            port = port,
-            error = error,
-            idleTimeoutMinutes = idleTimeoutMinutes
+            isRunning = state.isRunning,
+            port = state.port,
+            error = state.error,
+            idleTimeoutMinutes = state.idleTimeoutMinutes
         )
         val quickSetupElements = buildQuickSetupElements(
             strings = strings,
-            port = port,
-            token = token
+            port = state.port,
+            token = state.token
         )
-        val logItems = logs.map { entry ->
+        val logItems = state.logs.map { entry ->
             AddonLogItem(
                 id = entry.id,
                 timestampMs = entry.timestampMs,
@@ -86,12 +90,12 @@ internal object BridgeUiSchema {
                 LogList(
                     entries = logItems,
                     emptyText = strings.get(R.string.logs_empty),
-                    clearLabel = if (logs.isNotEmpty()) {
+                    clearLabel = if (state.logs.isNotEmpty()) {
                         strings.get(R.string.logs_clear)
                     } else {
                         null
                     },
-                    clearActionId = if (logs.isNotEmpty()) {
+                    clearActionId = if (state.logs.isNotEmpty()) {
                         McpBridgeAddonHandler.ACTION_CLEAR_LOGS
                     } else {
                         null
@@ -103,9 +107,9 @@ internal object BridgeUiSchema {
         )
         val footerLines = FooterLines(
             lines = listOf(
-                strings.get(R.string.bridge_build_commit, buildShortHash),
-                strings.get(R.string.bridge_build_commit_time, buildCommitTime),
-                strings.get(R.string.bridge_build_time, buildTime)
+                strings.get(R.string.bridge_build_commit, state.buildShortHash),
+                strings.get(R.string.bridge_build_commit_time, state.buildCommitTime),
+                strings.get(R.string.bridge_build_time, state.buildTime)
             )
         )
         return AddonUiSchema(
@@ -183,7 +187,7 @@ internal object BridgeUiSchema {
         add(
             ActionButton(
                 label = strings.get(R.string.health_refresh),
-                actionId = McpBridgeAddonHandler.ACTION_REFRESH,
+                trigger = ActionTrigger(McpBridgeAddonHandler.ACTION_REFRESH),
                 primary = false,
                 testTag = "bridge_health_refresh_button"
             )
@@ -207,9 +211,12 @@ internal object BridgeUiSchema {
             add(
                 ActionButton(
                     label = strings.get(R.string.battery_disable_button),
-                    effect = LaunchAddonPermissionActivity(
-                        activityClassName = McpBridgeAddonHandler.PERMISSION_ACTIVITY_CLASS_NAME,
-                        requestIgnoreBatteryOptimizations = true
+                    trigger = EffectTrigger(
+                        LaunchAddonPermissionActivity(
+                            activityClassName =
+                            McpBridgeAddonHandler.PERMISSION_ACTIVITY_CLASS_NAME,
+                            requestIgnoreBatteryOptimizations = true
+                        )
                     ),
                     primary = false,
                     testTag = "bridge_battery_settings_button"
@@ -235,9 +242,12 @@ internal object BridgeUiSchema {
                     text = strings.get(R.string.notification_permission_banner),
                     tone = AddonTone.WARNING,
                     actionLabel = strings.get(R.string.notification_permission_action),
-                    effect = LaunchAddonPermissionActivity(
-                        activityClassName = McpBridgeAddonHandler.PERMISSION_ACTIVITY_CLASS_NAME,
-                        requestNotifications = true
+                    trigger = EffectTrigger(
+                        LaunchAddonPermissionActivity(
+                            activityClassName =
+                            McpBridgeAddonHandler.PERMISSION_ACTIVITY_CLASS_NAME,
+                            requestNotifications = true
+                        )
                     ),
                     testTag = "bridge_notification_banner"
                 )
@@ -245,7 +255,7 @@ internal object BridgeUiSchema {
             add(
                 ActionButton(
                     label = strings.get(R.string.notification_settings_action),
-                    effect = OpenNotificationSettings,
+                    trigger = EffectTrigger(OpenNotificationSettings),
                     primary = false,
                     testTag = "bridge_notification_settings_button"
                 )
@@ -257,9 +267,12 @@ internal object BridgeUiSchema {
                     text = strings.get(R.string.service_error_timeout),
                     tone = AddonTone.ERROR,
                     actionLabel = strings.get(R.string.quota_reset_action),
-                    effect = LaunchAddonPermissionActivity(
-                        activityClassName = McpBridgeAddonHandler.PERMISSION_ACTIVITY_CLASS_NAME,
-                        resetQuota = true
+                    trigger = EffectTrigger(
+                        LaunchAddonPermissionActivity(
+                            activityClassName =
+                            McpBridgeAddonHandler.PERMISSION_ACTIVITY_CLASS_NAME,
+                            resetQuota = true
+                        )
                     ),
                     testTag = "bridge_quota_banner"
                 )
@@ -311,11 +324,12 @@ internal object BridgeUiSchema {
                         R.string.service_start_button
                     }
                 ),
-                actionId = if (isRunning) McpBridgeAddonHandler.ACTION_STOP else null,
-                effect = if (isRunning) {
-                    null
+                trigger = if (isRunning) {
+                    ActionTrigger(McpBridgeAddonHandler.ACTION_STOP)
                 } else {
-                    StartAddonForegroundService(McpBridgeAddonHandler.SERVICE_CLASS_NAME)
+                    EffectTrigger(
+                        StartAddonForegroundService(McpBridgeAddonHandler.SERVICE_CLASS_NAME)
+                    )
                 },
                 primary = true,
                 testTag = "bridge_service_toggle_button"
@@ -418,10 +432,12 @@ internal object BridgeUiSchema {
         add(
             ActionButton(
                 label = strings.get(R.string.quick_setup_copy_prompt),
-                effect = CopyToClipboard(
-                    label = strings.get(R.string.clipboard_label_prompt),
-                    text = buildSortKeyPrompt(),
-                    sensitive = false
+                trigger = EffectTrigger(
+                    CopyToClipboard(
+                        label = strings.get(R.string.clipboard_label_prompt),
+                        text = buildSortKeyPrompt(),
+                        sensitive = false
+                    )
                 ),
                 primary = false,
                 testTag = "bridge_copy_prompt_button"

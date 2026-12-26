@@ -20,98 +20,80 @@ private val Context.addonHostDataStore: DataStore<Preferences> by preferencesDat
     name = "curetto_addons_host_preferences"
 )
 
-/** Cached host UI locale shared across every add-on hosted by this package. */
-class AddonHostPreferences(context: Context) {
-    private val appContext = context.applicationContext
+/**
+ * Process-scoped cache and DataStore persistence for the host UI locale shared across add-ons.
+ */
+object AddonHostPreferences {
+    private val KEY_HOST_LOCALE_TAG = stringPreferencesKey("host_locale_tag")
+    private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val persistenceMutex = Mutex()
 
-    val hostLocaleTag: Flow<String?> = appContext.addonHostDataStore.data
-        .map { preferences ->
-            preferences[KEY_HOST_LOCALE_TAG]?.takeIf { it.isNotBlank() }
-        }
-        .map { tag ->
-            cacheInitialHostLocaleTag(tag)
-            tag
-        }
+    @Volatile
+    private var cachedLocaleTag: String? = null
 
-    suspend fun currentHostLocaleTag(): String? =
-        if (cacheInitialized) cachedLocaleTag else hostLocaleTag.first()
+    @Volatile
+    private var cacheInitialized = false
 
-    suspend fun setHostLocaleTag(localeTag: String) {
+    private var lastPersistedLocaleTag: String? = null
+
+    fun hostLocaleTagFlow(context: Context): Flow<String?> =
+        context.applicationContext.addonHostDataStore.data
+            .map { preferences ->
+                preferences[KEY_HOST_LOCALE_TAG]?.takeIf { it.isNotBlank() }
+            }
+            .map { tag ->
+                cacheInitialHostLocaleTag(tag)
+                tag
+            }
+
+    suspend fun currentHostLocaleTag(context: Context): String? =
+        if (cacheInitialized) cachedLocaleTag else hostLocaleTagFlow(context).first()
+
+    /** Last known locale tag without touching DataStore; safe on main/Binder threads. */
+    fun cachedHostLocaleTag(): String? = if (cacheInitialized) cachedLocaleTag else null
+
+    /**
+     * Updates the in-memory cache immediately and persists the tag asynchronously.
+     * Safe to call from main and Binder threads.
+     */
+    fun updateHostLocaleTagAsync(context: Context, localeTag: String) {
         val normalized = localeTag.trim()
         if (normalized.isEmpty()) return
-        updateCachedHostLocaleTag(normalized)
-        persistLatestHostLocaleTag(appContext)
+        if (!updateCachedHostLocaleTagIfChanged(normalized)) return
+        val appContext = context.applicationContext
+        persistenceScope.launch {
+            try {
+                persistLatestHostLocaleTag(appContext)
+            } catch (_: Exception) {
+                // Locale persistence is best-effort; the cached tag remains usable.
+            }
+        }
     }
 
-    internal suspend fun writeHostLocaleTag(localeTag: String) {
-        appContext.addonHostDataStore.edit { preferences ->
-            preferences[KEY_HOST_LOCALE_TAG] = localeTag
+    private suspend fun persistLatestHostLocaleTag(appContext: Context) {
+        persistenceMutex.withLock {
+            val latest = cachedLocaleTag ?: return@withLock
+            if (lastPersistedLocaleTag == latest) return@withLock
+            appContext.addonHostDataStore.edit { preferences ->
+                preferences[KEY_HOST_LOCALE_TAG] = latest
+            }
+            lastPersistedLocaleTag = latest
         }
     }
 
-    companion object {
-        private val KEY_HOST_LOCALE_TAG = stringPreferencesKey("host_locale_tag")
-        private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        private val persistenceMutex = Mutex()
-
-        @Volatile
-        private var cachedLocaleTag: String? = null
-
-        @Volatile
-        private var cacheInitialized = false
-
-        private var lastPersistedLocaleTag: String? = null
-
-        /** Last known locale tag without touching DataStore; safe on main/Binder threads. */
-        fun cachedHostLocaleTag(): String? = if (cacheInitialized) cachedLocaleTag else null
-
-        /**
-         * Updates the in-memory cache immediately and persists the tag asynchronously.
-         * Safe to call from main and Binder threads.
-         */
-        fun updateHostLocaleTagAsync(context: Context, localeTag: String) {
-            val normalized = localeTag.trim()
-            if (normalized.isEmpty()) return
-            if (!updateCachedHostLocaleTagIfChanged(normalized)) return
-            val appContext = context.applicationContext
-            persistenceScope.launch {
-                try {
-                    persistLatestHostLocaleTag(appContext)
-                } catch (_: Exception) {
-                    // Locale persistence is best-effort; the cached tag remains usable.
-                }
-            }
-        }
-
-        private suspend fun persistLatestHostLocaleTag(appContext: Context) {
-            persistenceMutex.withLock {
-                val latest = cachedLocaleTag ?: return@withLock
-                if (lastPersistedLocaleTag == latest) return@withLock
-                AddonHostPreferences(appContext).writeHostLocaleTag(latest)
-                lastPersistedLocaleTag = latest
-            }
-        }
-
-        @Synchronized
-        private fun cacheInitialHostLocaleTag(localeTag: String?) {
-            if (!cacheInitialized) {
-                cachedLocaleTag = localeTag
-                cacheInitialized = true
-            }
-        }
-
-        @Synchronized
-        private fun updateCachedHostLocaleTag(localeTag: String?) {
+    @Synchronized
+    private fun cacheInitialHostLocaleTag(localeTag: String?) {
+        if (!cacheInitialized) {
             cachedLocaleTag = localeTag
             cacheInitialized = true
         }
+    }
 
-        @Synchronized
-        private fun updateCachedHostLocaleTagIfChanged(localeTag: String): Boolean {
-            if (cacheInitialized && cachedLocaleTag == localeTag) return false
-            cachedLocaleTag = localeTag
-            cacheInitialized = true
-            return true
-        }
+    @Synchronized
+    private fun updateCachedHostLocaleTagIfChanged(localeTag: String): Boolean {
+        if (cacheInitialized && cachedLocaleTag == localeTag) return false
+        cachedLocaleTag = localeTag
+        cacheInitialized = true
+        return true
     }
 }

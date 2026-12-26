@@ -52,37 +52,54 @@ data class AddonLogItem(
 )
 
 /**
- * Side effect returned by an add-on action. The host executes effects locally and never
- * forwards them back to the add-on.
+ * Strongly typed interaction target for declarative UI elements, enforcing that a control
+ * either invokes a remote add-on action or executes a local host effect — never both or neither.
  */
 @Serializable
-sealed class AddonEffect
+sealed interface AddonTrigger
+
+/** Invokes the add-on provider's `action` method with [actionId] and optional [input]. */
+@Serializable
+@SerialName("action")
+data class ActionTrigger(val actionId: String, val input: String? = null) : AddonTrigger
+
+/** Executes [effect] locally on the host without calling back into the add-on. */
+@Serializable
+@SerialName("effect")
+data class EffectTrigger(val effect: AddonEffect) : AddonTrigger
+
+/**
+ * Side effect returned by an add-on action or triggered directly by a UI element. The host
+ * executes effects locally and never forwards them back to the add-on.
+ */
+@Serializable
+sealed interface AddonEffect
 
 /** Copies [text] to the clipboard; hosts must mark [sensitive] content appropriately. */
 @Serializable
 @SerialName("copy_to_clipboard")
 data class CopyToClipboard(val label: String, val text: String, val sensitive: Boolean = false) :
-    AddonEffect()
+    AddonEffect
 
 /** Asks the host to start a foreground service declared by the add-on. */
 @Serializable
 @SerialName("start_foreground_service")
-data class StartAddonForegroundService(val serviceClassName: String) : AddonEffect()
+data class StartAddonForegroundService(val serviceClassName: String) : AddonEffect
 
 /** Opens the system app-details screen for the current add-on package. */
 @Serializable
 @SerialName("open_app_details")
-data object OpenAppDetails : AddonEffect()
+data object OpenAppDetails : AddonEffect
 
 /** Opens the system battery-optimization settings for the current add-on package. */
 @Serializable
 @SerialName("open_battery_settings")
-data object OpenBatterySettings : AddonEffect()
+data object OpenBatterySettings : AddonEffect
 
 /** Opens the system notification settings for the current add-on package. */
 @Serializable
 @SerialName("open_notification_settings")
-data object OpenNotificationSettings : AddonEffect()
+data object OpenNotificationSettings : AddonEffect
 
 /**
  * Starts the add-on's transparent permission activity. The host forwards the corresponding
@@ -96,9 +113,9 @@ data class LaunchAddonPermissionActivity(
     val requestNotifications: Boolean = false,
     val resetQuota: Boolean = false,
     val requestIgnoreBatteryOptimizations: Boolean = false
-) : AddonEffect()
+) : AddonEffect
 
 /** Shows a host message; [isError] selects the error presentation. */
 @Serializable
 @SerialName("show_message")
-data class ShowMessage(val message: String, val isError: Boolean = false) : AddonEffect()
+data class ShowMessage(val message: String, val isError: Boolean = false) : AddonEffect

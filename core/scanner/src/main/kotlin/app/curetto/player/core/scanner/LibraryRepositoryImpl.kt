@@ -467,12 +467,18 @@ class LibraryRepositoryImpl @Inject constructor(
         }
     }.flowOn(Dispatchers.Default)
 
+    private fun effectiveAppLocale(): Locale {
+        val locales = ContextCompat.getContextForLanguage(context).resources.configuration.locales
+        return if (!locales.isEmpty && locales[0] != null) locales[0] else Locale.getDefault()
+    }
+
     override suspend fun getTrackDetail(fileId: Long): TrackDetail? = withContext(Dispatchers.IO) {
         trackDao.getEntity(fileId)?.toDetail()?.let { detail ->
             val resolved = LyricsResolver.resolve(
                 externalLrcUri = detail.externalLrcUri,
                 embeddedLyrics = detail.embeddedLyrics,
-                readExternalBytes = ::readExternalLyricsBytes
+                readExternalBytes = ::readExternalLyricsBytes,
+                preferredLocale = effectiveAppLocale()
             )
             detail.copy(lyricsInfo = resolved.info)
         }
@@ -487,7 +493,8 @@ class LibraryRepositoryImpl @Inject constructor(
         LyricsResolver.resolve(
             externalLrcUri = entity.externalLrcUri,
             embeddedLyrics = entity.embeddedLyrics,
-            readExternalBytes = ::readExternalLyricsBytes
+            readExternalBytes = ::readExternalLyricsBytes,
+            preferredLocale = effectiveAppLocale()
         ).lines
     }
 

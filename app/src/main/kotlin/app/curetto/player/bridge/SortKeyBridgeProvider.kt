@@ -30,6 +30,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeParseException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -63,7 +64,10 @@ class SortKeyBridgeProvider : ContentProvider() {
             BridgeEntryPoint::class.java
         )
         return when (method) {
-            METHOD_PING -> runBlocking(Dispatchers.IO) {
+            METHOD_PING -> runBounded(
+                timeoutMs = IPC_CALL_TIMEOUT_MS,
+                fallback = { Bundle().apply { putBoolean(KEY_OK, false) } }
+            ) {
                 Bundle().apply {
                     putBoolean(KEY_OK, true)
                     putString(KEY_APP_VERSION, BuildConfig.VERSION_NAME)
@@ -73,21 +77,38 @@ class SortKeyBridgeProvider : ContentProvider() {
                     )
                 }
             }
-            METHOD_GET_MISSING_SORT_KEYS -> runBlocking(Dispatchers.IO) {
+            METHOD_GET_MISSING_SORT_KEYS -> runBounded(
+                timeoutMs = IPC_CALL_TIMEOUT_MS,
+                fallback = { resultBundle(errorJson("Request timed out")) }
+            ) {
                 resultBundle(getMissingSortKeys(entryPoint, extras))
             }
-            METHOD_SEARCH_TRACKS -> runBlocking(Dispatchers.IO) {
+            METHOD_SEARCH_TRACKS -> runBounded(
+                timeoutMs = IPC_CALL_TIMEOUT_MS,
+                fallback = { resultBundle("[]") }
+            ) {
                 resultBundle(searchTracks(entryPoint, extras))
             }
-            METHOD_UPSERT_SORT_KEYS -> runBlocking(Dispatchers.IO) {
+            METHOD_UPSERT_SORT_KEYS -> runBounded(
+                timeoutMs = IPC_CALL_TIMEOUT_MS,
+                fallback = { resultBundle(errorJson("Request timed out")) }
+            ) {
                 resultBundle(upsertSortKeys(entryPoint, arg))
             }
-            METHOD_GET_PLAYBACK_STATS -> runBlocking(Dispatchers.IO) {
+            METHOD_GET_PLAYBACK_STATS -> runBounded(
+                timeoutMs = STATS_CALL_TIMEOUT_MS,
+                fallback = { resultBundle(statsErrorJson("Request timed out")) }
+            ) {
                 resultBundle(getPlaybackStats(entryPoint, extras))
             }
             else -> null
         }
     }
+
+    private fun <T> runBounded(timeoutMs: Long, fallback: () -> T, block: suspend () -> T): T =
+        runBlocking(Dispatchers.IO) {
+            withTimeoutOrNull(timeoutMs) { block() } ?: fallback()
+        }
 
     private suspend fun getMissingSortKeys(entryPoint: BridgeEntryPoint, extras: Bundle?): String {
         val requestedLimit = extras?.getInt(EXTRA_LIMIT, DEFAULT_LIMIT) ?: DEFAULT_LIMIT
@@ -424,6 +445,8 @@ class SortKeyBridgeProvider : ContentProvider() {
         private const val SEARCH_LIMIT = 30
         private const val DEFAULT_TOP_LIMIT = 10
         private const val MAX_TOP_LIMIT = 50
+        private const val IPC_CALL_TIMEOUT_MS = 10_000L
+        private const val STATS_CALL_TIMEOUT_MS = 20_000L
     }
 }
 

@@ -169,6 +169,27 @@ class LoopbackHttpServerTest {
             )
             assertEquals(411, missingContentLength.status)
 
+            val missingHost = send(
+                server,
+                "GET /health HTTP/1.1\r\n" +
+                    "Connection: close\r\n\r\n"
+            )
+            assertEquals(403, missingHost.status)
+
+            val dualFraming = send(
+                server,
+                "POST /mcp HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "Authorization: Bearer $TOKEN\r\n" +
+                    "Mcp-Method: tools/list\r\n" +
+                    "MCP-Protocol-Version: 2026-07-28\r\n" +
+                    "Content-Type: application/json\r\n" +
+                    "Transfer-Encoding: chunked\r\n" +
+                    "Content-Length: 2\r\n" +
+                    "Connection: close\r\n\r\n{}"
+            )
+            assertEquals(400, dualFraming.status)
+
             val oversized = send(
                 server,
                 "POST /mcp HTTP/1.1\r\n" +

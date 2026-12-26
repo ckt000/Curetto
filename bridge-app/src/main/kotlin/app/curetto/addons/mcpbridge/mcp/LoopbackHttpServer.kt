@@ -87,8 +87,12 @@ class LoopbackHttpServer(
         if (!running) return
         running = false
         runCatching { serverSocket?.close() }
-        acceptThread?.interrupt()
+        val thread = acceptThread
+        acceptThread = null
+        thread?.interrupt()
         workers.shutdownNow()
+        runCatching { thread?.join(STOP_TIMEOUT_MS) }
+        runCatching { workers.awaitTermination(STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
     }
 
     private fun acceptLoop(socket: ServerSocket) {
@@ -219,7 +223,7 @@ class LoopbackHttpServer(
 
     private fun isAllowedHostAndOrigin(headers: Map<String, String>): Boolean {
         val host = headers[HEADER_HOST]?.trim()?.lowercase(Locale.ROOT)
-        if (host != null && !isLoopbackHost(host)) return false
+        if (host.isNullOrEmpty() || !isLoopbackHost(host)) return false
         val origin = headers[HEADER_ORIGIN]?.trim()
         if (!origin.isNullOrEmpty()) {
             val originHost = runCatching { URI(origin).host?.lowercase(Locale.ROOT) }
@@ -240,6 +244,9 @@ class LoopbackHttpServer(
 
     private fun readRequestBody(input: InputStream, headers: Map<String, String>): BodyReadResult {
         val transferEncoding = headers[HEADER_TRANSFER_ENCODING]
+        val hasContentLength = headers.containsKey(HEADER_CONTENT_LENGTH)
+        // RFC 9112 §6.3: reject messages containing both Transfer-Encoding and Content-Length.
+        if (transferEncoding != null && hasContentLength) return BodyReadResult.BadRequest
         val isChunked = transferEncoding?.split(',')?.any { token ->
             token.trim().equals("chunked", ignoreCase = true)
         } == true
@@ -424,5 +431,6 @@ class LoopbackHttpServer(
         const val WORKER_MAX_THREADS = 8
         const val WORKER_KEEP_ALIVE_SEC = 60L
         const val WORKER_QUEUE_CAPACITY = 32
+        const val STOP_TIMEOUT_MS = 1_000L
     }
 }

@@ -1,12 +1,29 @@
 package app.curetto.player.core.scanner
 
 import app.curetto.player.core.model.LyricsSource
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
+import org.kxml2.io.KXmlParser
+import org.xmlpull.v1.XmlPullParser
 
 class LyricsResolverTest {
+    private lateinit var originalParserFactory: () -> XmlPullParser
+
+    @Before
+    fun setUp() {
+        originalParserFactory = TtmlParser.parserFactory
+        TtmlParser.parserFactory = { KXmlParser() }
+    }
+
+    @After
+    fun tearDown() {
+        TtmlParser.parserFactory = originalParserFactory
+    }
+
     @Test
     fun externalFileWinsAndReportsBothSources() {
         val resolved = LyricsResolver.resolve(

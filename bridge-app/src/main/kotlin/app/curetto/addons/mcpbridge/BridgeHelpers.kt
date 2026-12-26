@@ -10,9 +10,6 @@ import app.curetto.addons.R
 import app.curetto.addons.mcpbridge.data.CurettoIpcClient
 import app.curetto.addons.mcpbridge.data.IpcPing
 import app.curetto.addons.runtime.AddonLocaleHelper
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -67,18 +64,18 @@ internal fun buildMcpClientConfig(port: Int, token: String): String = buildJsonO
     )
 }.toString()
 
-internal fun buildSortKeyPrompt(): String = listOf(
-    "Connect to the local Curetto Bridge MCP server using the configured URL and Bearer token.",
-    "1. Call get_missing_sort_keys page by page until all missing tracks are processed " +
-        "(check totalMissing and hasMore).",
-    "2. For Japanese titles or artists containing Kanji, provide accurate official " +
-        "full-width Katakana readings, including anime/game ateji " +
-        "(e.g., 「涙×」 -> 「ナミダジャナイ」).",
-    "3. Skip pure English titles and titles that already consist only of kana/Latin characters.",
-    "4. Submit updates in batches using upsert_sort_keys with trackFingerprint and " +
-        "titleSortKey and/or artistSortKey. Never fabricate trackFingerprint.",
-    "5. Continue paging until no missing sort keys remain."
-).joinToString("\n")
+/** Single source of truth for MCP sort-key instructions shared by discovery and UI copy prompt. */
+internal const val SORT_KEY_INSTRUCTIONS: String =
+    "Use get_missing_sort_keys to page through tracks missing a title sort key; upsert each " +
+        "with trackFingerprint and a non-blank titleSortKey (artistSortKey is optional and does " +
+        "not clear missing state). Provide accurate official full-width Katakana readings for " +
+        "Japanese Kanji/ateji (e.g. 「涙×」->「ナミダジャナイ」); skip pure English or " +
+        "already-kana titles. Query playback statistics for a time range with get_playback_stats."
+
+internal fun buildSortKeyPrompt(): String =
+    "Connect to the local Curetto Bridge MCP server using the configured URL and Bearer token.\n" +
+        SORT_KEY_INSTRUCTIONS +
+        "\nNever fabricate trackFingerprint and continue paging until hasMore is false."
 
 internal fun isIgnoringBatteryOptimizations(context: Context): Boolean {
     val powerManager = context.getSystemService(PowerManager::class.java) ?: return false
@@ -92,12 +89,6 @@ internal fun hasNotificationPermission(context: Context): Boolean {
         Manifest.permission.POST_NOTIFICATIONS
     ) == PackageManager.PERMISSION_GRANTED
 }
-
-private val LOG_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
-
-internal fun formatTime(timestampMs: Long): String = Instant.ofEpochMilli(timestampMs)
-    .atZone(ZoneId.systemDefault())
-    .format(LOG_TIME_FORMATTER)
 
 internal sealed interface BridgeHealth {
     data object Checking : BridgeHealth

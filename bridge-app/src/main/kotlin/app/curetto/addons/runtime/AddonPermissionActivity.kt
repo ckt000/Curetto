@@ -7,10 +7,10 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import androidx.core.net.toUri
 import app.curetto.addon.api.AddonContract
 import app.curetto.addons.R
 
@@ -23,6 +23,7 @@ class AddonPermissionActivity : Activity() {
     private var resetQuota = false
     private var requestIgnoreBatteryOptimizations = false
     private var localizedContext: Context? = null
+    private var quotaDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,6 +57,12 @@ class AddonPermissionActivity : Activity() {
         }
     }
 
+    override fun onDestroy() {
+        quotaDialog?.dismiss()
+        quotaDialog = null
+        super.onDestroy()
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
@@ -73,16 +80,18 @@ class AddonPermissionActivity : Activity() {
             return
         }
         val context = localizedContext ?: this
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        quotaDialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(context.getString(R.string.quota_reset_title))
             .setMessage(context.getString(R.string.quota_reset_message))
             .setPositiveButton(context.getString(R.string.quota_reset_confirm)) { _, _ ->
+                quotaDialog = null
                 AddonRuntimeState.clearQuotaExhausted()
                 proceedAfterQuota()
             }
             .setOnCancelListener {
-                AddonRuntimeState.clearQuotaExhausted()
-                proceedAfterQuota()
+                quotaDialog = null
+                // Canceling must NOT clear the quota-exhausted warning state.
+                finish()
             }
             .show()
     }
@@ -96,7 +105,7 @@ class AddonPermissionActivity : Activity() {
             startActivity(
                 Intent(
                     Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    Uri.parse("package:$packageName")
+                    "package:$packageName".toUri()
                 )
             )
             true
@@ -116,7 +125,7 @@ class AddonPermissionActivity : Activity() {
             startActivity(
                 Intent(
                     Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.parse("package:$packageName")
+                    "package:$packageName".toUri()
                 )
             )
         } catch (_: ActivityNotFoundException) {

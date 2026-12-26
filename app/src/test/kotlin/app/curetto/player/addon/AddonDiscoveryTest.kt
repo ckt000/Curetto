@@ -114,7 +114,11 @@ class AddonDiscoveryTest {
             ),
             DiscoveredAddon(
                 packageName = "pkg.alpha",
-                descriptor = AddonDescriptor(addonId = "baseline")
+                descriptor = AddonDescriptor(
+                    addonId = "baseline",
+                    apiVersion = 1,
+                    minHostApiVersion = 1
+                )
             )
         )
 
@@ -148,5 +152,31 @@ class AddonDiscoveryTest {
             ),
             mapStartFailure(RuntimeException("unexpected"))
         )
+    }
+
+    @Test
+    fun isDeclaredServiceRequiresExactPackageAndServiceMatch() {
+        val addons = AddonDiscovery.aggregate(
+            listOf(
+                DiscoveredAddon(
+                    packageName = "pkg.alpha",
+                    descriptor = AddonDescriptor(
+                        addonId = "bridge",
+                        serviceClassName = "pkg.alpha.BridgeService"
+                    )
+                )
+            )
+        )
+
+        assertTrue(
+            AddonDiscovery.isDeclaredService(addons, "pkg.alpha", "pkg.alpha.BridgeService")
+        )
+        assertFalse(
+            AddonDiscovery.isDeclaredService(addons, "pkg.alpha", "pkg.alpha.OtherService")
+        )
+        assertFalse(
+            AddonDiscovery.isDeclaredService(addons, "pkg.beta", "pkg.alpha.BridgeService")
+        )
+        assertFalse(AddonDiscovery.isDeclaredService(addons, "pkg.alpha", ""))
     }
 }
