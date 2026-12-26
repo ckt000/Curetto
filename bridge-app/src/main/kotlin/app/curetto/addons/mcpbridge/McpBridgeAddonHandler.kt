@@ -57,23 +57,23 @@ class McpBridgeAddonHandler : AddonHandler {
             )
             lastKnownSettings = settings
             StatusSnapshot(
-                port = settings.port,
-                token = settings.token,
-                idleTimeoutMinutes = settings.idleTimeoutMinutes,
+                settings = settings,
                 health = cachedOrFreshHealth(localizedContext, localeTag)
             )
         } ?: run {
-            val previous = lastKnownSettings
+            val previous = lastKnownSettings ?: CachedSettings(
+                port = BridgePreferences.DEFAULT_PORT,
+                token = "",
+                idleTimeoutMinutes = BridgePreferences.DEFAULT_IDLE_TIMEOUT_MINUTES
+            )
             StatusSnapshot(
-                port = previous?.port ?: BridgePreferences.DEFAULT_PORT,
-                token = previous?.token.orEmpty(),
-                idleTimeoutMinutes = previous?.idleTimeoutMinutes
-                    ?: BridgePreferences.DEFAULT_IDLE_TIMEOUT_MINUTES,
+                settings = previous,
                 health = BridgeHealth.Error(
                     localizedContext.getString(R.string.health_error_not_ready)
                 )
             )
         }
+        val settings = snapshot.settings
         val serviceState = BridgeRuntime.state.value
         val quotaExhausted = AddonRuntimeState.dataSyncQuotaExhausted.value
         val strings = object : BridgeStringProvider {
@@ -91,10 +91,10 @@ class McpBridgeAddonHandler : AddonHandler {
                 notificationsGranted = hasNotificationPermission(context),
                 quotaExhausted = quotaExhausted,
                 isRunning = serviceState.isRunning,
-                port = if (serviceState.isRunning) serviceState.port else snapshot.port,
+                port = if (serviceState.isRunning) serviceState.port else settings.port,
                 error = serviceState.error,
-                idleTimeoutMinutes = snapshot.idleTimeoutMinutes,
-                token = snapshot.token,
+                idleTimeoutMinutes = settings.idleTimeoutMinutes,
+                token = settings.token,
                 logs = McpLogBus.entries.value,
                 buildShortHash = BuildConfig.GIT_SHORT_HASH,
                 buildCommitTime = BuildConfig.GIT_COMMIT_TIME,
@@ -160,6 +160,7 @@ class McpBridgeAddonHandler : AddonHandler {
                         true
                     } == true
                     if (saved) {
+                        lastKnownSettings = lastKnownSettings?.copy(port = port)
                         AddonActionResponse(success = true)
                     } else {
                         AddonActionResponse(
@@ -182,6 +183,7 @@ class McpBridgeAddonHandler : AddonHandler {
                         true
                     } == true
                     if (saved) {
+                        lastKnownSettings = lastKnownSettings?.copy(idleTimeoutMinutes = minutes)
                         AddonActionResponse(success = true)
                     } else {
                         AddonActionResponse(
@@ -192,16 +194,16 @@ class McpBridgeAddonHandler : AddonHandler {
                 }
             }
             ACTION_RESET_TOKEN -> {
-                val reset = runBounded(PROVIDER_CALL_TIMEOUT_MS) {
+                val newToken = runBounded(PROVIDER_CALL_TIMEOUT_MS) {
                     BridgePreferences(context).resetBearerToken()
-                    true
-                } == true
-                if (!reset) {
+                }
+                if (newToken == null) {
                     return AddonActionResponse(
                         success = false,
                         message = localizedContext.getString(R.string.health_error_not_ready)
                     )
                 }
+                lastKnownSettings = lastKnownSettings?.copy(token = newToken)
                 stop(context)
                 AddonActionResponse(
                     success = true,
@@ -264,12 +266,7 @@ class McpBridgeAddonHandler : AddonHandler {
 
     private data class CachedSettings(val port: Int, val token: String, val idleTimeoutMinutes: Int)
 
-    private data class StatusSnapshot(
-        val port: Int,
-        val token: String,
-        val idleTimeoutMinutes: Int,
-        val health: BridgeHealth
-    )
+    private data class StatusSnapshot(val settings: CachedSettings, val health: BridgeHealth)
 
     companion object {
         private const val HEALTH_CACHE_TTL_MS = 3_000L

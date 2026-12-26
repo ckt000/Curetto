@@ -136,9 +136,10 @@ class AddonGatewayImpl @Inject constructor(
         }
         val declaredInLiveList =
             AddonDiscovery.isDeclaredService(_addons.value, packageName, serviceClassName)
-        val declaredInCache = cachedDescriptorsSnapshot[packageName].orEmpty().any { descriptor ->
-            descriptor.serviceClassName == serviceClassName
-        }
+        val declaredInCache = serviceClassName.isNotBlank() &&
+            cachedDescriptorsSnapshot[packageName].orEmpty().any { descriptor ->
+                descriptor.serviceClassName == serviceClassName
+            }
         if (!declaredInLiveList && !declaredInCache) {
             return AddonStartResult.Failed(
                 reason = AddonStartFailureReason.INVALID_STATE,

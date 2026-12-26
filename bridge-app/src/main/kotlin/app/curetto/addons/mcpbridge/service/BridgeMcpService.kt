@@ -39,7 +39,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -56,41 +55,47 @@ object BridgeRuntime {
     private val _state = MutableStateFlow(BridgeServiceState())
     val state: StateFlow<BridgeServiceState> = _state.asStateFlow()
     private val nextGeneration = AtomicLong(0L)
-
-    @Volatile
+    private val lock = Any()
     private var activeGeneration = 0L
 
     internal fun acquireGeneration(): Long = nextGeneration.incrementAndGet()
 
-    internal fun onStarted(generation: Long, port: Int, remainingMs: Long) {
-        activeGeneration = generation
-        _state.value = BridgeServiceState(
-            isRunning = true,
-            port = port,
-            remainingMs = remainingMs,
-            error = null
-        )
-    }
+    internal fun currentGeneration(): Long = synchronized(lock) { activeGeneration }
 
-    internal fun onCountdown(generation: Long, remainingMs: Long) {
-        _state.update { current ->
-            if (current.isRunning && activeGeneration == generation) {
-                current.copy(remainingMs = remainingMs)
-            } else {
-                current
-            }
+    internal fun onStarted(generation: Long, port: Int, remainingMs: Long) {
+        synchronized(lock) {
+            if (generation < activeGeneration) return
+            activeGeneration = generation
+            _state.value = BridgeServiceState(
+                isRunning = true,
+                port = port,
+                remainingMs = remainingMs,
+                error = null
+            )
         }
     }
 
-    internal fun onStopped(generation: Long? = null) {
-        if (generation != null && activeGeneration != generation) return
-        _state.update { current -> current.copy(isRunning = false, remainingMs = 0L) }
+    internal fun onCountdown(generation: Long, remainingMs: Long) {
+        synchronized(lock) {
+            val current = _state.value
+            if (!current.isRunning || activeGeneration != generation) return
+            _state.value = current.copy(remainingMs = remainingMs)
+        }
+    }
+
+    internal fun onStopped(generation: Long) {
+        synchronized(lock) {
+            if (activeGeneration != generation) return
+            _state.value = _state.value.copy(isRunning = false, remainingMs = 0L)
+        }
     }
 
     internal fun onError(generation: Long, message: String) {
-        if (activeGeneration != 0L && activeGeneration != generation) return
-        activeGeneration = generation
-        _state.value = BridgeServiceState(isRunning = false, error = message)
+        synchronized(lock) {
+            if (activeGeneration > generation) return
+            activeGeneration = generation
+            _state.value = BridgeServiceState(isRunning = false, error = message)
+        }
     }
 }
 
@@ -331,9 +336,10 @@ class BridgeMcpService : Service() {
         }
 
         fun stop(context: Context) {
+            val expectedGeneration = BridgeRuntime.currentGeneration()
             val stopped = context.stopService(Intent(context, BridgeMcpService::class.java))
             if (!stopped) {
-                BridgeRuntime.onStopped()
+                BridgeRuntime.onStopped(expectedGeneration)
             }
         }
 
