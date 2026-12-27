@@ -27,21 +27,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -53,18 +51,13 @@ import app.curetto.player.core.designsystem.component.HiResBadge
 import app.curetto.player.core.designsystem.component.fixedLineHeightSlot
 import app.curetto.player.core.designsystem.image.CurettoArtwork
 import app.curetto.player.core.designsystem.theme.LocalMiniPlayerPadding
-import app.curetto.player.core.model.AlbumSortField
 import app.curetto.player.core.model.AlbumSummary
-import app.curetto.player.core.model.ArtistSortField
 import app.curetto.player.core.model.ArtistSummary
 import app.curetto.player.core.model.FolderSummary
 import app.curetto.player.core.model.GenreSummary
 import app.curetto.player.core.model.GridDensity
-import app.curetto.player.core.model.PlaylistSortField
 import app.curetto.player.core.model.PlaylistSummary
-import app.curetto.player.core.model.SortDirection
 import app.curetto.player.core.model.TrackSummary
-import app.curetto.player.feature.library.components.CreatePlaylistDialog
 import app.curetto.player.feature.library.components.TrackRow
 
 @Composable
@@ -73,54 +66,40 @@ internal fun AlbumsTab(
     query: String,
     gridMinSize: Dp,
     gridDensity: GridDensity,
-    sortField: AlbumSortField,
-    sortDirection: SortDirection,
-    onSortSelect: (AlbumSortField) -> Unit,
-    onOpenAlbum: (String) -> Unit
+    onOpenAlbum: (String) -> Unit,
+    onScrollableChange: (Boolean) -> Unit
 ) {
     val gridState = rememberLazyGridState()
     val gridMetrics = gridDensity.gridMetrics(LocalMiniPlayerPadding.current + 16.dp)
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End
+    val canScroll by remember(gridState) {
+        derivedStateOf { gridState.canScrollForward || gridState.canScrollBackward }
+    }
+    LaunchedEffect(canScroll) {
+        onScrollableChange(canScroll)
+    }
+    if (albums.isEmpty()) {
+        EmptyTabMessage(
+            text = if (query.isNotBlank()) {
+                stringResource(R.string.library_search_no_match)
+            } else {
+                stringResource(R.string.albums_empty)
+            }
+        )
+    } else {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(minSize = gridMinSize),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = gridMetrics.contentPadding,
+            horizontalArrangement = Arrangement.spacedBy(gridMetrics.spacing),
+            verticalArrangement = Arrangement.spacedBy(gridMetrics.spacing)
         ) {
-            SortSelectorChip(
-                field = sortField,
-                direction = sortDirection,
-                options = AlbumSortField.entries,
-                labelFor = { field -> stringResource(albumSortLabelRes(field)) },
-                onSelect = onSortSelect
-            )
-        }
-        if (albums.isEmpty()) {
-            EmptyTabMessage(
-                text = if (query.isNotBlank()) {
-                    stringResource(R.string.library_search_no_match)
-                } else {
-                    stringResource(R.string.albums_empty)
-                },
-                modifier = Modifier.weight(1f)
-            )
-        } else {
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Adaptive(minSize = gridMinSize),
-                modifier = Modifier.weight(1f),
-                contentPadding = gridMetrics.contentPadding,
-                horizontalArrangement = Arrangement.spacedBy(gridMetrics.spacing),
-                verticalArrangement = Arrangement.spacedBy(gridMetrics.spacing)
-            ) {
-                gridItems(items = albums, key = { it.albumKey }) { album ->
-                    AlbumCard(
-                        album = album,
-                        contentPadding = gridMetrics.cardPadding,
-                        onClick = { onOpenAlbum(album.albumKey) }
-                    )
-                }
+            gridItems(items = albums, key = { it.albumKey }) { album ->
+                AlbumCard(
+                    album = album,
+                    contentPadding = gridMetrics.cardPadding,
+                    onClick = { onOpenAlbum(album.albumKey) }
+                )
             }
         }
     }
@@ -203,54 +182,40 @@ internal fun ArtistsTab(
     query: String,
     gridMinSize: Dp,
     gridDensity: GridDensity,
-    sortField: ArtistSortField,
-    sortDirection: SortDirection,
-    onSortSelect: (ArtistSortField) -> Unit,
-    onOpenArtist: (String) -> Unit
+    onOpenArtist: (String) -> Unit,
+    onScrollableChange: (Boolean) -> Unit
 ) {
     val gridState = rememberLazyGridState()
     val gridMetrics = gridDensity.gridMetrics(LocalMiniPlayerPadding.current + 16.dp)
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End
+    val canScroll by remember(gridState) {
+        derivedStateOf { gridState.canScrollForward || gridState.canScrollBackward }
+    }
+    LaunchedEffect(canScroll) {
+        onScrollableChange(canScroll)
+    }
+    if (artists.isEmpty()) {
+        EmptyTabMessage(
+            text = if (query.isNotBlank()) {
+                stringResource(R.string.library_search_no_match)
+            } else {
+                stringResource(R.string.artists_empty)
+            }
+        )
+    } else {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(minSize = gridMinSize),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = gridMetrics.contentPadding,
+            horizontalArrangement = Arrangement.spacedBy(gridMetrics.spacing),
+            verticalArrangement = Arrangement.spacedBy(gridMetrics.spacing)
         ) {
-            SortSelectorChip(
-                field = sortField,
-                direction = sortDirection,
-                options = ArtistSortField.entries,
-                labelFor = { field -> stringResource(artistSortLabelRes(field)) },
-                onSelect = onSortSelect
-            )
-        }
-        if (artists.isEmpty()) {
-            EmptyTabMessage(
-                text = if (query.isNotBlank()) {
-                    stringResource(R.string.library_search_no_match)
-                } else {
-                    stringResource(R.string.artists_empty)
-                },
-                modifier = Modifier.weight(1f)
-            )
-        } else {
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Adaptive(minSize = gridMinSize),
-                modifier = Modifier.weight(1f),
-                contentPadding = gridMetrics.contentPadding,
-                horizontalArrangement = Arrangement.spacedBy(gridMetrics.spacing),
-                verticalArrangement = Arrangement.spacedBy(gridMetrics.spacing)
-            ) {
-                gridItems(items = artists, key = { it.name }) { artist ->
-                    ArtistCard(
-                        artist = artist,
-                        contentPadding = gridMetrics.artistCardPadding,
-                        onClick = { onOpenArtist(artist.name) }
-                    )
-                }
+            gridItems(items = artists, key = { it.name }) { artist ->
+                ArtistCard(
+                    artist = artist,
+                    contentPadding = gridMetrics.artistCardPadding,
+                    onClick = { onOpenArtist(artist.name) }
+                )
             }
         }
     }
@@ -309,9 +274,16 @@ private fun ArtistCard(artist: ArtistSummary, contentPadding: PaddingValues, onC
 internal fun FoldersTab(
     folders: List<FolderSummary>,
     query: String,
-    onOpenFolder: (String) -> Unit
+    onOpenFolder: (String) -> Unit,
+    onScrollableChange: (Boolean) -> Unit
 ) {
     val listState = rememberLazyListState()
+    val canScroll by remember(listState) {
+        derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
+    }
+    LaunchedEffect(canScroll) {
+        onScrollableChange(canScroll)
+    }
     if (folders.isEmpty()) {
         EmptyTabMessage(
             text = if (query.isNotBlank()) {
@@ -375,78 +347,42 @@ internal fun PlaylistsTab(
     query: String,
     gridMinSize: Dp,
     gridDensity: GridDensity,
-    sortField: PlaylistSortField,
-    sortDirection: SortDirection,
-    onSortSelect: (PlaylistSortField) -> Unit,
     onOpenPlaylist: (Long) -> Unit,
-    onCreatePlaylist: (String) -> Unit
+    onScrollableChange: (Boolean) -> Unit
 ) {
-    var showCreateDialog by rememberSaveable { mutableStateOf(false) }
     val gridState = rememberLazyGridState()
     val gridMetrics = gridDensity.gridMetrics(LocalMiniPlayerPadding.current + 16.dp)
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            SortSelectorChip(
-                field = sortField,
-                direction = sortDirection,
-                options = PlaylistSortField.entries,
-                labelFor = { field -> stringResource(playlistSortLabelRes(field)) },
-                onSelect = onSortSelect
-            )
-            FilledTonalButton(
-                onClick = { showCreateDialog = true },
-                modifier = Modifier.testTag("playlists_create_button")
-            ) {
-                Icon(
-                    painter = painterResource(DesignR.drawable.ic_add),
-                    contentDescription = null
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.playlists_create))
-            }
-        }
-        if (playlists.isEmpty()) {
-            EmptyTabMessage(
-                text = if (query.isNotBlank()) {
-                    stringResource(R.string.library_search_no_match)
-                } else {
-                    stringResource(R.string.playlists_empty)
-                },
-                modifier = Modifier.weight(1f)
-            )
-        } else {
-            LazyVerticalGrid(
-                state = gridState,
-                columns = GridCells.Adaptive(minSize = gridMinSize),
-                modifier = Modifier.weight(1f),
-                contentPadding = gridMetrics.contentPadding,
-                horizontalArrangement = Arrangement.spacedBy(gridMetrics.spacing),
-                verticalArrangement = Arrangement.spacedBy(gridMetrics.spacing)
-            ) {
-                gridItems(items = playlists, key = { it.id }) { playlist ->
-                    PlaylistCard(
-                        playlist = playlist,
-                        contentPadding = gridMetrics.cardPadding,
-                        onClick = { onOpenPlaylist(playlist.id) }
-                    )
-                }
-            }
-        }
+    val canScroll by remember(gridState) {
+        derivedStateOf { gridState.canScrollForward || gridState.canScrollBackward }
     }
-    if (showCreateDialog) {
-        CreatePlaylistDialog(
-            onDismiss = { showCreateDialog = false },
-            onCreate = { name ->
-                showCreateDialog = false
-                onCreatePlaylist(name)
+    LaunchedEffect(canScroll) {
+        onScrollableChange(canScroll)
+    }
+    if (playlists.isEmpty()) {
+        EmptyTabMessage(
+            text = if (query.isNotBlank()) {
+                stringResource(R.string.library_search_no_match)
+            } else {
+                stringResource(R.string.playlists_empty)
             }
         )
+    } else {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(minSize = gridMinSize),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = gridMetrics.contentPadding,
+            horizontalArrangement = Arrangement.spacedBy(gridMetrics.spacing),
+            verticalArrangement = Arrangement.spacedBy(gridMetrics.spacing)
+        ) {
+            gridItems(items = playlists, key = { it.id }) { playlist ->
+                PlaylistCard(
+                    playlist = playlist,
+                    contentPadding = gridMetrics.cardPadding,
+                    onClick = { onOpenPlaylist(playlist.id) }
+                )
+            }
+        }
     }
 }
 
@@ -513,10 +449,17 @@ internal fun GenresTab(
     genres: List<GenreSummary>,
     query: String,
     onLoadGenreTracks: suspend (String) -> List<TrackSummary>,
-    onPlayTracks: (List<TrackSummary>, Int) -> Unit
+    onPlayTracks: (List<TrackSummary>, Int) -> Unit,
+    onScrollableChange: (Boolean) -> Unit
 ) {
     var selectedGenre by remember { mutableStateOf<GenreSummary?>(null) }
     val listState = rememberLazyListState()
+    val canScroll by remember(listState) {
+        derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
+    }
+    LaunchedEffect(canScroll) {
+        onScrollableChange(canScroll)
+    }
     if (genres.isEmpty()) {
         EmptyTabMessage(
             text = if (query.isNotBlank()) {

@@ -18,6 +18,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -231,7 +232,9 @@ internal fun SongsActionButton(
 ) {
     FilledTonalButton(
         onClick = onClick,
-        modifier = modifier.defaultMinSize(minWidth = 1.dp, minHeight = 36.dp),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .defaultMinSize(minWidth = 1.dp, minHeight = 40.dp),
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
     ) {
         Icon(
@@ -239,42 +242,50 @@ internal fun SongsActionButton(
             contentDescription = null,
             modifier = Modifier.size(18.dp)
         )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(text = text, maxLines = 1)
+        Spacer(modifier = Modifier.width(4.dp))
+        Text(text = text, maxLines = 1, softWrap = false)
     }
 }
 
 /**
- * Fades the viewport edges of a horizontally scrollable row while it can scroll in that direction.
- * Apply this before the scroll modifier so the fades stay pinned to the viewport, not the content.
+ * Fades the viewport edges of a horizontally scrollable container while it can scroll in that
+ * direction. Apply this before the scroll modifier so the fades stay pinned to the viewport.
  */
-internal fun Modifier.horizontalFadeEdge(scrollState: ScrollState): Modifier =
-    graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-        .drawWithContent {
-            drawContent()
-            val leftFadeWidth = 12.dp.toPx()
-            val rightFadeWidth = 16.dp.toPx()
-            if (scrollState.canScrollBackward) {
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(Color.Transparent, Color.Black),
-                        startX = 0f,
-                        endX = leftFadeWidth
-                    ),
-                    size = Size(leftFadeWidth, size.height),
-                    blendMode = BlendMode.DstIn
-                )
-            }
-            if (scrollState.canScrollForward) {
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(Color.Black, Color.Transparent),
-                        startX = size.width - rightFadeWidth,
-                        endX = size.width
-                    ),
-                    topLeft = Offset(size.width - rightFadeWidth, 0f),
-                    size = Size(rightFadeWidth, size.height),
-                    blendMode = BlendMode.DstIn
-                )
-            }
+internal fun Modifier.horizontalFadeEdge(
+    canScrollBackward: Boolean,
+    canScrollForward: Boolean
+): Modifier = graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    .drawWithContent {
+        drawContent()
+        val leftFadeWidth = 12.dp.toPx()
+        val rightFadeWidth = 16.dp.toPx()
+        if (canScrollBackward) {
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(Color.Transparent, Color.Black),
+                    startX = 0f,
+                    endX = leftFadeWidth
+                ),
+                size = Size(leftFadeWidth, size.height),
+                blendMode = BlendMode.DstIn
+            )
         }
+        if (canScrollForward) {
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(Color.Black, Color.Transparent),
+                    startX = size.width - rightFadeWidth,
+                    endX = size.width
+                ),
+                topLeft = Offset(size.width - rightFadeWidth, 0f),
+                size = Size(rightFadeWidth, size.height),
+                blendMode = BlendMode.DstIn
+            )
+        }
+    }
+
+internal fun Modifier.horizontalFadeEdge(scrollState: ScrollState): Modifier =
+    horizontalFadeEdge(
+        canScrollBackward = scrollState.canScrollBackward,
+        canScrollForward = scrollState.canScrollForward
+    )

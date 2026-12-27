@@ -21,7 +21,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
@@ -31,6 +31,8 @@ import androidx.compose.material3.adaptive.navigation3.ListDetailSceneStrategy
 import androidx.compose.material3.adaptive.navigation3.rememberListDetailSceneStrategy
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -141,12 +143,17 @@ fun CurettoNavRoot(
         artworkColorMode = preferences.artworkColorMode
     ) {
         val windowAdaptiveInfo = currentWindowAdaptiveInfoV2()
-        val listDetailDirective = remember(windowAdaptiveInfo) {
+        val isCompactHeight = !windowAdaptiveInfo.windowSizeClass.isHeightAtLeastBreakpoint(
+            WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND
+        )
+        val navigationSuiteType = if (isCompactHeight) {
+            NavigationSuiteType.NavigationRail
+        } else {
+            NavigationSuiteScaffoldDefaults.navigationSuiteType(windowAdaptiveInfo)
+        }
+        val listDetailDirective = remember(windowAdaptiveInfo, isCompactHeight) {
             val defaultDirective = calculatePaneScaffoldDirective(windowAdaptiveInfo)
-            val hasMediumHeight = windowAdaptiveInfo.windowSizeClass.isHeightAtLeastBreakpoint(
-                WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND
-            )
-            if (hasMediumHeight) {
+            if (!isCompactHeight) {
                 defaultDirective
             } else {
                 defaultDirective.copy(
@@ -246,6 +253,7 @@ fun CurettoNavRoot(
                     )
             ) {
                 NavigationSuiteScaffold(
+                    navigationSuiteType = navigationSuiteType,
                     navigationItems = {
                         NavigationSuiteItem(
                             selected = activeDestination == RootDestination.LIBRARY,
@@ -444,13 +452,13 @@ fun CurettoNavRoot(
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
                                 .onSizeChanged { size -> miniPlayerHeightPx = size.height }
                         ) {
                             MiniPlayer(
                                 onExpand = openNowPlaying,
-                                modifier = Modifier
-                                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                                    .testTag("mini_player")
+                                compactHeight = isCompactHeight,
+                                modifier = Modifier.testTag("mini_player")
                             )
                         }
                     }

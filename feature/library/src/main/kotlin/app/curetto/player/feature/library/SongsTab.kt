@@ -1,25 +1,20 @@
 package app.curetto.player.feature.library
 
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -27,16 +22,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
-import app.curetto.player.core.designsystem.R as DesignR
 import app.curetto.player.core.designsystem.theme.LocalMiniPlayerPadding
-import app.curetto.player.core.model.SortDirection
 import app.curetto.player.core.model.TrackSortField
 import app.curetto.player.core.model.TrackSummary
 import app.curetto.player.feature.library.components.DraggableFastIndexBar
@@ -56,19 +48,21 @@ internal fun SongsTab(
     locateRequest: LocateTrackRequest?,
     onLocateConsumed: (Long) -> Unit,
     onPlay: (TrackSummary) -> Unit,
-    onPlayAll: () -> Unit,
-    onPlayRandom: () -> Unit,
-    onSmartPick: () -> Unit,
     sortField: TrackSortField,
-    sortDirection: SortDirection,
-    onSortSelect: (TrackSortField) -> Unit,
     onEnqueueNext: (TrackSummary) -> Unit,
     onAddToPlaylist: (TrackSummary) -> Unit,
+    onScrollableChange: (Boolean) -> Unit,
     isCompactHeight: Boolean = false
 ) {
     val listState = rememberLazyListState()
-    val actionsScrollState = rememberScrollState()
     val miniPlayerPadding = LocalMiniPlayerPadding.current
+    val canScroll by remember(listState) {
+        derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
+    }
+    LaunchedEffect(canScroll) {
+        onScrollableChange(canScroll)
+    }
+
     if (pagingItems.itemCount == 0) {
         if (pagingItems.loadState.refresh is LoadState.Loading) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -133,109 +127,61 @@ internal fun SongsTab(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    horizontal = 16.dp,
-                    vertical = if (isCompactHeight) 0.dp else 4.dp
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize()
         ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalFadeEdge(actionsScrollState)
-                    .horizontalScroll(actionsScrollState),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                SongsActionButton(
-                    text = stringResource(R.string.play_all),
-                    iconRes = DesignR.drawable.ic_play_arrow,
-                    onClick = onPlayAll,
-                    modifier = Modifier.testTag("songs_play_all_button")
-                )
-                SongsActionButton(
-                    text = stringResource(R.string.play_random),
-                    iconRes = DesignR.drawable.ic_shuffle,
-                    onClick = onPlayRandom,
-                    modifier = Modifier.testTag("songs_play_random_button")
-                )
-                SongsActionButton(
-                    text = stringResource(R.string.songs_play_smart),
-                    iconRes = DesignR.drawable.ic_auto_awesome,
-                    onClick = onSmartPick,
-                    modifier = Modifier.testTag("songs_smart_pick_button")
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-            }
-            SortSelectorChip(
-                field = sortField,
-                direction = sortDirection,
-                options = TrackSortField.entries,
-                labelFor = { field -> stringResource(trackSortLabelRes(field)) },
-                onSelect = onSortSelect
-            )
-        }
-        Box(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(
-                    count = pagingItems.itemCount,
-                    key = pagingItems.itemKey { item ->
-                        when (item) {
-                            is SongListItem.Header -> "header_${item.anchorFileId}"
-                            is SongListItem.Track -> item.summary.fileId
-                        }
-                    },
-                    contentType = pagingItems.itemContentType { item ->
-                        when (item) {
-                            is SongListItem.Header -> "header"
-                            is SongListItem.Track -> "track"
-                        }
+            items(
+                count = pagingItems.itemCount,
+                key = pagingItems.itemKey { item ->
+                    when (item) {
+                        is SongListItem.Header -> "header_${item.anchorFileId}"
+                        is SongListItem.Track -> item.summary.fileId
                     }
-                ) { index ->
-                    when (val item = pagingItems[index]) {
-                        null -> SongPlaceholderRow()
-                        is SongListItem.Header -> SectionTitle(
-                            text = item.sectionKey.ifBlank { albumFallback },
-                            compactHeight = isCompactHeight
+                },
+                contentType = pagingItems.itemContentType { item ->
+                    when (item) {
+                        is SongListItem.Header -> "header"
+                        is SongListItem.Track -> "track"
+                    }
+                }
+            ) { index ->
+                when (val item = pagingItems[index]) {
+                    null -> SongPlaceholderRow()
+                    is SongListItem.Header -> SectionTitle(
+                        text = item.sectionKey.ifBlank { albumFallback },
+                        compactHeight = isCompactHeight
+                    )
+                    is SongListItem.Track -> {
+                        val track = item.summary
+                        SongTrackRow(
+                            track = track,
+                            onClick = { onPlay(track) },
+                            isCurrentPlaying = track.fileId == currentPlayingFileId,
+                            isHighlighted = track.fileId == highlightedFileId,
+                            onEnqueueNext = { onEnqueueNext(track) },
+                            onAddToPlaylist = { onAddToPlaylist(track) }
                         )
-                        is SongListItem.Track -> {
-                            val track = item.summary
-                            SongTrackRow(
-                                track = track,
-                                onClick = { onPlay(track) },
-                                isCurrentPlaying = track.fileId == currentPlayingFileId,
-                                isHighlighted = track.fileId == highlightedFileId,
-                                onEnqueueNext = { onEnqueueNext(track) },
-                                onAddToPlaylist = { onAddToPlaylist(track) }
-                            )
-                        }
                     }
                 }
-                item(key = "songs_end_spacer") {
-                    Spacer(modifier = Modifier.height(miniPlayerPadding + 16.dp))
-                }
             }
-            val showFastIndex = sortField == TrackSortField.TITLE ||
-                sortField == TrackSortField.ARTIST
-            if (showFastIndex && sectionStarts.isNotEmpty()) {
-                DraggableFastIndexBar(
-                    sections = sectionStarts.keys.toList(),
-                    sectionStarts = sectionStarts,
-                    listState = listState,
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .fillMaxHeight()
-                        .padding(top = 8.dp, bottom = miniPlayerPadding + 12.dp, end = 4.dp)
-                )
+            item(key = "songs_end_spacer") {
+                Spacer(modifier = Modifier.height(miniPlayerPadding + 16.dp))
             }
+        }
+        val showFastIndex = sortField == TrackSortField.TITLE ||
+            sortField == TrackSortField.ARTIST
+        if (showFastIndex && sectionStarts.isNotEmpty()) {
+            DraggableFastIndexBar(
+                sections = sectionStarts.keys.toList(),
+                sectionStarts = sectionStarts,
+                listState = listState,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(top = 8.dp, bottom = miniPlayerPadding + 12.dp, end = 4.dp)
+            )
         }
     }
 }

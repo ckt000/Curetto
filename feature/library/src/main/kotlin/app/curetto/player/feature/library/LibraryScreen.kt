@@ -11,29 +11,22 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -42,6 +35,7 @@ import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -49,6 +43,9 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -62,16 +59,18 @@ import androidx.window.core.layout.WindowSizeClass
 import app.curetto.player.core.designsystem.R as DesignR
 import app.curetto.player.core.designsystem.component.CurettoSnackbarHost
 import app.curetto.player.core.designsystem.text.resolve
+import app.curetto.player.core.model.AlbumSortField
+import app.curetto.player.core.model.ArtistSortField
 import app.curetto.player.core.model.ScanProgress
 import app.curetto.player.core.model.TrackSummary
 import app.curetto.player.feature.library.components.AddToPlaylistDialog
+import app.curetto.player.feature.library.components.CreatePlaylistDialog
+import kotlin.math.roundToInt
 
 /**
- * Top-level library destination with chips for songs, albums, artists, album artists, folders,
- * playlists and genres.
- *
- * The app root is expected to show this as the list pane of a Nav3 list-detail scene and open the
- * detail screens for the keys built from these callbacks.
+ * Top-level library destination with a unified pinned title row and collapsible controls region
+ * (search field, category chips, and active tab action/sort bar) shared across portrait and
+ * landscape orientations.
  */
 @Composable
 fun LibraryScreen(
@@ -92,19 +91,33 @@ fun LibraryScreen(
 
     var selectedTab by rememberSaveable { mutableStateOf(LibraryTab.SONGS) }
     var addToPlaylistTarget by remember { mutableStateOf<TrackSummary?>(null) }
+    var showCreatePlaylistDialog by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val tabStateHolder = rememberSaveableStateHolder()
+    val tabScrollable = remember { mutableStateMapOf<LibraryTab, Boolean>() }
+
     LaunchedEffect(viewModel, snackbarHostState) {
         viewModel.messages.collect { message ->
             snackbarHostState.showSnackbar(message.resolve(context))
         }
     }
+
+    val headerState = rememberCollapsibleHeaderState(
+        isCollapseEnabled = { !libraryEmpty && query.isEmpty() },
+        canCollapse = { tabScrollable[selectedTab] ?: false }
+    )
+
+    LaunchedEffect(selectedTab, libraryEmpty, query.isNotEmpty()) {
+        headerState.expand(animate = true)
+    }
+
     val gridMinSize = preferences.gridDensity.gridCellMinSize()
     val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
     val isCompactHeight = !windowSizeClass.isHeightAtLeastBreakpoint(
         WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND
     )
+    val surfaceColor = MaterialTheme.colorScheme.background
 
     Scaffold(
         modifier = modifier,
@@ -114,90 +127,96 @@ fun LibraryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .nestedScroll(headerState.nestedScrollConnection)
         ) {
-            if (isCompactHeight) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.library_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    LibrarySearchField(
-                        query = query,
-                        onQueryChange = viewModel::onQueryChange,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (currentPlayingFileId != null) {
-                        IconButton(
-                            onClick = {
-                                selectedTab = LibraryTab.SONGS
-                                viewModel.requestLocateCurrentTrack()
-                            }
-                        ) {
-                            Icon(
-                                painter = painterResource(DesignR.drawable.ic_my_location_rounded),
-                                contentDescription = stringResource(
-                                    R.string.library_locate_current_playing
-                                )
-                            )
+            LibraryPinnedHeader(
+                showLocateButton = currentPlayingFileId != null,
+                onLocateClick = {
+                    selectedTab = LibraryTab.SONGS
+                    headerState.expand(animate = true)
+                    viewModel.requestLocateCurrentTrack()
+                },
+                compactHeight = isCompactHeight,
+                modifier = Modifier.background(surfaceColor)
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(surfaceColor)
+                    .clipToBounds()
+                    .layout { measurable, constraints ->
+                        val placeable = measurable.measure(constraints.copy(minHeight = 0))
+                        val fullHeight = placeable.height
+                        headerState.heightPx = fullHeight.toFloat()
+                        val clampedOffset = headerState.offsetPx
+                            .coerceIn(-fullHeight.toFloat(), 0f)
+                        val visibleHeight = (fullHeight + clampedOffset.roundToInt())
+                            .coerceIn(0, fullHeight)
+                        layout(placeable.width, visibleHeight) {
+                            placeable.placeRelative(0, clampedOffset.roundToInt())
                         }
                     }
-                }
-            } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.library_title),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (currentPlayingFileId != null) {
-                        FilledTonalButton(
-                            onClick = {
-                                selectedTab = LibraryTab.SONGS
-                                viewModel.requestLocateCurrentTrack()
-                            },
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Icon(
-                                painter = painterResource(
-                                    DesignR.drawable.ic_my_location_rounded
-                                ),
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.library_locate_current_playing),
-                                modifier = Modifier.padding(start = 6.dp)
-                            )
-                        }
-                    }
-                }
+            ) {
                 LibrarySearchField(
                     query = query,
                     onQueryChange = viewModel::onQueryChange,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                    compactHeight = isCompactHeight,
+                    modifier = Modifier.padding(
+                        horizontal = 16.dp,
+                        vertical = if (isCompactHeight) 4.dp else 6.dp
+                    )
                 )
+                LibraryTabChips(
+                    selected = selectedTab,
+                    onSelect = { selectedTab = it },
+                    compactHeight = isCompactHeight
+                )
+                if (!libraryEmpty) {
+                    when (selectedTab) {
+                        LibraryTab.SONGS -> SongsActionBar(
+                            sortField = preferences.trackSortField,
+                            sortDirection = preferences.trackSortDirection,
+                            onPlayAll = viewModel::playAll,
+                            onPlayRandom = { viewModel.playRandom(smartPick = false) },
+                            onSmartPick = { viewModel.playRandom(smartPick = true) },
+                            onSortSelect = viewModel::setTrackSort,
+                            compactHeight = isCompactHeight
+                        )
+                        LibraryTab.ALBUMS -> CollectionSortBar(
+                            field = preferences.albumSortField,
+                            direction = preferences.albumSortDirection,
+                            options = AlbumSortField.entries,
+                            labelFor = { field -> stringResource(albumSortLabelRes(field)) },
+                            onSelect = viewModel::setAlbumSort,
+                            compactHeight = isCompactHeight
+                        )
+                        LibraryTab.ARTISTS,
+                        LibraryTab.ALBUM_ARTISTS -> CollectionSortBar(
+                            field = preferences.artistSortField,
+                            direction = preferences.artistSortDirection,
+                            options = ArtistSortField.entries,
+                            labelFor = { field -> stringResource(artistSortLabelRes(field)) },
+                            onSelect = viewModel::setArtistSort,
+                            compactHeight = isCompactHeight
+                        )
+                        LibraryTab.PLAYLISTS -> PlaylistsActionBar(
+                            sortField = preferences.playlistSortField,
+                            sortDirection = preferences.playlistSortDirection,
+                            onSortSelect = viewModel::setPlaylistSort,
+                            onCreateClick = { showCreatePlaylistDialog = true },
+                            compactHeight = isCompactHeight
+                        )
+                        LibraryTab.FOLDERS,
+                        LibraryTab.GENRES -> Unit
+                    }
+                }
             }
-            LibraryTabChips(
-                selected = selectedTab,
-                onSelect = { selectedTab = it },
-                compactHeight = isCompactHeight
-            )
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clipToBounds()
+            ) {
                 if (libraryEmpty) {
                     EmptyLibraryCard(
                         scanProgress = scanProgress,
@@ -232,14 +251,12 @@ fun LibraryScreen(
                                     locateRequest = locateRequest,
                                     onLocateConsumed = viewModel::consumeLocateRequest,
                                     onPlay = { track -> viewModel.playAt(track) },
-                                    onPlayAll = viewModel::playAll,
-                                    onPlayRandom = { viewModel.playRandom(smartPick = false) },
-                                    onSmartPick = { viewModel.playRandom(smartPick = true) },
                                     sortField = preferences.trackSortField,
-                                    sortDirection = preferences.trackSortDirection,
-                                    onSortSelect = viewModel::setTrackSort,
                                     onEnqueueNext = viewModel::enqueueNext,
                                     onAddToPlaylist = { track -> addToPlaylistTarget = track },
+                                    onScrollableChange = { canScroll ->
+                                        tabScrollable[LibraryTab.SONGS] = canScroll
+                                    },
                                     isCompactHeight = isCompactHeight
                                 )
                             }
@@ -252,10 +269,10 @@ fun LibraryScreen(
                                     query = query,
                                     gridMinSize = gridMinSize,
                                     gridDensity = preferences.gridDensity,
-                                    sortField = preferences.albumSortField,
-                                    sortDirection = preferences.albumSortDirection,
-                                    onSortSelect = viewModel::setAlbumSort,
-                                    onOpenAlbum = onOpenAlbum
+                                    onOpenAlbum = onOpenAlbum,
+                                    onScrollableChange = { canScroll ->
+                                        tabScrollable[LibraryTab.ALBUMS] = canScroll
+                                    }
                                 )
                             }
                             LibraryTab.ARTISTS -> tabStateHolder.SaveableStateProvider(
@@ -267,10 +284,10 @@ fun LibraryScreen(
                                     query = query,
                                     gridMinSize = gridMinSize,
                                     gridDensity = preferences.gridDensity,
-                                    sortField = preferences.artistSortField,
-                                    sortDirection = preferences.artistSortDirection,
-                                    onSortSelect = viewModel::setArtistSort,
-                                    onOpenArtist = onOpenArtist
+                                    onOpenArtist = onOpenArtist,
+                                    onScrollableChange = { canScroll ->
+                                        tabScrollable[LibraryTab.ARTISTS] = canScroll
+                                    }
                                 )
                             }
                             LibraryTab.ALBUM_ARTISTS -> tabStateHolder.SaveableStateProvider(
@@ -282,10 +299,10 @@ fun LibraryScreen(
                                     query = query,
                                     gridMinSize = gridMinSize,
                                     gridDensity = preferences.gridDensity,
-                                    sortField = preferences.artistSortField,
-                                    sortDirection = preferences.artistSortDirection,
-                                    onSortSelect = viewModel::setArtistSort,
-                                    onOpenArtist = onOpenArtist
+                                    onOpenArtist = onOpenArtist,
+                                    onScrollableChange = { canScroll ->
+                                        tabScrollable[LibraryTab.ALBUM_ARTISTS] = canScroll
+                                    }
                                 )
                             }
                             LibraryTab.FOLDERS -> tabStateHolder.SaveableStateProvider(
@@ -295,7 +312,10 @@ fun LibraryScreen(
                                 FoldersTab(
                                     folders = folders,
                                     query = query,
-                                    onOpenFolder = onOpenFolder
+                                    onOpenFolder = onOpenFolder,
+                                    onScrollableChange = { canScroll ->
+                                        tabScrollable[LibraryTab.FOLDERS] = canScroll
+                                    }
                                 )
                             }
                             LibraryTab.PLAYLISTS -> tabStateHolder.SaveableStateProvider(
@@ -307,11 +327,10 @@ fun LibraryScreen(
                                     query = query,
                                     gridMinSize = gridMinSize,
                                     gridDensity = preferences.gridDensity,
-                                    sortField = preferences.playlistSortField,
-                                    sortDirection = preferences.playlistSortDirection,
-                                    onSortSelect = viewModel::setPlaylistSort,
                                     onOpenPlaylist = onOpenPlaylist,
-                                    onCreatePlaylist = viewModel::createPlaylist
+                                    onScrollableChange = { canScroll ->
+                                        tabScrollable[LibraryTab.PLAYLISTS] = canScroll
+                                    }
                                 )
                             }
                             LibraryTab.GENRES -> tabStateHolder.SaveableStateProvider(
@@ -322,7 +341,10 @@ fun LibraryScreen(
                                     genres = genres,
                                     query = query,
                                     onLoadGenreTracks = viewModel::loadGenreTracks,
-                                    onPlayTracks = viewModel::playTracks
+                                    onPlayTracks = viewModel::playTracks,
+                                    onScrollableChange = { canScroll ->
+                                        tabScrollable[LibraryTab.GENRES] = canScroll
+                                    }
                                 )
                             }
                         }
@@ -330,6 +352,16 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+    if (showCreatePlaylistDialog) {
+        CreatePlaylistDialog(
+            onDismiss = { showCreatePlaylistDialog = false },
+            onCreate = { name ->
+                showCreatePlaylistDialog = false
+                viewModel.createPlaylist(name)
+            }
+        )
     }
 
     val target = addToPlaylistTarget
@@ -350,64 +382,6 @@ fun LibraryScreen(
                 viewModel.createPlaylistAndAdd(name, target)
             }
         )
-    }
-}
-
-@Composable
-private fun LibrarySearchField(
-    query: String,
-    onQueryChange: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    OutlinedTextField(
-        value = query,
-        onValueChange = onQueryChange,
-        modifier = modifier,
-        singleLine = true,
-        placeholder = { Text(stringResource(R.string.library_search_placeholder)) },
-        leadingIcon = {
-            Icon(
-                painter = painterResource(DesignR.drawable.ic_search),
-                contentDescription = null
-            )
-        },
-        trailingIcon = if (query.isNotEmpty()) {
-            {
-                IconButton(onClick = { onQueryChange("") }) {
-                    Icon(
-                        painter = painterResource(DesignR.drawable.ic_close),
-                        contentDescription = stringResource(R.string.library_clear_search)
-                    )
-                }
-            }
-        } else {
-            null
-        }
-    )
-}
-
-@Composable
-private fun LibraryTabChips(
-    selected: LibraryTab,
-    onSelect: (LibraryTab) -> Unit,
-    compactHeight: Boolean = false
-) {
-    LazyRow(
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = if (compactHeight) 0.dp else 4.dp,
-            bottom = if (compactHeight) 0.dp else 4.dp
-        ),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(items = LibraryTab.entries.toList(), key = { it.name }) { tab ->
-            FilterChip(
-                selected = tab == selected,
-                onClick = { onSelect(tab) },
-                label = { Text(stringResource(tab.labelRes)) }
-            )
-        }
     }
 }
 
