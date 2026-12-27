@@ -283,6 +283,38 @@ class PlayEventTrackerTest {
     }
 
     @Test
+    fun `non-manual explicit skip after half second is recorded`() {
+        val tracker = newTracker()
+        tracker.onTrackChanged(snapshot())
+        tracker.onPlayingChanged(true)
+        advance(800L)
+        tracker.onTrackChanged(
+            snapshot(fingerprint = "fp-track-b", semanticKey = "semantic-b", title = "B"),
+            previousEndReason = PlayEndReason.SKIPPED
+        )
+
+        val record = records.single()
+        assertEquals(800L, record.listenedMs)
+        assertEquals(PlayEndReason.SKIPPED, record.endReason)
+        assertFalse(record.isValidPlay)
+        assertFalse(record.isManualSelection)
+    }
+
+    @Test
+    fun `non-manual rapid pass-through skip below half second is dropped`() {
+        val tracker = newTracker()
+        tracker.onTrackChanged(snapshot())
+        tracker.onPlayingChanged(true)
+        advance(300L)
+        tracker.onTrackChanged(
+            snapshot(fingerprint = "fp-track-b", semanticKey = "semantic-b", title = "B"),
+            previousEndReason = PlayEndReason.SKIPPED
+        )
+
+        assertTrue(records.isEmpty())
+    }
+
+    @Test
     fun `manual sub two second session is recorded`() {
         val tracker = newTracker()
         tracker.onTrackChanged(snapshot(), isManualSelection = true)

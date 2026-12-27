@@ -314,6 +314,106 @@ class SmartQueueRankerTest {
         assertTrue(legacyWeight > 0.35)
     }
 
+    @Test
+    fun `heavily replayed track is capped so recent cooldown keeps it near unplayed weight`() {
+        val track = track("hot")
+        val unplayed = ranker().weightFor(track("cold"), emptyList(), nowMs)
+        val fortyPlays = List(40) { index ->
+            signal("hot", hours(1) + days(index.toLong() / 4L))
+        }
+        val cooledHot = ranker().weightFor(track, fortyPlays, nowMs)
+
+        assertTrue(cooledHot > unplayed)
+        assertTrue(cooledHot < unplayed * 2.0)
+    }
+
+    @Test
+    fun `manually selected track that is skipped before valid play is penalized`() {
+        val track = track("mistap")
+        val unplayed = ranker().weightFor(track, emptyList(), nowMs)
+        val manualSkipped = ranker().weightFor(
+            track,
+            listOf(
+                signal(
+                    "mistap",
+                    days(1),
+                    isValidPlay = false,
+                    isManualSelection = true,
+                    endReason = "SKIPPED"
+                )
+            ),
+            nowMs
+        )
+
+        assertTrue(manualSkipped < unplayed)
+    }
+
+    @Test
+    fun `valid manual play does not double stack passive and manual weights`() {
+        val track = track("a")
+        val passiveValid = ranker().weightFor(
+            track,
+            listOf(signal("a", days(1), isValidPlay = true, isManualSelection = false)),
+            nowMs
+        )
+        val manualValid = ranker().weightFor(
+            track,
+            listOf(signal("a", days(1), isValidPlay = true, isManualSelection = true)),
+            nowMs
+        )
+        val manualNonSkipped = ranker().weightFor(
+            track,
+            listOf(signal("a", days(1), isValidPlay = false, isManualSelection = true)),
+            nowMs
+        )
+
+        assertTrue(manualValid > manualNonSkipped)
+        assertTrue(manualValid > passiveValid)
+        // With separate additive bonuses (1.0 + 1.8 = 2.8) this would be significantly higher.
+        assertTrue(manualValid < 2.0)
+    }
+
+    @Test
+    fun `passive invalid unknown event does not trigger cooldown`() {
+        val track = track("a")
+        val unplayed = ranker().weightFor(track, emptyList(), nowMs)
+        val unknownInvalid = ranker().weightFor(
+            track,
+            listOf(
+                signal(
+                    "a",
+                    hours(1),
+                    isValidPlay = false,
+                    isManualSelection = false,
+                    endReason = "UNKNOWN"
+                )
+            ),
+            nowMs
+        )
+
+        assertEquals(unplayed, unknownInvalid, 1e-9)
+    }
+
+    @Test
+    fun `rank spaces out same artist and album tracks when alternatives exist`() {
+        fun artistTrack(fp: String, artist: String, album: String) = track(fp).copy(
+            albumKey = album,
+            albumArtists = listOf(artist),
+            artists = listOf(artist)
+        )
+
+        val a1 = artistTrack("a1", "Alpha", "alb-a")
+        val a2 = artistTrack("a2", "Alpha", "alb-a")
+        val b1 = artistTrack("b1", "Beta", "alb-b")
+        val signals = List(6) { signal("a1", days(1)) } +
+            List(5) { signal("a2", days(1)) } +
+            listOf(signal("b1", days(1)))
+
+        val ranked = ranker().rank(listOf(a1, a2, b1), signals)
+
+        assertEquals(listOf(a1, b1, a2), ranked)
+    }
+
     private open class FixedRandom(private val value: Double) : Random() {
         override fun nextBits(bitCount: Int): Int = 0
 

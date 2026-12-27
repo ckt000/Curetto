@@ -104,9 +104,9 @@ interface PlayEventDao {
     @Query(
         "SELECT trackFingerprint, semanticKey, startedAtMs, isValidPlay, isManualSelection, " +
             "endReason " +
-            "FROM play_events"
+            "FROM play_events WHERE startedAtMs >= :sinceMs"
     )
-    suspend fun getSmartPickSignals(): List<PlaySignalProjection>
+    suspend fun getSmartPickSignals(sinceMs: Long): List<PlaySignalProjection>
 
     @Query(
         "DELETE FROM play_events WHERE isValidPlay = 0 AND isManualSelection = 0 " +
