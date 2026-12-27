@@ -188,6 +188,8 @@ private fun AlbumCard(album: AlbumSummary, contentPadding: PaddingValues, onClic
                     text = stringResource(R.string.track_count, album.trackCount),
                     style = labelSmallStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fixedLineHeightSlot(labelSmallStyle)
                 )
             }
@@ -496,6 +498,8 @@ private fun PlaylistCard(
                     text = stringResource(R.string.track_count, playlist.trackCount),
                     style = labelSmallStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fixedLineHeightSlot(labelSmallStyle)
                 )
             }

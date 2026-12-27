@@ -789,7 +789,8 @@ private fun TrackMetadataAndControls(
                         style = typography.labelMedium,
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fixedLineHeightSlot(typography.labelMedium)
                     )
                 }
             }
