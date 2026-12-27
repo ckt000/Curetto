@@ -51,6 +51,8 @@ import app.curetto.player.core.model.RecapReport
 import app.curetto.player.core.model.StatsPeriod
 import java.time.ZoneOffset
 
+private const val TOP_LIST_LIMIT = 10
+
 @Composable
 internal fun PeriodSelector(
     selectedPeriod: StatsPeriod,
@@ -305,7 +307,7 @@ internal fun TopTracksSection(tracks: List<RankedTrackStat>) {
                     .padding(horizontal = 16.dp)
             ) {
                 Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                    tracks.take(5).forEachIndexed { index, stat ->
+                    tracks.take(TOP_LIST_LIMIT).forEachIndexed { index, stat ->
                         if (index > 0) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 12.dp),
@@ -397,7 +399,7 @@ internal fun TopArtistsSection(artists: List<RankedArtistStat>) {
                     .padding(horizontal = 16.dp)
             ) {
                 Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                    artists.take(5).forEachIndexed { index, stat ->
+                    artists.take(TOP_LIST_LIMIT).forEachIndexed { index, stat ->
                         if (index > 0) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 12.dp),
@@ -472,7 +474,7 @@ internal fun TopAlbumsSection(albums: List<RankedAlbumStat>) {
                     .padding(horizontal = 16.dp)
             ) {
                 Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                    albums.take(3).forEachIndexed { index, stat ->
+                    albums.take(TOP_LIST_LIMIT).forEachIndexed { index, stat ->
                         if (index > 0) {
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 12.dp),

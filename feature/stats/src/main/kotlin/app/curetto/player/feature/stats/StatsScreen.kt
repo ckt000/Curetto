@@ -38,8 +38,8 @@ import app.curetto.player.core.model.RecapReport
 import kotlinx.coroutines.launch
 
 /**
- * Listening statistics destination: period switcher, recap metric cards, Top 5 tracks/artists,
- * Top 3 albums and a 9:16 share poster preview with gallery export and system sharing.
+ * Listening statistics destination: period switcher, recap metric cards, Top 10
+ * tracks/artists/albums and a 9:21 share poster preview with gallery export and system sharing.
  */
 @Composable
 fun StatsScreen(modifier: Modifier = Modifier) {

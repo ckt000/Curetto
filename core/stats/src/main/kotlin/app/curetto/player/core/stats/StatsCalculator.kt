@@ -23,9 +23,9 @@ object StatsCalculator {
     const val UNKNOWN_ARTIST: String = "Unknown Artist"
     const val NO_PEAK_HOUR_LABEL: String = "—"
 
-    private const val TOP_TRACKS_LIMIT = 5
-    private const val TOP_ARTISTS_LIMIT = 5
-    private const val TOP_ALBUMS_LIMIT = 3
+    private const val TOP_TRACKS_LIMIT = 10
+    private const val TOP_ARTISTS_LIMIT = 10
+    private const val TOP_ALBUMS_LIMIT = 10
     private const val PEAK_WINDOW_HOURS = 3
     private const val HOURS_PER_DAY = 24
 

@@ -50,7 +50,7 @@ release APKs fall back to the shared debug keystore for personal sideload. On pu
 | `:core:designsystem` | Material 3 Expressive theme, artwork color extraction and loading, shared UI |
 | `:feature:library` | Library tabs, fast index, detail screens, playlist editing, filtered-track audit entry |
 | `:feature:player` | Floating mini player and full Now Playing screen |
-| `:feature:stats` | Period recap cards, top lists and the 9:16 shareable poster |
+| `:feature:stats` | Period recap cards, Top 10 lists and the 9:21 shareable poster |
 | `:feature:settings` | Whitelist/filter rules, audit, playback and theme settings, backup/restore, and the add-on list/detail schema renderer |
 | `:app` | Hilt application, navigation shell, manifest, backup rules, FileProvider and R8 config |
 | `:bridge-app` | Headless `app.curetto.addons` companion container (no launcher entry): signature-protected `AddonsControlProvider` (authority `app.curetto.addons.control`), `AddonRegistry`, transparent `AddonPermissionActivity`, and the MCP Bridge add-on `mcp_bridge` with a loopback Streamable HTTP MCP server and dataSync foreground service |

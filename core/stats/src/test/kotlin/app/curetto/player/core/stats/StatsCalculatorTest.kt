@@ -173,18 +173,17 @@ class StatsCalculatorTest {
         )
 
         assertEquals(
-            listOf("Alpha", "Beta", "Zeta", "Delta", "Echo"),
+            listOf("Alpha", "Beta", "Zeta", "Delta", "Echo", "Foxtrot"),
             report.topTracks.map { it.title }
         )
         assertEquals(
-            listOf(2, 2, 2, 1, 1),
+            listOf(2, 2, 2, 1, 1, 1),
             report.topTracks.map { it.validPlayCount }
         )
         assertEquals(
-            listOf(120_000L, 100_000L, 70_000L, 200_000L, 200_000L),
+            listOf(120_000L, 100_000L, 70_000L, 200_000L, 200_000L, 10_000L),
             report.topTracks.map { it.totalListenedMs }
         )
-        assertTrue(report.topTracks.none { it.title == "Foxtrot" })
         assertEquals(9, report.totalValidPlays)
         assertEquals(700_000L, report.totalListenedMs)
         assertEquals(6, report.distinctTracksPlayed)
@@ -243,11 +242,12 @@ class StatsCalculatorTest {
     }
 
     @Test
-    fun `top artists are limited to five`() {
+    fun `top artists are limited to ten`() {
+        val names = ('A'..'L').map { it.toString() }
         val events = listOf(
             buildEvent(
                 "fp-1",
-                artistsSnapshot = listOf("A", "B", "C", "D", "E", "F"),
+                artistsSnapshot = names,
                 listenedMs = 30_000
             )
         )
@@ -259,7 +259,10 @@ class StatsCalculatorTest {
             generatedAtMs = 0L
         )
 
-        assertEquals(listOf("A", "B", "C", "D", "E"), report.topArtists.map { it.artistName })
+        assertEquals(
+            listOf("A", "B", "C", "D", "E", "F", "G", "H", "I", "J"),
+            report.topArtists.map { it.artistName }
+        )
     }
 
     @Test
