@@ -23,6 +23,7 @@
     <string name="empty_top_tracks">No track rankings yet</string>
     <string name="track_file_missing">Local file not found</string>
     <string name="section_top_artists">Top 10 artists</string>
+    <string name="section_top_artists_subtitle">Ranked by valid plays as lead artist</string>
     <string name="empty_top_artists">No artist rankings yet</string>
     <string name="artist_plays_summary">%1$d valid plays · %2$s</string>
     <string name="section_top_albums">Top 10 albums</string>

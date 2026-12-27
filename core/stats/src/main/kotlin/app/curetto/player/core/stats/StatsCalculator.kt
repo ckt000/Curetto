@@ -18,6 +18,10 @@ import kotlinx.coroutines.flow.combine
  * Only events flagged as valid plays contribute to any metric: totals, distinct tracks,
  * rankings, the Hi-Res ratio and peak listening hour. Events with `isValidPlay == false` are
  * counted nowhere in the report.
+ *
+ * Artist rankings credit each valid play once to the lead (first) credited artist. Splitting
+ * a multi-artist credit across every name would let a single group or duet play count for the
+ * group and each of its members at once, crowding the ranking with the same songs.
  */
 object StatsCalculator {
     const val UNKNOWN_ARTIST: String = "Unknown Artist"
@@ -164,19 +168,18 @@ object StatsCalculator {
             } else {
                 event.artistsSnapshot
             }
-            for (artist in artistNames(effectiveArtists)) {
-                val aggregate = aggregates.getOrPut(artist) {
-                    ArtistAggregate(
-                        latestEvent = event,
-                        latestResolvedTrack = resolved
-                    )
-                }
-                aggregate.validPlayCount += 1
-                aggregate.totalListenedMs += event.listenedMs
-                if (event.startedAtMs >= aggregate.latestEvent.startedAtMs) {
-                    aggregate.latestEvent = event
-                    aggregate.latestResolvedTrack = resolved
-                }
+            val artist = artistNames(effectiveArtists).first()
+            val aggregate = aggregates.getOrPut(artist) {
+                ArtistAggregate(
+                    latestEvent = event,
+                    latestResolvedTrack = resolved
+                )
+            }
+            aggregate.validPlayCount += 1
+            aggregate.totalListenedMs += event.listenedMs
+            if (event.startedAtMs >= aggregate.latestEvent.startedAtMs) {
+                aggregate.latestEvent = event
+                aggregate.latestResolvedTrack = resolved
             }
         }
         return aggregates.map { (artistName, aggregate) ->

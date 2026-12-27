@@ -190,7 +190,7 @@ class StatsCalculatorTest {
     }
 
     @Test
-    fun `top artists split snapshots and fall back to unknown artist`() {
+    fun `top artists credit only the lead artist and fall back to unknown artist`() {
         val events = listOf(
             buildEvent(
                 "fp-1",
@@ -230,27 +230,68 @@ class StatsCalculatorTest {
         )
 
         assertEquals(
-            listOf("B", "A", "C", "Unknown Artist"),
+            listOf("A", "B", "Unknown Artist"),
             report.topArtists.map { it.artistName }
         )
-        assertEquals(listOf(2, 2, 1, 1), report.topArtists.map { it.validPlayCount })
+        assertEquals(listOf(2, 1, 1), report.topArtists.map { it.validPlayCount })
         assertEquals(
-            listOf(110_000L, 100_000L, 50_000L, 50_000L),
+            listOf(100_000L, 50_000L, 50_000L),
             report.topArtists.map { it.totalListenedMs }
         )
         assertTrue(report.topArtists.all { it.artworkUri == null })
     }
 
     @Test
-    fun `top artists are limited to ten`() {
-        val names = ('A'..'L').map { it.toString() }
+    fun `group credits do not award plays to every member`() {
+        val walkure = listOf("Walküre", "JUNNA", "Minori Suzuki")
         val events = listOf(
             buildEvent(
                 "fp-1",
-                artistsSnapshot = names,
+                uuid = "e1",
+                artistsSnapshot = walkure,
+                startedAtMs = 1,
+                listenedMs = 60_000
+            ),
+            buildEvent(
+                "fp-2",
+                uuid = "e2",
+                artistsSnapshot = walkure,
+                startedAtMs = 2,
+                listenedMs = 60_000
+            ),
+            buildEvent(
+                "fp-3",
+                uuid = "e3",
+                artistsSnapshot = listOf("JUNNA"),
+                startedAtMs = 3,
                 listenedMs = 30_000
             )
         )
+
+        val report = StatsCalculator.calculate(
+            period = StatsPeriod.AllTime,
+            events = events,
+            currentTracks = emptyList(),
+            generatedAtMs = 0L
+        )
+
+        assertEquals(listOf("Walküre", "JUNNA"), report.topArtists.map { it.artistName })
+        assertEquals(listOf(2, 1), report.topArtists.map { it.validPlayCount })
+        assertEquals(listOf(120_000L, 30_000L), report.topArtists.map { it.totalListenedMs })
+    }
+
+    @Test
+    fun `top artists are limited to ten`() {
+        val names = ('A'..'L').map { it.toString() }
+        val events = names.mapIndexed { index, name ->
+            buildEvent(
+                "fp-$index",
+                uuid = "e-$index",
+                artistsSnapshot = listOf(name, "Shared Credit"),
+                startedAtMs = index.toLong(),
+                listenedMs = 30_000
+            )
+        }
 
         val report = StatsCalculator.calculate(
             period = StatsPeriod.AllTime,
@@ -263,6 +304,7 @@ class StatsCalculatorTest {
             listOf("A", "B", "C", "D", "E", "F", "G", "H", "I", "J"),
             report.topArtists.map { it.artistName }
         )
+        assertTrue(report.topArtists.none { it.artistName == "Shared Credit" })
     }
 
     @Test

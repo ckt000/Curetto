@@ -23,6 +23,7 @@
     <string name="empty_top_tracks">暂无歌曲排行</string>
     <string name="track_file_missing">本地文件未找到</string>
     <string name="section_top_artists">Top 10 艺人</string>
+    <string name="section_top_artists_subtitle">按作为主艺人的有效播放次数排序</string>
     <string name="empty_top_artists">暂无艺人排行</string>
     <string name="artist_plays_summary">%1$d 次有效播放 · %2$s</string>
     <string name="section_top_albums">Top 10 专辑</string>

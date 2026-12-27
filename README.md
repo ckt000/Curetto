@@ -73,7 +73,8 @@ artist grids use `GridCells.Adaptive` sized from the user's `GridDensity` prefer
   `AudioProcessor` is installed, and gapless playback is requested while offload is on.
 - Playback statistics accumulate listening time only while `isPlaying` is true using
   the monotonic clock, with a 30 second / 80% short-track validity threshold and at
-  most one event per playback session.
+  most one event per playback session. Artist rankings credit each valid play once to
+  the lead credited artist, so a group or duet play is not counted for every member.
 - The library scan accepts only configured whitelisted directories
   (default `Music/sync/`). List queries use a lightweight `TrackSummaryProjection`
   and never read embedded lyrics.

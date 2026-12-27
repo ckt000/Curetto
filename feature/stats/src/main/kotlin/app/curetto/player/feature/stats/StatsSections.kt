@@ -389,7 +389,10 @@ private fun TopTrackRow(rank: Int, stat: RankedTrackStat) {
 @Composable
 internal fun TopArtistsSection(artists: List<RankedArtistStat>) {
     Column {
-        SectionHeader(title = stringResource(R.string.section_top_artists))
+        SectionHeader(
+            title = stringResource(R.string.section_top_artists),
+            subtitle = stringResource(R.string.section_top_artists_subtitle)
+        )
         if (artists.isEmpty()) {
             EmptySectionCard(text = stringResource(R.string.empty_top_artists))
         } else {
