@@ -4,10 +4,13 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -27,6 +30,27 @@ import com.materialkolor.quantize.QuantizerCelebi
 import com.materialkolor.score.Score
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/**
+ * Expressive motion scheme with a critically damped default spatial spec so large surfaces such
+ * as bottom sheets settle without overshoot.
+ */
+private val CurettoMotionScheme: MotionScheme = object : MotionScheme {
+    private val expressive = MotionScheme.expressive()
+
+    override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> =
+        spring(dampingRatio = 1f, stiffness = 380f)
+
+    override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = expressive.fastSpatialSpec()
+
+    override fun <T> slowSpatialSpec(): FiniteAnimationSpec<T> = expressive.slowSpatialSpec()
+
+    override fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> = expressive.defaultEffectsSpec()
+
+    override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = expressive.fastEffectsSpec()
+
+    override fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> = expressive.slowEffectsSpec()
+}
 
 /**
  * Curetto Material 3 Expressive theme.
@@ -66,7 +90,11 @@ fun CurettoTheme(
         }
     }
     val colorScheme = animateColorScheme(target)
-    MaterialExpressiveTheme(colorScheme = colorScheme, content = content)
+    MaterialExpressiveTheme(
+        colorScheme = colorScheme,
+        motionScheme = CurettoMotionScheme,
+        content = content
+    )
 }
 
 /**
