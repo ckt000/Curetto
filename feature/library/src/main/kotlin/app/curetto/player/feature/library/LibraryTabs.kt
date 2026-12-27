@@ -2,7 +2,6 @@ package app.curetto.player.feature.library
 
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
@@ -252,14 +251,14 @@ internal fun SongsActionButton(
  * direction. Apply this before the scroll modifier so the fades stay pinned to the viewport.
  */
 internal fun Modifier.horizontalFadeEdge(
-    canScrollBackward: Boolean,
-    canScrollForward: Boolean
+    canScrollBackward: () -> Boolean,
+    canScrollForward: () -> Boolean
 ): Modifier = graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
     .drawWithContent {
         drawContent()
         val leftFadeWidth = 12.dp.toPx()
         val rightFadeWidth = 16.dp.toPx()
-        if (canScrollBackward) {
+        if (canScrollBackward()) {
             drawRect(
                 brush = Brush.horizontalGradient(
                     colors = listOf(Color.Transparent, Color.Black),
@@ -270,7 +269,7 @@ internal fun Modifier.horizontalFadeEdge(
                 blendMode = BlendMode.DstIn
             )
         }
-        if (canScrollForward) {
+        if (canScrollForward()) {
             drawRect(
                 brush = Brush.horizontalGradient(
                     colors = listOf(Color.Black, Color.Transparent),
@@ -283,9 +282,3 @@ internal fun Modifier.horizontalFadeEdge(
             )
         }
     }
-
-internal fun Modifier.horizontalFadeEdge(scrollState: ScrollState): Modifier =
-    horizontalFadeEdge(
-        canScrollBackward = scrollState.canScrollBackward,
-        canScrollForward = scrollState.canScrollForward
-    )

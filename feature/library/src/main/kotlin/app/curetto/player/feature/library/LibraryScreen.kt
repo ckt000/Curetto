@@ -147,7 +147,7 @@ fun LibraryScreen(
                     .layout { measurable, constraints ->
                         val placeable = measurable.measure(constraints.copy(minHeight = 0))
                         val fullHeight = placeable.height
-                        headerState.heightPx = fullHeight.toFloat()
+                        headerState.updateMeasuredHeight(fullHeight.toFloat())
                         val clampedOffset = headerState.offsetPx
                             .coerceIn(-fullHeight.toFloat(), 0f)
                         val visibleHeight = (fullHeight + clampedOffset.roundToInt())

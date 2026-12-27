@@ -4,6 +4,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -37,11 +39,11 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,20 +71,23 @@ import kotlinx.coroutines.launch
  * Coordinates the shared collapsible header (search bar, tab chips, and active tab action row)
  * across all library tabs in both portrait and landscape orientations.
  */
-@Stable
 internal class CollapsibleHeaderState(
     private val scope: CoroutineScope,
     private val isCollapseEnabled: () -> Boolean,
     private val canCollapse: () -> Boolean
 ) {
     /** Measured natural height of the collapsible region in px (non-snapshot to avoid loops). */
-    var heightPx: Float = 0f
+    private var heightPx: Float = 0f
 
     /** Vertical offset in [-heightPx, 0]. Read only in layout scope for relayout-only scroll. */
     var offsetPx: Float by mutableFloatStateOf(0f)
         private set
 
     private var snapJob: Job? = null
+
+    fun updateMeasuredHeight(measuredHeightPx: Float) {
+        heightPx = measuredHeightPx
+    }
 
     fun expand(animate: Boolean = true) {
         snapJob?.cancel()
@@ -159,11 +164,13 @@ internal fun rememberCollapsibleHeaderState(
     canCollapse: () -> Boolean
 ): CollapsibleHeaderState {
     val scope = rememberCoroutineScope()
+    val currentIsCollapseEnabled by rememberUpdatedState(isCollapseEnabled)
+    val currentCanCollapse by rememberUpdatedState(canCollapse)
     return remember(scope) {
         CollapsibleHeaderState(
             scope = scope,
-            isCollapseEnabled = isCollapseEnabled,
-            canCollapse = canCollapse
+            isCollapseEnabled = { currentIsCollapseEnabled() },
+            canCollapse = { currentCanCollapse() }
         )
     }
 }
@@ -322,8 +329,8 @@ internal fun LibraryTabChips(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalFadeEdge(
-                canScrollBackward = listState.canScrollBackward,
-                canScrollForward = listState.canScrollForward
+                canScrollBackward = { listState.canScrollBackward },
+                canScrollForward = { listState.canScrollForward }
             ),
         contentPadding = PaddingValues(
             start = 16.dp,
@@ -353,6 +360,7 @@ internal fun SongsActionBar(
     onSortSelect: (TrackSortField) -> Unit,
     compactHeight: Boolean
 ) {
+    val actionsScrollState = rememberScrollState()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -366,6 +374,13 @@ internal fun SongsActionBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalFadeEdge(
+                    canScrollBackward = { actionsScrollState.canScrollBackward },
+                    canScrollForward = { actionsScrollState.canScrollForward }
+                )
+                .horizontalScroll(actionsScrollState),
             verticalAlignment = Alignment.CenterVertically
         ) {
             SongsActionButton(
@@ -388,7 +403,6 @@ internal fun SongsActionBar(
                 modifier = Modifier.testTag("songs_smart_pick_button")
             )
         }
-        Spacer(modifier = Modifier.weight(1f))
         SortSelectorChip(
             field = sortField,
             direction = sortDirection,
