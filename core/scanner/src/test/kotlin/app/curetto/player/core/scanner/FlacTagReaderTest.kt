@@ -70,7 +70,28 @@ class FlacTagReaderTest {
         assertNull(FlacTagReader.read("not a flac file".toByteArray()))
     }
 
-    private fun buildFlac(comments: List<String>, md5: ByteArray, audioBytes: Int): ByteArray {
+    @Test
+    fun decodesGb18030VorbisComments() {
+        val gbk = java.nio.charset.Charset.forName("GB18030")
+        val bytes = buildFlac(
+            listOf("TITLE=彩虹相遇", "GENRE=未知流派"),
+            ByteArray(16),
+            audioBytes = 32,
+            charset = gbk
+        )
+        val tags = FlacTagReader.read(bytes)
+        assertNotNull(tags)
+        tags!!
+        assertEquals("彩虹相遇", tags.title)
+        assertEquals(listOf("未知流派"), tags.genres)
+    }
+
+    private fun buildFlac(
+        comments: List<String>,
+        md5: ByteArray,
+        audioBytes: Int,
+        charset: java.nio.charset.Charset = Charsets.UTF_8
+    ): ByteArray {
         val out = ByteArrayOutputStream()
         out.write("fLaC".toByteArray(Charsets.ISO_8859_1))
         val info = ByteArray(34)
@@ -96,7 +117,7 @@ class FlacTagReaderTest {
         comment.write("test".toByteArray(Charsets.UTF_8))
         writeIntLE(comment, comments.size)
         for (entry in comments) {
-            val encoded = entry.toByteArray(Charsets.UTF_8)
+            val encoded = entry.toByteArray(charset)
             writeIntLE(comment, encoded.size)
             comment.write(encoded)
         }

@@ -3,7 +3,6 @@ package app.curetto.player.core.scanner
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 /**
@@ -137,7 +136,7 @@ object FlacTagReader {
             val length = ByteOps.readIntLE(data, position)
             position += 4
             if (length < 0 || position + length > data.size) break
-            val entry = String(data, position, length, StandardCharsets.UTF_8)
+            val entry = SafeCharsetDecoder.decode(data.copyOfRange(position, position + length))
             position += length
             parsed++
             val separator = entry.indexOf('=')

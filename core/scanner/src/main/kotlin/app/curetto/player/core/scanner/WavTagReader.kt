@@ -184,7 +184,7 @@ object WavTagReader {
     }
 
     private fun decodeInfoText(data: ByteArray, offset: Int, length: Int): String? =
-        String(data, offset, length, StandardCharsets.UTF_8)
+        SafeCharsetDecoder.decode(data.copyOfRange(offset, offset + length))
             .trimEnd('\u0000')
             .trim()
             .takeIf { it.isNotEmpty() }

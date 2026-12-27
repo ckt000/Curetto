@@ -74,6 +74,29 @@ class WavTagReaderTest {
     }
 
     @Test
+    fun decodesGb18030ListInfoFields() {
+        val out = ByteArrayOutputStream()
+        out.write("RIFF".toByteArray(Charsets.ISO_8859_1))
+        out.write(byteArrayOf(0, 0, 0, 0))
+        out.write("WAVE".toByteArray(Charsets.ISO_8859_1))
+        writeChunk(out, "fmt ", fmtPayload())
+        val gbk = java.nio.charset.Charset.forName("GB18030")
+        val info = ByteArrayOutputStream()
+        info.write("INFO".toByteArray(Charsets.ISO_8859_1))
+        writeChunk(info, "INAM", "彩虹相遇\u0000".toByteArray(gbk))
+        writeChunk(info, "IART", "未知歌手\u0000".toByteArray(gbk))
+        writeChunk(info, "IGNR", "未知流派\u0000".toByteArray(gbk))
+        writeChunk(out, "LIST", info.toByteArray())
+        writeChunk(out, "data", ByteArray(44100) { 1 })
+        val tags = WavTagReader.read(out.toByteArray())
+        assertNotNull(tags)
+        tags!!
+        assertEquals("彩虹相遇", tags.title)
+        assertEquals(listOf("未知歌手"), tags.artists)
+        assertEquals(listOf("未知流派"), tags.genres)
+    }
+
+    @Test
     fun rejectsNonWaveInput() {
         assertNull(WavTagReader.read("not a riff file".toByteArray()))
     }
