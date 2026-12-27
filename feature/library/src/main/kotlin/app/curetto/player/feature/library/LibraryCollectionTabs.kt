@@ -25,18 +25,19 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +60,7 @@ import app.curetto.player.core.model.GridDensity
 import app.curetto.player.core.model.PlaylistSummary
 import app.curetto.player.core.model.TrackSummary
 import app.curetto.player.feature.library.components.TrackRow
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun AlbumsTab(
@@ -452,13 +454,31 @@ internal fun GenresTab(
     onPlayTracks: (List<TrackSummary>, Int) -> Unit,
     onScrollableChange: (Boolean) -> Unit
 ) {
-    var selectedGenre by remember { mutableStateOf<GenreSummary?>(null) }
+    var pendingGenre by remember { mutableStateOf<GenreSummary?>(null) }
+    var sheetGenre by remember { mutableStateOf<GenreSummary?>(null) }
+    var sheetTracks by remember { mutableStateOf<List<TrackSummary>?>(null) }
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val listState = rememberLazyListState()
     val canScroll by remember(listState) {
         derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
     }
     LaunchedEffect(canScroll) {
         onScrollableChange(canScroll)
+    }
+    val pending = pendingGenre
+    LaunchedEffect(pending) {
+        if (pending != null) {
+            sheetTracks = onLoadGenreTracks(pending.name)
+            sheetGenre = pending
+            pendingGenre = null
+        }
+    }
+    val hideSheet: () -> Unit = {
+        scope.launch { sheetState.hide() }.invokeOnCompletion {
+            sheetGenre = null
+            sheetTracks = null
+        }
     }
     if (genres.isEmpty()) {
         EmptyTabMessage(
@@ -479,7 +499,7 @@ internal fun GenresTab(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { selectedGenre = genre }
+                    .clickable { pendingGenre = genre }
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -505,57 +525,41 @@ internal fun GenresTab(
             }
         }
     }
-    val genre = selectedGenre
-    if (genre != null) {
-        var genreTracks by remember(genre.name) {
-            mutableStateOf<List<TrackSummary>?>(null)
-        }
-        LaunchedEffect(genre.name) {
-            genreTracks = onLoadGenreTracks(genre.name)
-        }
-        ModalBottomSheet(onDismissRequest = { selectedGenre = null }) {
+    val genre = sheetGenre
+    val loadedTracks = sheetTracks
+    if (genre != null && loadedTracks != null) {
+        ModalBottomSheet(
+            onDismissRequest = { hideSheet() },
+            sheetState = sheetState
+        ) {
             Text(
                 text = stringResource(R.string.genre_sheet_title, genre.name),
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
             )
-            val loadedTracks = genreTracks
-            when {
-                loadedTracks == null -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 24.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                }
-                loadedTracks.isEmpty() -> {
-                    Text(
-                        text = stringResource(R.string.genre_sheet_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                    )
-                }
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 420.dp)
-                    ) {
-                        itemsIndexed(items = loadedTracks, key = { _, track ->
-                            track.fileId
-                        }) { index, track ->
-                            TrackRow(
-                                track = track,
-                                onClick = {
-                                    onPlayTracks(loadedTracks, index)
-                                    selectedGenre = null
-                                }
-                            )
-                        }
+            if (loadedTracks.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.genre_sheet_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                ) {
+                    itemsIndexed(items = loadedTracks, key = { _, track ->
+                        track.fileId
+                    }) { index, track ->
+                        TrackRow(
+                            track = track,
+                            onClick = {
+                                onPlayTracks(loadedTracks, index)
+                                hideSheet()
+                            }
+                        )
                     }
                 }
             }

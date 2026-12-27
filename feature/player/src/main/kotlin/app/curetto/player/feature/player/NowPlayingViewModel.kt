@@ -10,6 +10,7 @@ import app.curetto.player.core.model.TrackDetail
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -17,8 +18,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 @HiltViewModel
@@ -30,18 +31,25 @@ class NowPlayingViewModel @Inject constructor(
     val playbackState: StateFlow<PlaybackState> = playerGateway.playbackState
 
     private val _trackDetail = MutableStateFlow<TrackDetail?>(null)
+    private var openTrackDetailJob: Job? = null
 
     private val currentFileId = playerGateway.playbackState.map { it.currentTrack?.fileId }
         .distinctUntilChanged()
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    val lyrics: StateFlow<List<LrcLine>> = currentFileId
-        .onEach { fileId ->
-            val detail = _trackDetail.value
-            if (detail != null && detail.summary.fileId != fileId) {
-                _trackDetail.value = null
+    init {
+        viewModelScope.launch {
+            currentFileId.collect { fileId ->
+                openTrackDetailJob?.cancel()
+                val detail = _trackDetail.value
+                if (detail != null && detail.summary.fileId != fileId) {
+                    _trackDetail.value = null
+                }
             }
         }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val lyrics: StateFlow<List<LrcLine>> = currentFileId
         .mapLatest { fileId ->
             if (fileId == null) {
                 emptyList()
@@ -59,7 +67,8 @@ class NowPlayingViewModel @Inject constructor(
 
     fun openTrackDetail() {
         val track = playbackState.value.currentTrack ?: return
-        viewModelScope.launch {
+        openTrackDetailJob?.cancel()
+        openTrackDetailJob = viewModelScope.launch {
             val detail = runCatching { libraryRepository.getTrackDetail(track.fileId) }
                 .getOrNull()
                 ?: TrackDetail(
@@ -69,6 +78,7 @@ class NowPlayingViewModel @Inject constructor(
                     externalLrcUri = null,
                     excludedByRuleId = null
                 )
+            if (!isActive) return@launch
             if (playbackState.value.currentTrack?.fileId == track.fileId) {
                 _trackDetail.value = detail
             }
@@ -76,6 +86,7 @@ class NowPlayingViewModel @Inject constructor(
     }
 
     fun dismissTrackDetail() {
+        openTrackDetailJob?.cancel()
         _trackDetail.value = null
     }
 
