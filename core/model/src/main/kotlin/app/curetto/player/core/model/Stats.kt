@@ -1,5 +1,12 @@
 package app.curetto.player.core.model
 
+/**
+ * Artist name reported when a play event carries no usable artist credit. It is part of the
+ * statistics contract rather than of the aggregation implementation, because presentation layers
+ * map it to a localized label.
+ */
+const val UNKNOWN_ARTIST: String = "Unknown Artist"
+
 enum class PlayEndReason {
     UNKNOWN,
     COMPLETED,

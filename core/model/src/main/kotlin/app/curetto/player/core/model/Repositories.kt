@@ -100,6 +100,13 @@ interface BackupRepository {
 interface PreferencesRepository {
     fun observePreferences(): Flow<UserPreferences>
 
+    /**
+     * Applies every preference key in a single edit so a restore cannot leave the file half
+     * written. Returns false when the incoming whitelist holds no usable entry and the stored
+     * whitelist was therefore kept.
+     */
+    suspend fun applyImportedPreferences(preferences: UserPreferences): Boolean
+
     suspend fun setWhitelistPaths(paths: List<String>)
 
     suspend fun setAudioOffloading(enabled: Boolean)
