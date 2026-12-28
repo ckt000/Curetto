@@ -7,7 +7,7 @@ import java.util.Locale
  *
  * Only separators at nesting depth 0 are split points, so bracketed member lists such as
  * `QU4RTZ (相良茉優、鬼頭明里)` stay intact. Known group names (22/7, Aqours, 虹ヶ咲, ...),
- * numeric fractions and unspaced slashes between alphanumeric names (`AC/DC`, `K/DA`) are
+ * numeric fractions and unspaced slashes between ASCII alphanumeric names (`AC/DC`, `K/DA`) are
  * protected from splitting.
  */
 object ArtistSplitter {
@@ -89,7 +89,7 @@ object ArtistSplitter {
 
     /**
      * Keeps names that carry a slash inside the name itself (`AC/DC`, `K/DA`): both neighbours
-     * are alphanumeric and the separator has no whitespace around it.
+     * are ASCII alphanumeric and the separator has no whitespace around it.
      */
     private fun isUnspacedAlphanumericJoin(
         text: String,
@@ -98,11 +98,18 @@ object ArtistSplitter {
         right: String
     ): Boolean {
         if (left.isEmpty() || right.isEmpty()) return false
-        if (!left.all { it.isLetterOrDigit() } || !right.all { it.isLetterOrDigit() }) return false
+        if (!left.all { it.isAsciiAlphaNumeric() } ||
+            !right.all { it.isAsciiAlphaNumeric() }
+        ) {
+            return false
+        }
         val before = text.getOrNull(index - 1) ?: return false
         val after = text.getOrNull(index + 1) ?: return false
         return !before.isWhitespace() && !after.isWhitespace()
     }
+
+    private fun Char.isAsciiAlphaNumeric(): Boolean =
+        this in 'A'..'Z' || this in 'a'..'z' || this in '0'..'9'
 
     private fun leftToken(text: String, index: Int): String {
         var start = index

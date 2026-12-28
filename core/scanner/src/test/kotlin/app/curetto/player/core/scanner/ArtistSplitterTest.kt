@@ -22,6 +22,14 @@ class ArtistSplitterTest {
     }
 
     @Test
+    fun splitsCjkNamesJoinedByUnspacedSlash() {
+        assertEquals(listOf("米津玄師", "DAOKO"), ArtistSplitter.split("米津玄師/DAOKO"))
+        assertEquals(listOf("花譜", "裏命"), ArtistSplitter.split("花譜/裏命"))
+        assertEquals(listOf("米津玄師", "DAOKO"), ArtistSplitter.split("米津玄師／DAOKO"))
+        assertEquals(listOf("AC/DC"), ArtistSplitter.split("AC/DC"))
+    }
+
+    @Test
     fun protectsSlashGroupNames() {
         assertEquals(listOf("22/7"), ArtistSplitter.split("22/7"))
         assertEquals(listOf("22／7"), ArtistSplitter.split("22／7"))
