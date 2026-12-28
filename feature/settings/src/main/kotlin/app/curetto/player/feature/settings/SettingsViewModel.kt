@@ -98,14 +98,8 @@ class SettingsViewModel @Inject constructor(
             _errorMessage.value = UiText.StringResource(R.string.unrecognized_directory)
             return
         }
-        updateWhitelist { current ->
-            val updated = appendWhitelistPath(current, normalized)
-            if (updated == current) {
-                _statusMessage.tryEmit(
-                    UiText.StringResource(R.string.whitelist_already_contains)
-                )
-            }
-            updated
+        updateWhitelist(forcePersist = true) { current ->
+            appendWhitelistPath(current, normalized)
         }
     }
 
@@ -114,17 +108,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun resetWhitelist() {
-        updateWhitelist { current ->
-            val defaults = listOf(DEFAULT_WHITELIST_PATH)
-            if (current == defaults) {
-                _statusMessage.tryEmit(
-                    UiText.StringResource(R.string.whitelist_already_default)
-                )
-                current
-            } else {
-                defaults
-            }
-        }
+        updateWhitelist(forcePersist = true) { listOf(DEFAULT_WHITELIST_PATH) }
     }
 
     fun addFilterRule(
@@ -267,7 +251,10 @@ class SettingsViewModel @Inject constructor(
         _importResult.value = null
     }
 
-    private fun updateWhitelist(transform: (List<String>) -> List<String>) {
+    private fun updateWhitelist(
+        forcePersist: Boolean = false,
+        transform: (List<String>) -> List<String>
+    ) {
         viewModelScope.launch {
             val current = runCatching {
                 preferencesRepository.observePreferences().first().whitelistPaths
@@ -277,7 +264,9 @@ class SettingsViewModel @Inject constructor(
                 return@launch
             }
             val updated = transform(current)
-            if (updated == current) return@launch
+            // Explicit re-selection/reset must still write a non-empty whitelist to clear
+            // USER_PREFERENCES_REPAIRED after a DataStore corruption repair, even if unchanged.
+            if (updated == current && !forcePersist) return@launch
             runCatching {
                 preferencesRepository.setWhitelistPaths(updated)
                 libraryRepository.triggerIncrementalScan()
