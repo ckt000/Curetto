@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 1,
-    "identityHash": "2223e3649356be280daf82beeb6df915",
+    "identityHash": "dc884b04b899c810325fb1ab178bb6e4",
     "entities": [
       {
         "tableName": "tracks",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`fileId` INTEGER NOT NULL, `trackFingerprint` TEXT NOT NULL, `semanticKey` TEXT NOT NULL, `contentUri` TEXT NOT NULL, `relativePath` TEXT NOT NULL, `fileName` TEXT NOT NULL, `title` TEXT NOT NULL, `sortKey` TEXT, `needsSortKey` INTEGER NOT NULL, `artistSortKey` TEXT, `albumKey` TEXT NOT NULL, `albumName` TEXT NOT NULL, `albumArtists` TEXT NOT NULL, `artists` TEXT NOT NULL, `genres` TEXT NOT NULL, `year` INTEGER, `trackNumber` INTEGER, `discNumber` INTEGER, `durationMs` INTEGER NOT NULL, `format` TEXT NOT NULL, `sampleRate` INTEGER NOT NULL, `bitRate` INTEGER NOT NULL, `bitDepth` INTEGER NOT NULL, `hasArtwork` INTEGER NOT NULL, `isHiRes` INTEGER NOT NULL, `dateAddedMs` INTEGER NOT NULL, `isExcluded` INTEGER NOT NULL, `isForceIncluded` INTEGER NOT NULL, `embeddedLyrics` TEXT, `externalLrcUri` TEXT, `excludedByRuleId` INTEGER, `dateModifiedSec` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, PRIMARY KEY(`fileId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`fileId` INTEGER NOT NULL, `trackFingerprint` TEXT NOT NULL, `semanticKey` TEXT NOT NULL, `contentUri` TEXT NOT NULL, `relativePath` TEXT NOT NULL, `fileName` TEXT NOT NULL, `title` TEXT NOT NULL, `sortKey` TEXT, `needsSortKey` INTEGER NOT NULL, `artistSortKey` TEXT, `titleSortCategory` INTEGER NOT NULL, `titleOrderKey` TEXT NOT NULL, `titleSectionKey` TEXT NOT NULL, `artistSortCategory` INTEGER NOT NULL, `artistOrderKey` TEXT NOT NULL, `artistSectionKey` TEXT NOT NULL, `albumKey` TEXT NOT NULL, `albumName` TEXT NOT NULL, `albumArtists` TEXT NOT NULL, `artists` TEXT NOT NULL, `genres` TEXT NOT NULL, `year` INTEGER, `trackNumber` INTEGER, `discNumber` INTEGER, `durationMs` INTEGER NOT NULL, `format` TEXT NOT NULL, `sampleRate` INTEGER NOT NULL, `bitRate` INTEGER NOT NULL, `bitDepth` INTEGER NOT NULL, `hasArtwork` INTEGER NOT NULL, `isHiRes` INTEGER NOT NULL, `dateAddedMs` INTEGER NOT NULL, `isExcluded` INTEGER NOT NULL, `isForceIncluded` INTEGER NOT NULL, `embeddedLyrics` TEXT, `externalLrcUri` TEXT, `excludedByRuleId` INTEGER, `dateModifiedSec` INTEGER NOT NULL, `sizeBytes` INTEGER NOT NULL, PRIMARY KEY(`fileId`))",
         "fields": [
           {
             "fieldPath": "fileId",
@@ -65,6 +65,42 @@
             "fieldPath": "artistSortKey",
             "columnName": "artistSortKey",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "titleSortCategory",
+            "columnName": "titleSortCategory",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "titleOrderKey",
+            "columnName": "titleOrderKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "titleSectionKey",
+            "columnName": "titleSectionKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "artistSortCategory",
+            "columnName": "artistSortCategory",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "artistOrderKey",
+            "columnName": "artistOrderKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "artistSectionKey",
+            "columnName": "artistSectionKey",
+            "affinity": "TEXT",
+            "notNull": true
           },
           {
             "fieldPath": "albumKey",
@@ -234,22 +270,23 @@
             "createSql": "CREATE INDEX IF NOT EXISTS `index_tracks_albumKey` ON `${TABLE_NAME}` (`albumKey`)"
           },
           {
-            "name": "index_tracks_isExcluded",
+            "name": "index_tracks_isExcluded_isForceIncluded",
             "unique": false,
             "columnNames": [
-              "isExcluded"
+              "isExcluded",
+              "isForceIncluded"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_tracks_isExcluded` ON `${TABLE_NAME}` (`isExcluded`)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_tracks_isExcluded_isForceIncluded` ON `${TABLE_NAME}` (`isExcluded`, `isForceIncluded`)"
           },
           {
-            "name": "index_tracks_relativePath",
+            "name": "index_tracks_needsSortKey",
             "unique": false,
             "columnNames": [
-              "relativePath"
+              "needsSortKey"
             ],
             "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_tracks_relativePath` ON `${TABLE_NAME}` (`relativePath`)"
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_tracks_needsSortKey` ON `${TABLE_NAME}` (`needsSortKey`)"
           }
         ]
       },
@@ -348,18 +385,6 @@
             "position"
           ]
         },
-        "indices": [
-          {
-            "name": "index_playlist_tracks_playlistId_position",
-            "unique": false,
-            "columnNames": [
-              "playlistId",
-              "position"
-            ],
-            "orders": [],
-            "createSql": "CREATE INDEX IF NOT EXISTS `index_playlist_tracks_playlistId_position` ON `${TABLE_NAME}` (`playlistId`, `position`)"
-          }
-        ],
         "foreignKeys": [
           {
             "table": "playlists",
@@ -495,7 +520,18 @@
           "columnNames": [
             "trackFingerprint"
           ]
-        }
+        },
+        "indices": [
+          {
+            "name": "index_track_sort_keys_semanticKey",
+            "unique": false,
+            "columnNames": [
+              "semanticKey"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_track_sort_keys_semanticKey` ON `${TABLE_NAME}` (`semanticKey`)"
+          }
+        ]
       },
       {
         "tableName": "play_events",
@@ -647,7 +683,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '2223e3649356be280daf82beeb6df915')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'dc884b04b899c810325fb1ab178bb6e4')"
     ]
   }
 }
