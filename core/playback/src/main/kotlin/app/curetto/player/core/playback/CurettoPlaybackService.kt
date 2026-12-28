@@ -72,7 +72,7 @@ class CurettoPlaybackService : MediaSessionService() {
     private lateinit var artworkBitmapLoader: ArtworkBitmapLoader
     private var mediaSession: MediaSession? = null
     private var pendingManualSelection = false
-    private val allowedControllerPackages: Set<String> = setOf(packageName)
+    private val allowedControllerPackages: Set<String> by lazy { setOf(packageName) }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val eventWriterScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeEventWrites = mutableSetOf<Job>()
@@ -217,8 +217,11 @@ class CurettoPlaybackService : MediaSessionService() {
                 .distinctUntilChanged()
                 .retryWhen { error, attempt ->
                     Log.w(TAG, "Unable to read the audio offload preference", error)
-                    if (attempt >= MAX_PREFERENCE_READ_RETRIES) return@retryWhen false
-                    delay(PREFERENCE_READ_RETRY_DELAY_MS)
+                    val backoffMs = minOf(
+                        PREFERENCE_READ_RETRY_DELAY_MS shl attempt.coerceAtMost(4).toInt(),
+                        MAX_PREFERENCE_READ_RETRY_DELAY_MS
+                    )
+                    delay(backoffMs)
                     true
                 }
                 .collect { enabled -> applyAudioOffloadPreference(enabled) }
@@ -311,7 +314,7 @@ class CurettoPlaybackService : MediaSessionService() {
         const val TAG = "CurettoPlayback"
         const val PLAYBACK_NOTIFICATION_ID = 1001
         const val PLAYBACK_CHANNEL_ID = "curetto_playback"
-        const val MAX_PREFERENCE_READ_RETRIES = 3L
         const val PREFERENCE_READ_RETRY_DELAY_MS = 1_000L
+        const val MAX_PREFERENCE_READ_RETRY_DELAY_MS = 10_000L
     }
 }
