@@ -31,6 +31,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
@@ -224,15 +225,23 @@ class BridgeMcpService : Service() {
             activePort = port
             idleTimeoutMs = idleTimeoutMinutes * 60_000L
             val dispatcher = McpDispatcher(ipcClient)
-            val newServer = withContext(Dispatchers.IO) {
-                LoopbackHttpServer(
-                    port = port,
-                    bearerToken = token,
-                    dispatcher = dispatcher,
-                    onValidMcpRequest = { markActivity() }
-                ).also { it.start() }
-            }
+            // Construct without binding the socket and publish immediately so onDestroy and
+            // cancellation cleanup always have a handle to the instance being started.
+            val newServer = LoopbackHttpServer(
+                port = port,
+                bearerToken = token,
+                dispatcher = dispatcher,
+                onMcpRequestStarted = { markActivity() },
+                onValidMcpRequest = { markActivity() }
+            )
             server = newServer
+            try {
+                withContext(Dispatchers.IO) { newServer.start() }
+            } catch (e: CancellationException) {
+                if (server === newServer) server = null
+                withContext(NonCancellable + Dispatchers.IO) { newServer.stop() }
+                throw e
+            }
             markActivity()
             getSystemService(NotificationManager::class.java)?.notify(
                 NOTIFICATION_ID,
@@ -243,6 +252,11 @@ class BridgeMcpService : Service() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            val failedServer = server
+            server = null
+            if (failedServer != null) {
+                withContext(NonCancellable + Dispatchers.IO) { failedServer.stop() }
+            }
             val fallback = localizedContext().getString(R.string.service_error_start_failed)
             BridgeRuntime.onError(serviceGeneration, e.message ?: fallback)
             stopSelf()

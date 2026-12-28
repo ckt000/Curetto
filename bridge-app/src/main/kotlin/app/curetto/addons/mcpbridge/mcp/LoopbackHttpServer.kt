@@ -41,6 +41,7 @@ class LoopbackHttpServer(
     private val port: Int,
     private val bearerToken: String,
     private val dispatcher: McpDispatcher,
+    private val onMcpRequestStarted: () -> Unit = {},
     private val onValidMcpRequest: () -> Unit = {}
 ) {
     @Volatile
@@ -55,6 +56,7 @@ class LoopbackHttpServer(
 
     private var serverSocket: ServerSocket? = null
     private var acceptThread: Thread? = null
+    private val lifecycleLock = Any()
     private val expectedAuthBytes =
         "Bearer $bearerToken".toByteArray(StandardCharsets.UTF_8)
     private val openSockets: MutableSet<Socket> =
@@ -74,33 +76,41 @@ class LoopbackHttpServer(
 
     @Throws(IOException::class)
     fun start() {
-        if (running) return
-        val socket = ServerSocket().apply {
-            reuseAddress = true
-            bind(InetSocketAddress(LOOPBACK_BIND_ADDRESS, port), 50)
-        }
-        serverSocket = socket
-        boundPort = socket.localPort
-        boundAddress = socket.inetAddress
-        running = true
-        acceptThread = Thread({ acceptLoop(socket) }, "curetto-bridge-http").apply {
-            isDaemon = true
-            start()
+        synchronized(lifecycleLock) {
+            if (running) return
+            val socket = ServerSocket()
+            try {
+                socket.reuseAddress = true
+                socket.bind(InetSocketAddress(LOOPBACK_BIND_ADDRESS, port), 50)
+            } catch (e: IOException) {
+                runCatching { socket.close() }
+                throw e
+            }
+            serverSocket = socket
+            boundPort = socket.localPort
+            boundAddress = socket.inetAddress
+            running = true
+            acceptThread = Thread({ acceptLoop(socket) }, "curetto-bridge-http").apply {
+                isDaemon = true
+                start()
+            }
         }
     }
 
     fun stop() {
-        if (!running) return
-        running = false
-        runCatching { serverSocket?.close() }
-        val thread = acceptThread
-        acceptThread = null
-        thread?.interrupt()
-        openSockets.forEach { socket -> runCatching { socket.close() } }
-        openSockets.clear()
-        workers.shutdownNow()
-        runCatching { thread?.join(STOP_TIMEOUT_MS) }
-        runCatching { workers.awaitTermination(STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
+        synchronized(lifecycleLock) {
+            if (!running) return
+            running = false
+            runCatching { serverSocket?.close() }
+            val thread = acceptThread
+            acceptThread = null
+            thread?.interrupt()
+            openSockets.forEach { socket -> runCatching { socket.close() } }
+            openSockets.clear()
+            workers.shutdownNow()
+            runCatching { thread?.join(STOP_TIMEOUT_MS) }
+            runCatching { workers.awaitTermination(STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
+        }
     }
 
     private fun acceptLoop(socket: ServerSocket) {
@@ -108,6 +118,13 @@ class LoopbackHttpServer(
             val client = try {
                 socket.accept()
             } catch (e: IOException) {
+                if (!running || socket.isClosed) break
+                try {
+                    Thread.sleep(ACCEPT_BACKOFF_MS)
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
                 if (!running || socket.isClosed) break
                 continue
             }
@@ -153,7 +170,11 @@ class LoopbackHttpServer(
             val headerDeadlineNanos = System.nanoTime() + HEADER_PHASE_TIMEOUT_NANOS
             val input = BufferedInputStream(client.getInputStream())
             val output = client.getOutputStream()
-            val requestLine = readLine(input, MAX_REQUEST_LINE_BYTES, headerDeadlineNanos)
+            val requestLine = readLine(
+                input,
+                MAX_REQUEST_LINE_BYTES,
+                headerDeadlineNanos
+            )?.text
             if (requestLine.isNullOrBlank()) {
                 writeResponse(output, 400, errorJson("bad_request"))
                 return
@@ -184,6 +205,10 @@ class LoopbackHttpServer(
                 path == PATH_MCP ->
                     writeResponse(output, 405, errorJson("method_not_allowed"))
                 else -> writeResponse(output, 404, errorJson("not_found"))
+            }
+        } catch (e: HeaderTooLargeException) {
+            runCatching {
+                writeResponse(client.getOutputStream(), 431, errorJson("headers_too_large"))
             }
         } catch (e: IOException) {
             // Client disconnected, timed out, or exceeded the header-phase deadline.
@@ -227,6 +252,7 @@ class LoopbackHttpServer(
                 return
             }
         }
+        onMcpRequestStarted()
         val body = String(bodyBytes, StandardCharsets.UTF_8)
         val response = try {
             dispatcher.handle(
@@ -296,7 +322,7 @@ class LoopbackHttpServer(
         val out = ByteArrayOutputStream()
         while (true) {
             val sizeLine = try {
-                readLine(input, MAX_HEADER_LINE_BYTES)
+                readLine(input, MAX_HEADER_LINE_BYTES)?.text
             } catch (e: IOException) {
                 null
             }
@@ -339,14 +365,19 @@ class LoopbackHttpServer(
         val headers = LinkedHashMap<String, String>()
         var totalBytes = 0
         while (true) {
-            val line = readLine(input, MAX_HEADER_LINE_BYTES, deadlineNanos) ?: return null
-            if (line.isEmpty()) return headers
-            totalBytes += line.length
-            if (totalBytes > MAX_HEADER_BYTES) return null
-            val separator = line.indexOf(':')
+            val remainingBytes = (MAX_HEADER_BYTES - totalBytes).coerceAtLeast(0)
+            val line = readLine(
+                input = input,
+                maxBytes = MAX_HEADER_LINE_BYTES,
+                deadlineNanos = deadlineNanos,
+                maxRawBytes = remainingBytes
+            ) ?: return null
+            totalBytes += line.byteCount
+            if (line.text.isEmpty()) return headers
+            val separator = line.text.indexOf(':')
             if (separator <= 0) continue
-            val name = line.substring(0, separator).trim().lowercase(Locale.ROOT)
-            val value = line.substring(separator + 1).trim()
+            val name = line.text.substring(0, separator).trim().lowercase(Locale.ROOT)
+            val value = line.text.substring(separator + 1).trim()
             // A repeated header (notably Content-Length) is ambiguous and is rejected.
             if (headers.containsKey(name)) return null
             headers[name] = value
@@ -356,9 +387,11 @@ class LoopbackHttpServer(
     private fun readLine(
         input: InputStream,
         maxBytes: Int = MAX_REQUEST_LINE_BYTES,
-        deadlineNanos: Long = Long.MAX_VALUE
-    ): String? {
+        deadlineNanos: Long = Long.MAX_VALUE,
+        maxRawBytes: Int = Int.MAX_VALUE
+    ): RawLine? {
         val out = ByteArrayOutputStream(LINE_INITIAL_CAPACITY)
+        var rawBytes = 0
         while (true) {
             if (System.nanoTime() > deadlineNanos) throw IOException("HTTP header phase deadline")
             val value = input.read()
@@ -366,16 +399,20 @@ class LoopbackHttpServer(
                 if (out.size() == 0) return null
                 break
             }
+            rawBytes += 1
             if (value == '\n'.code) break
             if (value == '\r'.code) {
                 // Only CRLF terminates a line; a bare CR anywhere in the line is rejected.
                 if (input.read() != '\n'.code) throw IOException("Bare CR in HTTP line")
+                rawBytes += 1
                 break
             }
+            if (rawBytes > maxRawBytes) throw HeaderTooLargeException()
             out.write(value)
             if (out.size() > maxBytes) throw IOException("HTTP line too long")
         }
-        return out.toString(StandardCharsets.UTF_8.name())
+        if (rawBytes > maxRawBytes) throw HeaderTooLargeException()
+        return RawLine(out.toString(StandardCharsets.UTF_8.name()), rawBytes)
     }
 
     private fun readExact(input: InputStream, length: Int): ByteArray? {
@@ -436,10 +473,15 @@ class LoopbackHttpServer(
         405 -> "Method Not Allowed"
         411 -> "Length Required"
         413 -> "Payload Too Large"
+        431 -> "Request Header Fields Too Large"
         500 -> "Internal Server Error"
         503 -> "Service Unavailable"
         else -> "Error"
     }
+
+    private data class RawLine(val text: String, val byteCount: Int)
+
+    private class HeaderTooLargeException : IOException("HTTP headers too large")
 
     private sealed interface BodyReadResult {
         class Ok(val bytes: ByteArray) : BodyReadResult
@@ -481,5 +523,6 @@ class LoopbackHttpServer(
         const val MAX_CONCURRENT_CONNECTIONS = 8
         const val WORKER_KEEP_ALIVE_SEC = 60L
         const val STOP_TIMEOUT_MS = 1_000L
+        const val ACCEPT_BACKOFF_MS = 50L
     }
 }

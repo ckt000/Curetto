@@ -1,9 +1,11 @@
 package app.curetto.addons.mcpbridge.mcp
 
 import app.curetto.addons.mcpbridge.data.SortKeyIpcGateway
+import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketException
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
@@ -262,6 +264,161 @@ class LoopbackHttpServerTest {
         }
     }
 
+    @Test
+    fun rejectsMultiByteUtf8HeadersExceedingRawByteLimit() {
+        withServer { server, _ ->
+            val extraHeaders = buildString {
+                for (index in 0 until 12) {
+                    append("X-Pad-")
+                    append(index)
+                    append(": ")
+                    append("汉".repeat(2_000))
+                    append("\r\n")
+                }
+            }
+            val headerBlock = "Host: 127.0.0.1\r\n" +
+                extraHeaders +
+                "Connection: close\r\n\r\n"
+            val charCount = headerBlock.length
+            val rawByteCount = headerBlock.toByteArray(StandardCharsets.UTF_8).size
+            assertTrue(charCount < HEADER_BYTE_LIMIT)
+            assertTrue(rawByteCount > HEADER_BYTE_LIMIT)
+
+            val response = sendRaw(
+                server,
+                "GET /health HTTP/1.1\r\n" + headerBlock
+            )
+            assertEquals(431, response.status)
+        }
+    }
+
+    @Test
+    fun enforcesRawHeaderByteLimitForAsciiHeadersWithinAndOverBoundary() {
+        withServer { server, _ ->
+            fun headerBlock(lineCount: Int, valueLength: Int): String = buildString {
+                append("Host: 127.0.0.1\r\n")
+                for (index in 0 until lineCount) {
+                    append("X-Pad-")
+                    append(index)
+                    append(": ")
+                    append("a".repeat(valueLength))
+                    append("\r\n")
+                }
+                append("Connection: close\r\n\r\n")
+            }
+
+            val withinBlock = headerBlock(lineCount = 5, valueLength = 12_800)
+            assertTrue(withinBlock.toByteArray(StandardCharsets.UTF_8).size <= HEADER_BYTE_LIMIT)
+            val withinResponse = send(
+                server,
+                "GET /health HTTP/1.1\r\n" + withinBlock
+            )
+            assertEquals(200, withinResponse.status)
+            assertEquals("""{"ok":true}""", withinResponse.body)
+
+            val overBlock = headerBlock(lineCount = 6, valueLength = 11_000)
+            assertTrue(overBlock.toByteArray(StandardCharsets.UTF_8).size > HEADER_BYTE_LIMIT)
+            val overResponse = sendRaw(
+                server,
+                "GET /health HTTP/1.1\r\n" + overBlock
+            )
+            assertEquals(431, overResponse.status)
+        }
+    }
+
+    @Test
+    fun notifiesRequestStartedBeforeDispatchAfterAuthAndBodyChecks() {
+        val startedCount = AtomicInteger(0)
+        val validCount = AtomicInteger(0)
+        val startedAtSearch = AtomicInteger(-1)
+        val trackingGateway = object : SortKeyIpcGateway {
+            override fun getMissingSortKeys(
+                limit: Int,
+                offset: Int,
+                includeAlreadySorted: Boolean,
+                includeExcluded: Boolean
+            ): Result<String> = gateway.getMissingSortKeys(
+                limit,
+                offset,
+                includeAlreadySorted,
+                includeExcluded
+            )
+
+            override fun searchTracks(query: String): Result<String> {
+                startedAtSearch.set(startedCount.get())
+                return Result.success("[]")
+            }
+
+            override fun upsertSortKeys(itemsJson: String): Result<String> =
+                gateway.upsertSortKeys(itemsJson)
+
+            override fun getPlaybackStats(
+                startDate: String?,
+                endDate: String?,
+                startMs: Long?,
+                endMs: Long?,
+                topLimit: Int,
+                includeDaily: Boolean
+            ): Result<String> = gateway.getPlaybackStats(
+                startDate,
+                endDate,
+                startMs,
+                endMs,
+                topLimit,
+                includeDaily
+            )
+        }
+        val server = LoopbackHttpServer(
+            port = 0,
+            bearerToken = TOKEN,
+            dispatcher = McpDispatcher(trackingGateway),
+            onMcpRequestStarted = { startedCount.incrementAndGet() },
+            onValidMcpRequest = { validCount.incrementAndGet() }
+        )
+        server.start()
+        try {
+            val valid = send(
+                server,
+                postRequest(
+                    TOKEN,
+                    mcpMethod = "tools/call",
+                    body = toolCallBody,
+                    mcpName = "search_tracks"
+                )
+            )
+            assertEquals(200, valid.status)
+            assertEquals(1, startedCount.get())
+            assertEquals(1, startedAtSearch.get())
+            assertEquals(1, validCount.get())
+
+            val unauthorized = send(
+                server,
+                postRequest(
+                    "bad-token",
+                    mcpMethod = "tools/call",
+                    body = toolCallBody,
+                    mcpName = "search_tracks"
+                )
+            )
+            assertEquals(401, unauthorized.status)
+            assertEquals(1, startedCount.get())
+            assertEquals(1, validCount.get())
+
+            val missingLength = send(
+                server,
+                "POST /mcp HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "Authorization: Bearer $TOKEN\r\n" +
+                    "Connection: close\r\n\r\n"
+            )
+            assertEquals(411, missingLength.status)
+            assertEquals(1, startedCount.get())
+            assertEquals(1, validCount.get())
+        } finally {
+            server.stop()
+        }
+    }
+
     private fun withServer(block: (LoopbackHttpServer, AtomicInteger) -> Unit) {
         val callbackCount = AtomicInteger(0)
         val server = LoopbackHttpServer(
@@ -375,6 +532,31 @@ class LoopbackHttpServerTest {
         }
     }
 
+    private fun sendRaw(server: LoopbackHttpServer, request: String): HttpResponse {
+        val address = requireNotNull(server.boundAddress)
+        return Socket().use { socket ->
+            socket.connect(InetSocketAddress(address, server.boundPort), SOCKET_TIMEOUT_MS)
+            socket.soTimeout = SOCKET_TIMEOUT_MS
+            socket.getOutputStream().apply {
+                write(request.toByteArray(StandardCharsets.UTF_8))
+                flush()
+            }
+            val buffer = ByteArrayOutputStream()
+            val chunk = ByteArray(1024)
+            val input = socket.getInputStream()
+            try {
+                while (true) {
+                    val read = input.read(chunk)
+                    if (read == -1) break
+                    buffer.write(chunk, 0, read)
+                }
+            } catch (_: SocketException) {
+                // Server closed with unread header bytes after sending the rejection response.
+            }
+            parseResponse(String(buffer.toByteArray(), StandardCharsets.UTF_8))
+        }
+    }
+
     private fun parseResponse(raw: String): HttpResponse {
         val separator = raw.indexOf("\r\n\r\n")
         require(separator >= 0) { "Malformed HTTP response" }
@@ -412,8 +594,7 @@ class LoopbackHttpServerTest {
             includeExcluded: Boolean
         ): Result<String> = Result.success("""{"items":[],"totalMissing":0,"hasMore":false}""")
 
-        override fun searchTracks(query: String): Result<String> =
-            Result.success("""{"items":[]}""")
+        override fun searchTracks(query: String): Result<String> = Result.success("[]")
 
         override fun upsertSortKeys(itemsJson: String): Result<String> =
             Result.success("""{"updatedCount":0,"notFoundCount":0}""")
@@ -434,5 +615,6 @@ class LoopbackHttpServerTest {
     private companion object {
         const val TOKEN = "test-token"
         const val SOCKET_TIMEOUT_MS = 5_000
+        const val HEADER_BYTE_LIMIT = 64 * 1024
     }
 }
