@@ -472,6 +472,12 @@ object TtmlParser {
         return selectTranslation(maps, preferredLocale)?.get("inline")
     }
 
+    private fun joinInline(values: List<String>): String? {
+        val nonBlank = values.filter { it.isNotBlank() }
+        if (nonBlank.isEmpty()) return null
+        return nonBlank.joinToString("\n")
+    }
+
     private fun isSameLanguage(normalizedTag: String, language: String): Boolean =
         normalizedTag == language || normalizedTag.startsWith("$language-")
 

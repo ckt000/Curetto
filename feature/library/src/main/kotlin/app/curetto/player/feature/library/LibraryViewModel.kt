@@ -290,7 +290,7 @@ class LibraryViewModel @Inject constructor(
             runSuspendCatching {
                 val list = libraryRepository.getPlayableVisibleTracks(trimmedQuery.value)
                 val index = list.indexOfFirst { it.fileId == track.fileId }
-                if (index < 0) return@launch
+                if (index < 0) return@runSuspendCatching
                 playerGateway.playTracks(list, index)
             }.onFailure {
                 _messages.tryEmit(UiText.StringResource(R.string.message_playback_failed))
@@ -304,7 +304,7 @@ class LibraryViewModel @Inject constructor(
         playbackJob = viewModelScope.launch {
             runSuspendCatching {
                 val list = libraryRepository.getPlayableVisibleTracks(trimmedQuery.value)
-                if (list.isEmpty()) return@launch
+                if (list.isEmpty()) return@runSuspendCatching
                 playerGateway.playTracks(list, startIndex = 0)
             }.onFailure {
                 _messages.tryEmit(UiText.StringResource(R.string.message_playback_failed))
@@ -435,7 +435,7 @@ class LibraryViewModel @Inject constructor(
         playbackJob = viewModelScope.launch {
             runSuspendCatching {
                 val list = libraryRepository.getPlayableVisibleTracks(trimmedQuery.value)
-                if (list.isEmpty()) return@launch
+                if (list.isEmpty()) return@runSuspendCatching
                 playerGateway.playRandom(list, smartPick = smartPick)
             }.onFailure {
                 _messages.tryEmit(UiText.StringResource(R.string.message_playback_failed))

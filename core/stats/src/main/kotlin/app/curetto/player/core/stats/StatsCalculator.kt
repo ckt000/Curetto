@@ -39,6 +39,7 @@ object StatsCalculator {
     private const val PEAK_WINDOW_HOURS = 3
     private const val HOURS_PER_DAY = 24
     private val WHITESPACE_REGEX = Regex("\\s+")
+    private val ALBUM_KEY_SEPARATOR_REGEX = Regex("\\s*::\\s*")
 
     private val trackPreferenceComparator: Comparator<TrackSummary> = compareBy(
         { it.isExcluded && !it.isForceIncluded },
@@ -182,6 +183,7 @@ object StatsCalculator {
         Normalizer.normalize(rawKey.trim(), Normalizer.Form.NFKC)
             .lowercase(Locale.ROOT)
             .replace(WHITESPACE_REGEX, " ")
+            .replace(ALBUM_KEY_SEPARATOR_REGEX, "::")
             .trim()
 
     private fun artistNames(artists: List<String>): List<String> = artists.map { it.trim() }
