@@ -148,18 +148,20 @@ class PlayerGatewayImpl @Inject constructor(
 
     private val controllerListener = object : MediaController.Listener {
         override fun onDisconnected(controller: MediaController) {
-            if (currentController === controller) {
-                cancelPendingReorder()
-                currentController = null
-                pendingRestoredQueue = false
-                knownTracks.clear()
-                manuallyQueuedFileIds.clear()
-                originalQueue = emptyList()
-                lastObservedQueueIndex = -1
-                lastManualPruneIndex = Int.MIN_VALUE
-                currentOrderMode = PlayOrderMode.SEQUENTIAL
-                mutablePlayerState.value = PlaybackState()
-            }
+            val wasCurrent = currentController === controller
+            releaseController(controller)
+            if (!wasCurrent) return
+            cancelPendingReorder()
+            pendingRestoredQueue = false
+            knownTracks.clear()
+            manuallyQueuedFileIds.clear()
+            originalQueue = emptyList()
+            lastObservedQueueIndex = -1
+            lastManualPruneIndex = Int.MIN_VALUE
+            currentOrderMode = PlayOrderMode.SEQUENTIAL
+            hasLocalQueueInteraction = false
+            mutablePlayerState.value = PlaybackState()
+            scope.launch { restoreLastQueue() }
         }
     }
 
@@ -346,28 +348,30 @@ class PlayerGatewayImpl @Inject constructor(
         if (orderedTracks.isEmpty()) return
         withContext(Dispatchers.Main.immediate) {
             cancelPendingReorder()
-            hasLocalQueueInteraction = true
-            pendingRestoredQueue = false
-            val controller = connectedController(hydrateRestored = false)
-                ?: return@withContext
-            val mediaItems = withContext(Dispatchers.Default) {
-                orderedTracks.map { track -> track.toMediaItem() }
+            reorderMutex.withLock {
+                hasLocalQueueInteraction = true
+                pendingRestoredQueue = false
+                val controller = connectedController(hydrateRestored = false)
+                    ?: return@withLock
+                val mediaItems = withContext(Dispatchers.Default) {
+                    orderedTracks.map { track -> track.toMediaItem() }
+                }
+                originalQueue = originalTracks
+                manuallyQueuedFileIds.clear()
+                lastManualPruneIndex = Int.MIN_VALUE
+                currentOrderMode = mode
+                knownTracks.clear()
+                originalTracks.forEach { track ->
+                    knownTracks[track.fileId.toString()] = track
+                }
+                if (isManualSelection) controller.markManualSelection()
+                controller.shuffleModeEnabled = false
+                controller.setMediaItems(mediaItems, startIndex.coerceIn(0, mediaItems.lastIndex), 0L)
+                controller.prepare()
+                controller.play()
+                refreshState(controller, rebuildQueue = true)
+                persistSnapshot(mutablePlayerState.value)
             }
-            originalQueue = originalTracks
-            manuallyQueuedFileIds.clear()
-            lastManualPruneIndex = Int.MIN_VALUE
-            currentOrderMode = mode
-            knownTracks.clear()
-            originalTracks.forEach { track ->
-                knownTracks[track.fileId.toString()] = track
-            }
-            if (isManualSelection) controller.markManualSelection()
-            controller.shuffleModeEnabled = false
-            controller.setMediaItems(mediaItems, startIndex.coerceIn(0, mediaItems.lastIndex), 0L)
-            controller.prepare()
-            controller.play()
-            refreshState(controller, rebuildQueue = true)
-            persistSnapshot(mutablePlayerState.value)
         }
     }
 
@@ -426,7 +430,9 @@ class PlayerGatewayImpl @Inject constructor(
             hasLocalQueueInteraction = true
             val controller = connectedController() ?: return@withContext
             if (index in 0 until controller.mediaItemCount) {
-                controller.markManualSelection()
+                controller.markManualSelection(
+                    markCurrentSession = index == controller.currentMediaItemIndex
+                )
                 controller.seekTo(index, 0L)
                 controller.play()
                 refreshState(controller, rebuildQueue = false)
@@ -561,16 +567,40 @@ class PlayerGatewayImpl @Inject constructor(
             val existing = currentController
             if (existing != null) return@withLock existing
             val controller = connectController() ?: return@withLock null
-            if (hydrateRestored) {
-                hydrateRestoredQueue(controller)
-            } else {
-                pendingRestoredQueue = false
+            try {
+                if (hydrateRestored) {
+                    hydrateRestoredQueue(controller)
+                } else {
+                    pendingRestoredQueue = false
+                }
+                if (!controller.isConnected) {
+                    releaseController(controller)
+                    return@withLock null
+                }
+                currentController = controller
+                controller.addListener(playerListener)
+                refreshState(controller, rebuildQueue = true, persist = hydrateRestored)
+                controller
+            } catch (cancellation: CancellationException) {
+                releaseController(controller)
+                throw cancellation
+            } catch (error: Exception) {
+                Log.w(TAG, "Unable to finish connecting to CurettoPlaybackService", error)
+                releaseController(controller)
+                null
             }
-            if (!controller.isConnected) return@withLock null
-            currentController = controller
-            controller.addListener(playerListener)
-            refreshState(controller, rebuildQueue = true, persist = hydrateRestored)
-            controller
+        }
+    }
+
+    private fun releaseController(controller: MediaController) {
+        if (currentController === controller) {
+            currentController = null
+        }
+        runCatching {
+            controller.removeListener(playerListener)
+            controller.release()
+        }.onFailure { error ->
+            Log.w(TAG, "Unable to release the playback controller", error)
         }
     }
 
@@ -798,6 +828,9 @@ class PlayerGatewayImpl @Inject constructor(
         val visibleQueue = buildQueue(controller, count)
         val currentTrack = visibleQueue.getOrNull(currentIdx) ?: return
         val currentFileId = currentTrack.fileId
+        // The item right after the current one stays in place so the pre-buffered next track is
+        // not thrown away by the reorder.
+        val nextFileId = visibleQueue.getOrNull(currentIdx + 1)?.fileId
         val originalSnapshot = originalQueue.toList()
 
         // Preserve manually enqueued "Play next" items in their exact live order after current.
@@ -832,7 +865,7 @@ class PlayerGatewayImpl @Inject constructor(
                 originalSnapshot.subList(originalIndex + 1, originalSnapshot.size)
             )
             val before = removeOneOccurrencePerId(originalSnapshot.subList(0, originalIndex))
-            val combinedAfter = preservedManualNext + after
+            val combinedAfter = (preservedManualNext + after).dropOneFileId(nextFileId)
             val items = withContext(Dispatchers.Default) {
                 val beforeItems = before.map { track -> track.toMediaItem() }
                 val afterItems = combinedAfter.map { track -> track.toMediaItem() }
@@ -845,16 +878,21 @@ class PlayerGatewayImpl @Inject constructor(
             if (controller.getMediaItemAt(liveIdx).mediaId != currentFileId.toString()) {
                 return
             }
+            if (nextFileId != null && !isLiveNextItem(controller, liveIdx, liveCount, nextFileId)) {
+                return
+            }
             val beforeItems = items.first
             val afterItems = items.second
             beginReorderGuard(
                 controller = controller,
                 expectedIds = before.map { track -> track.fileId } +
                     currentFileId +
+                    listOfNotNull(nextFileId) +
                     combinedAfter.map { track -> track.fileId },
                 anchorFileId = currentFileId
             )
-            if (liveIdx + 1 < liveCount) controller.removeMediaItems(liveIdx + 1, liveCount)
+            val removeFrom = if (nextFileId != null) liveIdx + 2 else liveIdx + 1
+            if (removeFrom < liveCount) controller.removeMediaItems(removeFrom, liveCount)
             if (liveIdx > 0) controller.removeMediaItems(0, liveIdx)
             if (beforeItems.isNotEmpty()) {
                 controller.addMediaItems(0, beforeItems)
@@ -890,7 +928,8 @@ class PlayerGatewayImpl @Inject constructor(
                 }
                 PlayOrderMode.SEQUENTIAL -> emptyList()
             }
-            val finalUpcoming = preservedManualNext + reorderedCandidates
+            val finalUpcoming = (preservedManualNext + reorderedCandidates)
+                .dropOneFileId(nextFileId)
             finalUpcoming to finalUpcoming.map { track -> track.toMediaItem() }
         }
         if (currentController !== controller) return
@@ -900,18 +939,39 @@ class PlayerGatewayImpl @Inject constructor(
         if (controller.getMediaItemAt(liveIdx).mediaId != currentFileId.toString()) {
             return
         }
+        if (nextFileId != null && !isLiveNextItem(controller, liveIdx, liveCount, nextFileId)) {
+            return
+        }
         beginReorderGuard(
             controller = controller,
-            expectedIds = listOf(currentFileId) + ordered.first.map { track -> track.fileId },
+            expectedIds = listOf(currentFileId) +
+                listOfNotNull(nextFileId) +
+                ordered.first.map { track -> track.fileId },
             anchorFileId = currentFileId
         )
-        if (liveIdx + 1 < liveCount) controller.removeMediaItems(liveIdx + 1, liveCount)
+        val removeFrom = if (nextFileId != null) liveIdx + 2 else liveIdx + 1
+        if (removeFrom < liveCount) controller.removeMediaItems(removeFrom, liveCount)
         if (liveIdx > 0) controller.removeMediaItems(0, liveIdx)
         val orderedTracks = ordered.first
         if (orderedTracks.isNotEmpty()) {
             orderedTracks.forEach { track -> knownTracks[track.fileId.toString()] = track }
             controller.addMediaItems(ordered.second)
         }
+    }
+
+    private fun isLiveNextItem(
+        controller: MediaController,
+        liveIdx: Int,
+        liveCount: Int,
+        nextFileId: Long
+    ): Boolean = liveIdx + 1 < liveCount &&
+        controller.getMediaItemAt(liveIdx + 1).mediaId == nextFileId.toString()
+
+    private fun List<TrackSummary>.dropOneFileId(fileId: Long?): List<TrackSummary> {
+        if (fileId == null) return this
+        val index = indexOfFirst { track -> track.fileId == fileId }
+        if (index < 0) return this
+        return toMutableList().apply { removeAt(index) }
     }
 
     private fun beginReorderGuard(
@@ -946,11 +1006,13 @@ class PlayerGatewayImpl @Inject constructor(
         clearReorderGuard()
     }
 
-    private suspend fun MediaController.markManualSelection() {
+    private suspend fun MediaController.markManualSelection(
+        markCurrentSession: Boolean = false
+    ) {
         try {
             sendCustomCommand(
                 SessionCommand(CMD_MARK_MANUAL_SELECTION, Bundle.EMPTY),
-                Bundle.EMPTY
+                Bundle().apply { putBoolean(ARG_MARK_CURRENT_SESSION, markCurrentSession) }
             ).await()
         } catch (cancellation: CancellationException) {
             throw cancellation

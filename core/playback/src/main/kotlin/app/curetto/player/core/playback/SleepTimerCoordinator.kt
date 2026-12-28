@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,14 +29,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 class SleepTimerCoordinator {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(SleepTimerState())
-    private val _expiryEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val _expiryEvents = MutableSharedFlow<Unit>(
+        replay = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
     private var timerJob: Job? = null
 
     val state: StateFlow<SleepTimerState> = _state.asStateFlow()
 
     /**
      * Emits when a countdown reaches zero. A stop-after-current-track request is consumed by the
-     * playback service through [consumeStopAfterCurrentTrack] and does not emit here.
+     * playback service through [consumeStopAfterCurrentTrack] and does not emit here. The latest
+     * expiry is replayed, so an expiry that fires while nothing collects is still delivered.
      */
     val expiryEvents: SharedFlow<Unit> = _expiryEvents.asSharedFlow()
 

@@ -1,6 +1,7 @@
 package app.curetto.player.core.playback
 
 import android.os.Bundle
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.OptIn
@@ -11,10 +12,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CacheBitmapLoader
 import androidx.media3.session.DefaultMediaNotificationProvider
-import androidx.media3.session.MediaLibraryService
-import androidx.media3.session.MediaLibraryService.MediaLibrarySession
 import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import app.curetto.player.core.model.PlayEndReason
@@ -32,10 +33,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -45,10 +47,14 @@ import kotlinx.coroutines.withContext
  * The service keeps no UI state and no artwork cache. All playback commands arrive through
  * [MediaController][androidx.media3.session.MediaController]; the activity and feature modules
  * only talk to it through [app.curetto.player.core.model.PlayerGateway].
+ *
+ * It extends [MediaSessionService] rather than `MediaLibraryService` because Curetto publishes no
+ * browsable content tree: only its own in-process controller connects, and every library callback
+ * would answer `ERROR_NOT_SUPPORTED`.
  */
 @AndroidEntryPoint
 @OptIn(UnstableApi::class)
-class CurettoPlaybackService : MediaLibraryService() {
+class CurettoPlaybackService : MediaSessionService() {
     @Inject
     lateinit var preferencesRepository: PreferencesRepository
 
@@ -64,8 +70,9 @@ class CurettoPlaybackService : MediaLibraryService() {
     private lateinit var exoPlayer: ExoPlayer
     private lateinit var playEventTracker: PlayEventTracker
     private lateinit var artworkBitmapLoader: ArtworkBitmapLoader
-    private var mediaSession: MediaLibrarySession? = null
+    private var mediaSession: MediaSession? = null
     private var pendingManualSelection = false
+    private val allowedControllerPackages: Set<String> = setOf(packageName)
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val eventWriterScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeEventWrites = mutableSetOf<Job>()
@@ -130,8 +137,11 @@ class CurettoPlaybackService : MediaLibraryService() {
         exoPlayer.addListener(playerListener)
         applyAudioOffloadPreference(enabled = true)
         artworkBitmapLoader = ArtworkBitmapLoader(this)
-        mediaSession = MediaLibrarySession.Builder(this, exoPlayer, sessionCallback)
-            .setBitmapLoader(artworkBitmapLoader)
+        mediaSession = MediaSession.Builder(this, exoPlayer)
+            .setCallback(sessionCallback)
+            // Media3 asks for the same artwork on every notification update, so the loader is
+            // wrapped in CacheBitmapLoader as recommended by MediaSession.Builder.setBitmapLoader.
+            .setBitmapLoader(CacheBitmapLoader(artworkBitmapLoader))
             .setSessionActivity(sessionActivityIntentFactory.createNowPlayingPendingIntent())
             .build()
         setMediaNotificationProvider(createNotificationProvider())
@@ -139,7 +149,7 @@ class CurettoPlaybackService : MediaLibraryService() {
         observeSleepTimer()
     }
 
-    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         mediaSession
 
     override fun onDestroy() {
@@ -155,19 +165,27 @@ class CurettoPlaybackService : MediaLibraryService() {
         super.onDestroy()
     }
 
-    private val sessionCallback = object : MediaLibrarySession.Callback {
-        override fun onConnect(
+    private val sessionCallback = object : MediaSession.Callback {
+        override fun onConnectAsync(
             session: MediaSession,
             controller: MediaSession.ControllerInfo
-        ): MediaSession.ConnectionResult {
+        ): ListenableFuture<MediaSession.ConnectionResult> {
+            if (controller.uid != Process.myUid() &&
+                controller.packageName.orEmpty() !in allowedControllerPackages
+            ) {
+                Log.w(TAG, "Rejected media controller from ${controller.packageName}")
+                return Futures.immediateFuture(MediaSession.ConnectionResult.reject())
+            }
             val sessionCommands = MediaSession.ConnectionResult
-                .DEFAULT_SESSION_AND_LIBRARY_COMMANDS
+                .DEFAULT_SESSION_COMMANDS
                 .buildUpon()
                 .add(SessionCommand(CMD_MARK_MANUAL_SELECTION, Bundle.EMPTY))
                 .build()
-            return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
-                .setAvailableSessionCommands(sessionCommands)
-                .build()
+            return Futures.immediateFuture(
+                MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                    .setAvailableSessionCommands(sessionCommands)
+                    .build()
+            )
         }
 
         override fun onCustomCommand(
@@ -179,7 +197,13 @@ class CurettoPlaybackService : MediaLibraryService() {
             if (customCommand.commandCode == SessionCommand.COMMAND_CODE_CUSTOM &&
                 customCommand.customAction == CMD_MARK_MANUAL_SELECTION
             ) {
-                pendingManualSelection = true
+                if (args.getBoolean(ARG_MARK_CURRENT_SESSION, false)) {
+                    // Re-selecting the current item produces no transition, so the armed session
+                    // has to be marked here instead of leaving the flag for the next skip.
+                    playEventTracker.markCurrentSessionManual()
+                } else {
+                    pendingManualSelection = true
+                }
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             return super.onCustomCommand(session, controller, customCommand, args)
@@ -191,7 +215,12 @@ class CurettoPlaybackService : MediaLibraryService() {
             preferencesRepository.observePreferences()
                 .map { preferences -> preferences.audioOffloading }
                 .distinctUntilChanged()
-                .catch { applyAudioOffloadPreference(enabled = true) }
+                .retryWhen { error, attempt ->
+                    Log.w(TAG, "Unable to read the audio offload preference", error)
+                    if (attempt >= MAX_PREFERENCE_READ_RETRIES) return@retryWhen false
+                    delay(PREFERENCE_READ_RETRY_DELAY_MS)
+                    true
+                }
                 .collect { enabled -> applyAudioOffloadPreference(enabled) }
         }
     }
@@ -199,8 +228,9 @@ class CurettoPlaybackService : MediaLibraryService() {
     private fun observeSleepTimer() {
         serviceScope.launch {
             sleepTimerCoordinator.expiryEvents.collect {
-                // Ignore an expiry that was superseded by a new timer before it was handled.
-                if (!sleepTimerCoordinator.state.value.isActive) {
+                // Ignore an expiry superseded by a new timer, and one replayed to a freshly
+                // created service that has no queue to pause yet.
+                if (!sleepTimerCoordinator.state.value.isActive && exoPlayer.mediaItemCount > 0) {
                     exoPlayer.pause()
                 }
             }
@@ -281,5 +311,7 @@ class CurettoPlaybackService : MediaLibraryService() {
         const val TAG = "CurettoPlayback"
         const val PLAYBACK_NOTIFICATION_ID = 1001
         const val PLAYBACK_CHANNEL_ID = "curetto_playback"
+        const val MAX_PREFERENCE_READ_RETRIES = 3L
+        const val PREFERENCE_READ_RETRY_DELAY_MS = 1_000L
     }
 }
