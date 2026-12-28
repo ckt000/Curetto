@@ -35,13 +35,8 @@ class CurettoLibraryConventionPlugin : Plugin<Project> {
                 lint {
                     lintConfig = file("$rootDir/lint.xml")
                     abortOnError = true
-                    htmlReport = true
-                    xmlReport = true
-                    sarifReport = true
                 }
             }
-
-            dependencyLocking.lockAllConfigurations()
         }
     }
 }

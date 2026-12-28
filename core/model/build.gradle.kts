@@ -13,5 +13,3 @@ dependencies {
 
     testImplementation(libs.junit)
 }
-
-dependencyLocking.lockAllConfigurations()

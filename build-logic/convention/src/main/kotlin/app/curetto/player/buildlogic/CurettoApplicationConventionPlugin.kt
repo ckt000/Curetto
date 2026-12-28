@@ -45,13 +45,10 @@ class CurettoApplicationConventionPlugin : Plugin<Project> {
                     lintConfig = file("$rootDir/lint.xml")
                     abortOnError = true
                     checkReleaseBuilds = true
-                    // An application module owns the whole dependency graph, so lint must look
-                    // into library modules as well; otherwise the release variant can ship
-                    // problems that only exist in a dependency.
+                    // An application module owns the whole dependency graph, so lint checks
+                    // Android library modules as well; pure-JVM modules (:core:addon-api,
+                    // :core:model) are treated as external dependencies and not analyzed.
                     checkDependencies = true
-                    htmlReport = true
-                    xmlReport = true
-                    sarifReport = true
                 }
 
                 packaging {
@@ -60,8 +57,6 @@ class CurettoApplicationConventionPlugin : Plugin<Project> {
                     }
                 }
             }
-
-            dependencyLocking.lockAllConfigurations()
         }
     }
 }

@@ -13,8 +13,6 @@ dependencies {
     compileOnly(libs.hilt.gradlePlugin)
 }
 
-dependencyLocking.lockAllConfigurations()
-
 gradlePlugin {
     plugins {
         register("curettoApplication") {
