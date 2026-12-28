@@ -1,23 +1,18 @@
 package app.curetto.player.navigation
 
 import android.Manifest
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
-import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +31,7 @@ import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -44,6 +40,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -67,9 +64,16 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.scene.OverlayScene
 import androidx.navigation3.scene.Scene
+import androidx.navigation3.scene.SceneStrategy
+import androidx.navigation3.scene.SceneStrategyScope
 import androidx.navigation3.scene.SinglePaneSceneStrategy
+import androidx.navigation3.scene.rememberNavigationEventState
+import androidx.navigation3.scene.rememberSceneState
 import androidx.navigation3.ui.NavDisplay
+import androidx.navigationevent.NavigationEventTransitionState.InProgress
+import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.window.core.layout.WindowSizeClass
 import app.curetto.player.R
 import app.curetto.player.core.designsystem.R as DesignR
@@ -96,7 +100,6 @@ import app.curetto.player.feature.settings.navigation.AddonDetailKey
 import app.curetto.player.feature.settings.navigation.AddonsKey
 import app.curetto.player.feature.settings.navigation.FilterAuditKey
 import app.curetto.player.feature.stats.StatsScreen
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.Serializable
 
@@ -113,12 +116,29 @@ data object StatsHomeKey : NavKey
 data object SettingsHomeKey : NavKey
 
 /**
- * App shell: a Material 3 [NavigationSuiteScaffold] for the Library / Stats / Settings
- * destinations around a Navigation 3 [NavDisplay]. [ListDetailSceneStrategy] arranges the
- * library entries in the adaptive Material 3 ListDetailPaneScaffold when the window is wide
- * enough, and the default single-pane strategy handles compact layouts.
+ * Root destination that renders the whole app shell: the Material 3 [NavigationSuiteScaffold] with
+ * its own Navigation 3 [NavDisplay] for the three top-level back stacks.
  */
-@OptIn(ExperimentalMaterial3AdaptiveApi::class)
+@Serializable
+data object ShellKey : NavKey
+
+/**
+ * Root destination for the full-screen Now Playing sheet. It is rendered by
+ * [NowPlayingOverlaySceneStrategy] as an [OverlayScene] above the shell, so it covers the
+ * navigation rail as well as the content.
+ */
+@Serializable
+data object NowPlayingKey : NavKey
+
+/**
+ * App root: a Navigation 3 [NavDisplay] that owns the shell and the Now Playing sheet.
+ *
+ * [NavDisplay] is deliberately hoisted above [NavigationSuiteScaffold] (which lives inside the
+ * [ShellKey] entry) because an [OverlayScene] is rendered inside the [NavDisplay] layout node; only
+ * from that position can Now Playing cover the navigation rail. Predictive back for Now Playing is
+ * owned by [NavigationBackHandler], which is composed after [NavDisplay] so it registers last and
+ * therefore wins over the shell's own back handler while the sheet is open.
+ */
 @Composable
 fun CurettoNavRoot(
     openNowPlayingEvents: StateFlow<Long>,
@@ -129,10 +149,7 @@ fun CurettoNavRoot(
     // reuse warm lists instead of rebuilding the library data on every visit.
     val libraryViewModel: LibraryViewModel = hiltViewModel()
     val currentTrack by rootViewModel.currentTrack.collectAsStateWithLifecycle()
-    val isPlaying by rootViewModel.isPlaying.collectAsStateWithLifecycle()
     val preferences by rootViewModel.preferences.collectAsStateWithLifecycle()
-    val openNowPlayingSignal by openNowPlayingEvents.collectAsStateWithLifecycle()
-    val openAddonSignal by openAddonEvents.collectAsStateWithLifecycle()
 
     val artwork = currentTrack?.let { track ->
         AudioArtwork(contentUri = track.contentUri, albumKey = track.albumKey)
@@ -142,166 +159,268 @@ fun CurettoNavRoot(
         artwork = artwork,
         artworkColorMode = preferences.artworkColorMode
     ) {
-        val windowAdaptiveInfo = currentWindowAdaptiveInfoV2()
-        val isCompactHeight = !windowAdaptiveInfo.windowSizeClass.isHeightAtLeastBreakpoint(
-            WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND
-        )
-        val navigationSuiteType = if (isCompactHeight) {
-            NavigationSuiteType.NavigationRail
-        } else {
-            NavigationSuiteScaffoldDefaults.navigationSuiteType(windowAdaptiveInfo)
+        val rootBackStack = rememberNavBackStack(ShellKey)
+        val isNowPlayingOpen = rootBackStack.lastOrNull() is NowPlayingKey
+        // Keeps the last gesture progress so the exit animation starts from the offset the sheet
+        // had when the gesture completed; reset on cancel and whenever the sheet opens again.
+        val predictiveBackProgress = remember { mutableFloatStateOf(0f) }
+        val openNowPlaying: () -> Unit = {
+            if (rootBackStack.lastOrNull() !is NowPlayingKey) rootBackStack.add(NowPlayingKey)
         }
-        val listDetailDirective = remember(windowAdaptiveInfo, isCompactHeight) {
-            val defaultDirective = calculatePaneScaffoldDirective(windowAdaptiveInfo)
-            if (!isCompactHeight) {
-                defaultDirective
-            } else {
-                defaultDirective.copy(
-                    maxHorizontalPartitions = 1,
-                    horizontalPartitionSpacerSize = 0.dp
-                )
+        val closeNowPlaying: () -> Unit = {
+            if (rootBackStack.lastOrNull() is NowPlayingKey) rootBackStack.removeLastOrNull()
+        }
+
+        val rootEntryProvider: (NavKey) -> NavEntry<NavKey> = remember {
+            entryProvider {
+                entry(key = ShellKey, contentKey = SHELL_CONTENT_KEY) {
+                    CurettoShell(
+                        rootViewModel = rootViewModel,
+                        libraryViewModel = libraryViewModel,
+                        rootBackStack = rootBackStack,
+                        openNowPlayingEvents = openNowPlayingEvents,
+                        openAddonEvents = openAddonEvents,
+                        onOpenNowPlaying = openNowPlaying,
+                        onCloseNowPlaying = closeNowPlaying
+                    )
+                }
+                entry(key = NowPlayingKey, contentKey = NOW_PLAYING_CONTENT_KEY) {
+                    NowPlayingScreen(
+                        onCollapse = closeNowPlaying,
+                        isPresented = rootBackStack.lastOrNull() is NowPlayingKey
+                    )
+                }
             }
         }
-        val listDetailStrategy = rememberListDetailSceneStrategy<NavKey>(
-            directive = listDetailDirective
+        val rootEntries = rememberDecoratedNavEntries(
+            backStack = rootBackStack,
+            entryProvider = rootEntryProvider
         )
-        val libraryBackStack = rememberNavBackStack(LibraryHomeKey)
-        val statsBackStack = rememberNavBackStack(StatsHomeKey)
-        val settingsBackStack = rememberNavBackStack(SettingsHomeKey)
-        var activeDestination by rememberSaveable { mutableStateOf(RootDestination.LIBRARY) }
-        val activeBackStack = when (activeDestination) {
+        val nowPlayingStrategy = remember {
+            NowPlayingOverlaySceneStrategy(predictiveBackProgress)
+        }
+        val sceneState = rememberSceneState(
+            entries = rootEntries,
+            sceneStrategies = listOf(nowPlayingStrategy),
+            onBack = closeNowPlaying
+        )
+        val navigationEventState = rememberNavigationEventState(sceneState)
+
+        LaunchedEffect(isNowPlayingOpen) {
+            if (isNowPlayingOpen) predictiveBackProgress.floatValue = 0f
+        }
+        // Read the gesture off the composition: the sheet translates through a graphicsLayer that
+        // reads this state at draw time, so a swipe never recomposes the shell or the player.
+        LaunchedEffect(navigationEventState) {
+            snapshotFlow { navigationEventState.transitionState }
+                .collect { transition ->
+                    if (transition is InProgress) {
+                        predictiveBackProgress.floatValue = transition.latestEvent.progress
+                    }
+                }
+        }
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            NavDisplay(
+                sceneState = sceneState,
+                navigationEventState = navigationEventState,
+                modifier = Modifier.fillMaxSize()
+            )
+            // Composed after NavDisplay on purpose: NavigationEventDispatcher checks the most
+            // recently registered enabled handler first, so this one has to be registered after the
+            // shell's own handler to take over while Now Playing covers it.
+            NavigationBackHandler(
+                state = navigationEventState,
+                isBackEnabled = isNowPlayingOpen,
+                onBackCancelled = { predictiveBackProgress.floatValue = 0f },
+                onBackCompleted = closeNowPlaying
+            )
+        }
+    }
+}
+
+/**
+ * The app shell entry: a Material 3 [NavigationSuiteScaffold] for the Library / Stats / Settings
+ * destinations around a Navigation 3 [NavDisplay]. [ListDetailSceneStrategy] arranges the
+ * library entries in the adaptive Material 3 ListDetailPaneScaffold when the window is wide
+ * enough, and the default single-pane strategy handles compact layouts.
+ *
+ * Now Playing used to be a hand-rolled overlay hosted here; it is now the [NowPlayingKey] root
+ * entry rendered by [NowPlayingOverlaySceneStrategy]. [rootBackStack] is only read to gate the mini
+ * player and the shell semantics while that overlay covers the shell.
+ */
+@OptIn(ExperimentalMaterial3AdaptiveApi::class)
+@Composable
+private fun CurettoShell(
+    rootViewModel: RootViewModel,
+    libraryViewModel: LibraryViewModel,
+    rootBackStack: NavBackStack<NavKey>,
+    openNowPlayingEvents: StateFlow<Long>,
+    openAddonEvents: StateFlow<OpenAddonEvent?>,
+    onOpenNowPlaying: () -> Unit,
+    onCloseNowPlaying: () -> Unit
+) {
+    val playbackState by rootViewModel.playbackState.collectAsStateWithLifecycle()
+    val currentTrack by rootViewModel.currentTrack.collectAsStateWithLifecycle()
+    val isPlaying by rootViewModel.isPlaying.collectAsStateWithLifecycle()
+    val openNowPlayingSignal by openNowPlayingEvents.collectAsStateWithLifecycle()
+    val openAddonSignal by openAddonEvents.collectAsStateWithLifecycle()
+
+    val windowAdaptiveInfo = currentWindowAdaptiveInfoV2()
+    val isCompactHeight = !windowAdaptiveInfo.windowSizeClass.isHeightAtLeastBreakpoint(
+        WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND
+    )
+    val navigationSuiteType = if (isCompactHeight) {
+        NavigationSuiteType.NavigationRail
+    } else {
+        NavigationSuiteScaffoldDefaults.navigationSuiteType(windowAdaptiveInfo)
+    }
+    val listDetailDirective = remember(windowAdaptiveInfo, isCompactHeight) {
+        val defaultDirective = calculatePaneScaffoldDirective(windowAdaptiveInfo)
+        if (!isCompactHeight) {
+            defaultDirective
+        } else {
+            defaultDirective.copy(
+                maxHorizontalPartitions = 1,
+                horizontalPartitionSpacerSize = 0.dp
+            )
+        }
+    }
+    val listDetailStrategy = rememberListDetailSceneStrategy<NavKey>(
+        directive = listDetailDirective
+    )
+    val libraryBackStack = rememberNavBackStack(LibraryHomeKey)
+    val statsBackStack = rememberNavBackStack(StatsHomeKey)
+    val settingsBackStack = rememberNavBackStack(SettingsHomeKey)
+    var activeDestination by rememberSaveable { mutableStateOf(RootDestination.LIBRARY) }
+    val activeBackStack = when (activeDestination) {
+        RootDestination.LIBRARY -> libraryBackStack
+        RootDestination.STATS -> statsBackStack
+        RootDestination.SETTINGS -> settingsBackStack
+    }
+    val context = LocalContext.current
+    val activity = LocalActivity.current
+    val isNowPlayingOpen = rootBackStack.lastOrNull() is NowPlayingKey
+    var handledOpenNowPlayingSignal by rememberSaveable { mutableLongStateOf(0L) }
+    var handledOpenAddonToken by rememberSaveable { mutableLongStateOf(0L) }
+    var notificationPrompted by rememberSaveable { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+    val selectRoot: (RootDestination) -> Unit = { destination ->
+        val destinationStack = when (destination) {
             RootDestination.LIBRARY -> libraryBackStack
             RootDestination.STATS -> statsBackStack
             RootDestination.SETTINGS -> settingsBackStack
         }
-        val context = LocalContext.current
-        val activity = context.findActivity()
-        var isNowPlayingOpen by rememberSaveable { mutableStateOf(false) }
-        var handledOpenNowPlayingSignal by rememberSaveable { mutableLongStateOf(0L) }
-        var handledOpenAddonToken by rememberSaveable { mutableLongStateOf(0L) }
-        var notificationPrompted by rememberSaveable { mutableStateOf(false) }
-        val notificationPermissionLauncher = rememberLauncherForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { }
-        val openNowPlaying: () -> Unit = { isNowPlayingOpen = true }
-        var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
-        val selectRoot: (RootDestination) -> Unit = { destination ->
-            val destinationStack = when (destination) {
-                RootDestination.LIBRARY -> libraryBackStack
-                RootDestination.STATS -> statsBackStack
-                RootDestination.SETTINGS -> settingsBackStack
+        if (destination == activeDestination) {
+            while (destinationStack.size > 1) {
+                destinationStack.removeLastOrNull()
             }
-            if (destination == activeDestination) {
-                while (destinationStack.size > 1) {
-                    destinationStack.removeLastOrNull()
+        } else {
+            activeDestination = destination
+        }
+    }
+
+    LaunchedEffect(isPlaying) {
+        if (
+            isPlaying &&
+            !notificationPrompted &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        ) {
+            notificationPrompted = true
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    LaunchedEffect(openNowPlayingSignal, currentTrack) {
+        if (openNowPlayingSignal > handledOpenNowPlayingSignal && currentTrack != null) {
+            handledOpenNowPlayingSignal = openNowPlayingSignal
+            onOpenNowPlaying()
+        }
+    }
+
+    LaunchedEffect(openAddonSignal) {
+        val signal = openAddonSignal ?: return@LaunchedEffect
+        if (signal.token <= handledOpenAddonToken) return@LaunchedEffect
+        handledOpenAddonToken = signal.token
+        onCloseNowPlaying()
+        while (settingsBackStack.size > 1) {
+            settingsBackStack.removeLastOrNull()
+        }
+        activeDestination = RootDestination.SETTINGS
+        settingsBackStack.openAddonDetail(signal.packageName, signal.addonId)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (isNowPlayingOpen) {
+                    Modifier.clearAndSetSemantics {}
+                } else {
+                    Modifier
                 }
-            } else {
-                activeDestination = destination
-            }
-        }
-
-        LaunchedEffect(isPlaying) {
-            if (
-                isPlaying &&
-                !notificationPrompted &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-            ) {
-                notificationPrompted = true
-                val granted = ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.POST_NOTIFICATIONS
-                ) == PackageManager.PERMISSION_GRANTED
-                if (!granted) {
-                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
-            }
-        }
-
-        LaunchedEffect(openNowPlayingSignal, currentTrack) {
-            if (openNowPlayingSignal > handledOpenNowPlayingSignal && currentTrack != null) {
-                handledOpenNowPlayingSignal = openNowPlayingSignal
-                isNowPlayingOpen = true
-            }
-        }
-
-        LaunchedEffect(openAddonSignal) {
-            val signal = openAddonSignal ?: return@LaunchedEffect
-            if (signal.token <= handledOpenAddonToken) return@LaunchedEffect
-            handledOpenAddonToken = signal.token
-            isNowPlayingOpen = false
-            while (settingsBackStack.size > 1) {
-                settingsBackStack.removeLastOrNull()
-            }
-            activeDestination = RootDestination.SETTINGS
-            settingsBackStack.openAddonDetail(signal.packageName, signal.addonId)
-        }
-
-        LaunchedEffect(isNowPlayingOpen) {
-            if (isNowPlayingOpen) predictiveBackProgress = 0f
-        }
-
-        Box(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (isNowPlayingOpen) {
-                            Modifier.clearAndSetSemantics {}
-                        } else {
-                            Modifier
-                        }
-                    )
-            ) {
-                NavigationSuiteScaffold(
-                    navigationSuiteType = navigationSuiteType,
-                    navigationItems = {
-                        NavigationSuiteItem(
-                            selected = activeDestination == RootDestination.LIBRARY,
-                            onClick = { selectRoot(RootDestination.LIBRARY) },
-                            icon = {
-                                Icon(
-                                    painter = painterResource(
-                                        DesignR.drawable.ic_library_music_rounded
-                                    ),
-                                    contentDescription = null
-                                )
-                            },
-                            label = { Text(stringResource(R.string.nav_library)) },
-                            modifier = Modifier.testTag("nav_library_item")
+            )
+    ) {
+        NavigationSuiteScaffold(
+            navigationSuiteType = navigationSuiteType,
+            navigationItems = {
+                NavigationSuiteItem(
+                    selected = activeDestination == RootDestination.LIBRARY,
+                    onClick = { selectRoot(RootDestination.LIBRARY) },
+                    icon = {
+                        Icon(
+                            painter = painterResource(
+                                DesignR.drawable.ic_library_music_rounded
+                            ),
+                            contentDescription = null
                         )
-                        NavigationSuiteItem(
-                            selected = activeDestination == RootDestination.STATS,
-                            onClick = { selectRoot(RootDestination.STATS) },
-                            icon = {
-                                Icon(
-                                    painter = painterResource(
-                                        DesignR.drawable.ic_bar_chart_rounded
-                                    ),
-                                    contentDescription = null
-                                )
-                            },
-                            label = { Text(stringResource(R.string.nav_stats)) },
-                            modifier = Modifier.testTag("nav_stats_item")
+                    },
+                    label = { Text(stringResource(R.string.nav_library)) },
+                    modifier = Modifier.testTag("nav_library_item")
+                )
+                NavigationSuiteItem(
+                    selected = activeDestination == RootDestination.STATS,
+                    onClick = { selectRoot(RootDestination.STATS) },
+                    icon = {
+                        Icon(
+                            painter = painterResource(
+                                DesignR.drawable.ic_bar_chart_rounded
+                            ),
+                            contentDescription = null
                         )
-                        NavigationSuiteItem(
-                            selected = activeDestination == RootDestination.SETTINGS,
-                            onClick = { selectRoot(RootDestination.SETTINGS) },
-                            icon = {
-                                Icon(
-                                    painter = painterResource(DesignR.drawable.ic_settings_rounded),
-                                    contentDescription = null
-                                )
-                            },
-                            label = { Text(stringResource(R.string.nav_settings)) },
-                            modifier = Modifier.testTag("nav_settings_item")
+                    },
+                    label = { Text(stringResource(R.string.nav_stats)) },
+                    modifier = Modifier.testTag("nav_stats_item")
+                )
+                NavigationSuiteItem(
+                    selected = activeDestination == RootDestination.SETTINGS,
+                    onClick = { selectRoot(RootDestination.SETTINGS) },
+                    icon = {
+                        Icon(
+                            painter = painterResource(DesignR.drawable.ic_settings_rounded),
+                            contentDescription = null
                         )
-                    }
-                ) {
-                    val density = LocalDensity.current
-                    var miniPlayerHeightPx by remember { mutableIntStateOf(0) }
-                    val miniPlayerPadding = with(density) { miniPlayerHeightPx.toDp() }
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        val entriesForNavigation: (NavKey) -> NavEntry<NavKey> = entryProvider {
+                    },
+                    label = { Text(stringResource(R.string.nav_settings)) },
+                    modifier = Modifier.testTag("nav_settings_item")
+                )
+            }
+        ) {
+            val density = LocalDensity.current
+            var miniPlayerHeightPx by remember { mutableIntStateOf(0) }
+            val miniPlayerPadding = with(density) { miniPlayerHeightPx.toDp() }
+            Box(modifier = Modifier.fillMaxSize()) {
+                val entriesForNavigation: (NavKey) -> NavEntry<NavKey> =
+                    remember {
+                        entryProvider {
                             entry(
                                 key = LibraryHomeKey,
                                 contentKey = LIBRARY_ROOT_CONTENT_KEY,
@@ -389,7 +508,10 @@ fun CurettoNavRoot(
                                 AddonsScreen(
                                     onBack = { settingsBackStack.removeLastOrNull() },
                                     onOpenAddon = { packageName, addonId ->
-                                        settingsBackStack.openAddonDetail(packageName, addonId)
+                                        settingsBackStack.openAddonDetail(
+                                            packageName,
+                                            addonId
+                                        )
                                     }
                                 )
                             }
@@ -401,120 +523,200 @@ fun CurettoNavRoot(
                                 )
                             }
                         }
-                        val libraryEntries = rememberDecoratedEntries(
-                            libraryBackStack,
-                            entriesForNavigation
-                        )
-                        val statsEntries = rememberDecoratedEntries(
-                            statsBackStack,
-                            entriesForNavigation
-                        )
-                        val settingsEntries = rememberDecoratedEntries(
-                            settingsBackStack,
-                            entriesForNavigation
-                        )
-                        val activeEntries = when (activeDestination) {
-                            RootDestination.LIBRARY -> libraryEntries
-                            RootDestination.STATS -> statsEntries
-                            RootDestination.SETTINGS -> settingsEntries
+                    }
+                val libraryEntries = rememberDecoratedEntries(
+                    libraryBackStack,
+                    entriesForNavigation
+                )
+                val statsEntries = rememberDecoratedEntries(
+                    statsBackStack,
+                    entriesForNavigation
+                )
+                val settingsEntries = rememberDecoratedEntries(
+                    settingsBackStack,
+                    entriesForNavigation
+                )
+                val activeEntries = when (activeDestination) {
+                    RootDestination.LIBRARY -> libraryEntries
+                    RootDestination.STATS -> statsEntries
+                    RootDestination.SETTINGS -> settingsEntries
+                }
+                val handleBack: () -> Unit = {
+                    when {
+                        activeBackStack.size > 1 -> activeBackStack.removeLastOrNull()
+                        activeDestination != RootDestination.LIBRARY -> {
+                            activeDestination = RootDestination.LIBRARY
                         }
-                        val handleBack: () -> Unit = {
+                        else -> activity?.finish()
+                    }
+                }
+                CompositionLocalProvider(
+                    LocalMiniPlayerPadding provides miniPlayerPadding
+                ) {
+                    NavDisplay<NavKey>(
+                        entries = activeEntries,
+                        onBack = handleBack,
+                        sceneStrategies = listOf(
+                            listDetailStrategy,
+                            SinglePaneSceneStrategy<NavKey>()
+                        ),
+                        transitionSpec = {
                             when {
-                                activeBackStack.size > 1 -> activeBackStack.removeLastOrNull()
-                                activeDestination != RootDestination.LIBRARY -> {
-                                    activeDestination = RootDestination.LIBRARY
-                                }
-                                else -> activity?.finish()
+                                targetState.endsAtRootDestination() ->
+                                    tabSwitchTransition()
+                                else -> pushTransition()
                             }
-                        }
-                        CompositionLocalProvider(
-                            LocalMiniPlayerPadding provides miniPlayerPadding
-                        ) {
-                            NavDisplay<NavKey>(
-                                entries = activeEntries,
-                                onBack = handleBack,
-                                sceneStrategies = listOf(
-                                    listDetailStrategy,
-                                    SinglePaneSceneStrategy<NavKey>()
-                                ),
-                                transitionSpec = {
-                                    when {
-                                        targetState.endsAtRootDestination() -> tabSwitchTransition()
-                                        else -> pushTransition()
-                                    }
-                                },
-                                popTransitionSpec = { popTransition() },
-                                predictivePopTransitionSpec = { popTransition() },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
-                                .onSizeChanged { size -> miniPlayerHeightPx = size.height }
-                        ) {
-                            MiniPlayer(
-                                onExpand = openNowPlaying,
-                                compactHeight = isCompactHeight,
-                                modifier = Modifier.testTag("mini_player")
-                            )
-                        }
-                    }
+                        },
+                        popTransitionSpec = { popTransition() },
+                        predictivePopTransitionSpec = { popTransition() },
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
-            }
 
-            PredictiveBackHandler(enabled = isNowPlayingOpen) { progressFlow ->
-                try {
-                    progressFlow.collect { event ->
-                        predictiveBackProgress = event.progress
-                    }
-                    isNowPlayingOpen = false
-                } catch (_: CancellationException) {
-                    predictiveBackProgress = 0f
-                }
-            }
-
-            AnimatedVisibility(
-                visible = isNowPlayingOpen,
-                enter = slideInVertically(
-                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
-                ) { fullHeight -> fullHeight },
-                exit = slideOutVertically(
-                    animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
-                ) { fullHeight -> fullHeight },
-                modifier = Modifier.fillMaxSize()
-            ) {
-                val containerHeightPx = remember { mutableIntStateOf(0) }
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .onSizeChanged { containerHeightPx.intValue = it.height }
-                        .graphicsLayer {
-                            translationY =
-                                predictiveBackProgress * containerHeightPx.intValue * 0.2f
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .onSizeChanged { size ->
+                            // The pill is not composed while Now Playing covers it; keep
+                            // the measured height so the content below does not reflow.
+                            if (!isNowPlayingOpen || size.height > 0) {
+                                miniPlayerHeightPx = size.height
+                            }
                         }
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        awaitPointerEvent().changes.forEach { it.consume() }
-                                    }
-                                }
-                            }
-                    )
-                    NowPlayingScreen(
-                        onCollapse = { isNowPlayingOpen = false },
-                        isPresented = isNowPlayingOpen
-                    )
+                    if (!isNowPlayingOpen) {
+                        MiniPlayer(
+                            state = playbackState,
+                            onExpand = onOpenNowPlaying,
+                            onTogglePlayPause = rootViewModel::togglePlayPause,
+                            onSkipNext = rootViewModel::skipNext,
+                            compactHeight = isCompactHeight,
+                            modifier = Modifier.testTag("mini_player")
+                        )
+                    }
                 }
             }
         }
     }
+}
+
+/**
+ * Renders the [NowPlayingKey] entry as an [OverlayScene] above the shell scene.
+ *
+ * [OverlayScene] content is emitted by [NavDisplay] next to (not inside) the shell scene, so the
+ * sheet covers the navigation rail as well as the content. [NavDisplay] does not animate overlay
+ * scenes, which is why the slide in / slide out is owned by the scene: the enter animation runs
+ * when the content is first composed and [OverlayScene.onRemove] runs the exit animation before
+ * the scene leaves composition.
+ */
+private class NowPlayingOverlaySceneStrategy(
+    private val predictiveBackProgress: MutableFloatState
+) : SceneStrategy<NavKey> {
+
+    override fun SceneStrategyScope<NavKey>.calculateScene(
+        entries: List<NavEntry<NavKey>>
+    ): Scene<NavKey>? {
+        val lastEntry = entries.lastOrNull() ?: return null
+        if (lastEntry.contentKey != NOW_PLAYING_CONTENT_KEY) return null
+        // An OverlayScene must always expose a non-empty overlaidEntries list.
+        if (entries.size < 2) return null
+        return NowPlayingOverlayScene(
+            key = lastEntry.contentKey,
+            entry = lastEntry,
+            previousEntries = entries.dropLast(1),
+            overlaidEntries = entries.dropLast(1),
+            predictiveBackProgress = predictiveBackProgress
+        )
+    }
+}
+
+/**
+ * Full-screen Now Playing sheet.
+ *
+ * The scene owns the two offsets that used to be hand-wired in the shell: [slideFraction] (1f is
+ * fully below the window, 0f is in place) and the predictive back translation, which is read at
+ * draw time from [predictiveBackProgress] so a gesture never recomposes the player subtree.
+ */
+private class NowPlayingOverlayScene(
+    override val key: Any,
+    private val entry: NavEntry<NavKey>,
+    override val previousEntries: List<NavEntry<NavKey>>,
+    override val overlaidEntries: List<NavEntry<NavKey>>,
+    private val predictiveBackProgress: MutableFloatState
+) : OverlayScene<NavKey> {
+
+    override val entries: List<NavEntry<NavKey>> = listOf(entry)
+
+    private val slideFraction = Animatable(1f)
+
+    override val content: @Composable () -> Unit = {
+        LaunchedEffect(Unit) {
+            slideFraction.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = NOW_PLAYING_ENTER_DURATION_MS,
+                    easing = FastOutSlowInEasing
+                )
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    translationY = slideFraction.value * size.height +
+                        predictiveBackProgress.floatValue *
+                        size.height *
+                        PREDICTIVE_BACK_TRANSLATION_FRACTION
+                }
+        ) {
+            // The shell stays composed underneath an overlay, so keep swallowing every pointer
+            // event that does not reach the sheet itself.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent().changes.forEach { it.consume() }
+                            }
+                        }
+                    }
+            )
+            entry.Content()
+        }
+    }
+
+    override suspend fun onRemove() {
+        slideFraction.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(
+                durationMillis = NOW_PLAYING_EXIT_DURATION_MS,
+                easing = FastOutSlowInEasing
+            )
+        )
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other == null || this::class != other::class) return false
+
+        other as NowPlayingOverlayScene
+
+        return key == other.key &&
+            entry == other.entry &&
+            previousEntries == other.previousEntries &&
+            overlaidEntries == other.overlaidEntries
+    }
+
+    override fun hashCode(): Int = key.hashCode() * 31 +
+        entry.hashCode() * 31 +
+        previousEntries.hashCode() * 31 +
+        overlaidEntries.hashCode() * 31
+
+    override fun toString(): String =
+        "NowPlayingOverlayScene(key=$key, entry=$entry, " +
+            "previousEntries=$previousEntries, overlaidEntries=$overlaidEntries)"
 }
 
 private enum class RootDestination {
@@ -522,6 +724,12 @@ private enum class RootDestination {
     STATS,
     SETTINGS
 }
+
+private const val SHELL_CONTENT_KEY = "root:shell"
+private const val NOW_PLAYING_CONTENT_KEY = "root:now_playing"
+private const val NOW_PLAYING_ENTER_DURATION_MS = 320
+private const val NOW_PLAYING_EXIT_DURATION_MS = 280
+private const val PREDICTIVE_BACK_TRANSLATION_FRACTION = 0.2f
 
 private const val LIBRARY_ROOT_CONTENT_KEY = "root:library"
 private const val STATS_ROOT_CONTENT_KEY = "root:stats"
@@ -617,12 +825,3 @@ private fun AnimatedContentTransitionScope<Scene<NavKey>>.popTransition(): Conte
             animationSpec = tween(320)
         ) + fadeOut(tween(160))
         )
-
-private fun Context.findActivity(): Activity? {
-    var current: Context = this
-    while (current is ContextWrapper) {
-        if (current is Activity) return current
-        current = current.baseContext
-    }
-    return null
-}
