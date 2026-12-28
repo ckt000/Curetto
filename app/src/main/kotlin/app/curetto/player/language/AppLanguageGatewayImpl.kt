@@ -1,20 +1,22 @@
 package app.curetto.player.language
 
-import androidx.appcompat.app.AppCompatDelegate
-import androidx.core.os.LocaleListCompat
+import android.app.LocaleManager
+import android.content.Context
+import android.os.LocaleList
 import app.curetto.player.core.model.AppLanguage
 import app.curetto.player.core.model.AppLanguageGateway
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 
-class AppLanguageGatewayImpl : AppLanguageGateway {
+class AppLanguageGatewayImpl(private val context: Context) : AppLanguageGateway {
     override fun currentLanguage(): AppLanguage {
-        val locales = AppCompatDelegate.getApplicationLocales()
+        val locales = context.getSystemService(LocaleManager::class.java).applicationLocales
         if (locales.isEmpty) return AppLanguage.SYSTEM
-        val language = locales[0]?.language.orEmpty()
+        val language = locales[0].language
         return if (language.startsWith("zh")) {
             AppLanguage.SIMPLIFIED_CHINESE
         } else {
@@ -23,9 +25,10 @@ class AppLanguageGatewayImpl : AppLanguageGateway {
     }
 
     override fun setLanguage(language: AppLanguage) {
-        val locales = language.languageTag?.let { LocaleListCompat.forLanguageTags(it) }
-            ?: LocaleListCompat.getEmptyLocaleList()
-        AppCompatDelegate.setApplicationLocales(locales)
+        val locales = language.languageTag
+            ?.let { LocaleList.forLanguageTags(it) }
+            ?: LocaleList.getEmptyLocaleList()
+        context.getSystemService(LocaleManager::class.java).applicationLocales = locales
     }
 }
 
@@ -34,5 +37,6 @@ class AppLanguageGatewayImpl : AppLanguageGateway {
 object AppLanguageModule {
     @Provides
     @Singleton
-    fun provideAppLanguageGateway(): AppLanguageGateway = AppLanguageGatewayImpl()
+    fun provideAppLanguageGateway(@ApplicationContext context: Context): AppLanguageGateway =
+        AppLanguageGatewayImpl(context)
 }

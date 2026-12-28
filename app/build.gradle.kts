@@ -134,7 +134,9 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
 
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.appcompat)
+    // MainActivity extends ComponentActivity and calls enableEdgeToEdge() directly; activity-compose
+    // only exposes androidx.activity transitively.
+    implementation(libs.androidx.activity)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.lifecycle.runtime.compose)

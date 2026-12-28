@@ -2,9 +2,9 @@ package app.curetto.player
 
 import android.content.Intent
 import android.os.Bundle
+import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.appcompat.app.AppCompatActivity
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import app.curetto.addon.api.AddonContract
 import app.curetto.player.navigation.CurettoNavRoot
@@ -14,7 +14,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.MutableStateFlow
 
 @AndroidEntryPoint
-class MainActivity : AppCompatActivity() {
+class MainActivity : ComponentActivity() {
     private val openNowPlayingEvents = MutableStateFlow(0L)
     private val openAddonEvents = MutableStateFlow<OpenAddonEvent?>(null)
     private var openNowPlayingToken = 0L
