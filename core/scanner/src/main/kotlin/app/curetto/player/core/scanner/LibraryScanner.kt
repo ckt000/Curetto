@@ -1,5 +1,7 @@
 package app.curetto.player.core.scanner
 
+import androidx.room3.withWriteTransaction
+import app.curetto.player.core.database.CurettoDatabase
 import app.curetto.player.core.database.dao.FilterRuleDao
 import app.curetto.player.core.database.dao.TrackDao
 import app.curetto.player.core.database.dao.TrackFilterRow
@@ -10,6 +12,7 @@ import app.curetto.player.core.database.entity.TrackEntity
 import app.curetto.player.core.database.entity.TrackSortKeyEntity
 import app.curetto.player.core.database.toDomain
 import app.curetto.player.core.datastore.LocalDeviceStateStore
+import app.curetto.player.core.datastore.UserPreferencesRepairState
 import app.curetto.player.core.model.JapaneseSortText
 import app.curetto.player.core.model.PreferencesRepository
 import app.curetto.player.core.model.ScanProgress
@@ -33,16 +36,23 @@ import kotlinx.coroutines.withContext
  * dateModifiedSec + sizeBytes) are never opened; filter rules and overrides are still re-applied.
  * Deleted files are removed, new/changed files are tag-parsed and fingerprinted. Only one scan
  * can run at a time (a [Mutex] serialises UI, WorkManager and ContentObserver callers).
+ *
+ * Because the reconciliation deletes every stored row the query did not return, a scan is refused
+ * whenever the resolved folder whitelist cannot be trusted - it is empty, or it comes from a
+ * `user_preferences` file that was repaired from corruption. Nothing is queried, written or
+ * deleted in that case.
  */
 @Singleton
 class LibraryScanner @Inject constructor(
     private val mediaStoreScanner: MediaStoreScanner,
     private val audioFileAnalyzer: AudioFileAnalyzer,
+    private val database: CurettoDatabase,
     private val trackDao: TrackDao,
     private val filterRuleDao: FilterRuleDao,
     private val trackOverrideDao: TrackOverrideDao,
     private val trackSortKeyDao: TrackSortKeyDao,
     private val preferencesRepository: PreferencesRepository,
+    private val preferencesRepairState: UserPreferencesRepairState,
     private val localDeviceStateStore: LocalDeviceStateStore,
     private val identityManager: DeviceIdentityManager
 ) {
@@ -54,8 +64,12 @@ class LibraryScanner @Inject constructor(
     /**
      * Runs one incremental scan (or a full re-parse when [forceFull] is true). Returns true when
      * the scan completed; failures are reported through [ScanProgress.lastScanError].
+     *
+     * The scan body is CPU bound (rule compilation and matching, sort-key generation, entity
+     * building) and therefore runs on [Dispatchers.Default]; the genuinely blocking calls - the
+     * two MediaStore queries and the per-file tag read and fingerprint - hop to [Dispatchers.IO].
      */
-    suspend fun scan(forceFull: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+    suspend fun scan(forceFull: Boolean = false): Boolean = withContext(Dispatchers.Default) {
         scanMutex.withLock {
             var fullScan = forceFull
             try {
@@ -67,7 +81,17 @@ class LibraryScanner @Inject constructor(
                 )
                 if (identityManager.ensureIdentityMigrated()) fullScan = true
                 val whitelist = preferencesRepository.observePreferences().first().whitelistPaths
-                val rows = mediaStoreScanner.queryTracks(whitelist)
+                if (!LibraryPathMatcher.hasUsableDirectoryPrefix(whitelist) ||
+                    preferencesRepairState.wasRepairedFromCorruption()
+                ) {
+                    // The reconciliation below deletes every stored row the MediaStore query did
+                    // not return, so it may only run against a whitelist known to be the user's
+                    // own. An empty whitelist yields an empty query, and a `user_preferences`
+                    // file repaired from corruption reports the documented default instead of
+                    // the folders the user actually configured. Refuse the scan instead.
+                    return@withLock refuseScan(UNTRUSTED_WHITELIST_ERROR)
+                }
+                val rows = withContext(Dispatchers.IO) { mediaStoreScanner.queryTracks(whitelist) }
                 mutableProgress.value = ScanProgress(
                     isScanning = true,
                     scannedCount = 0,
@@ -80,7 +104,9 @@ class LibraryScanner @Inject constructor(
                     .associate { it.trackFingerprint to it.isForceIncluded }
                 val existingRows = trackDao.getScanRows().associateBy { it.fileId }
                 val storedSortKeys = StoredSortKeyIndex(trackSortKeyDao.getAll())
-                val lrcFiles = mediaStoreScanner.queryLrcFiles(whitelist)
+                val lrcFiles = withContext(Dispatchers.IO) {
+                    mediaStoreScanner.queryLrcFiles(whitelist)
+                }
                 val currentIds = HashSet<Long>()
                 val pendingUpserts = ArrayList<TrackEntity>()
                 val pendingUnchangedUpdates = ArrayList<PendingUnchangedUpdate>()
@@ -184,32 +210,73 @@ class LibraryScanner @Inject constructor(
     /**
      * Re-evaluates the current filter rules and force-include overrides for every stored track
      * without touching MediaStore. Used immediately after a rule is created/edited/deleted.
+     *
+     * The whole re-evaluation runs in one transaction, so a failure leaves the previous exclusion
+     * state intact and is reported through the returned false. Room suspend transactions dispatch
+     * themselves, so no extra dispatcher switch is needed here.
      */
-    suspend fun reapplyFilters(): Boolean = withContext(Dispatchers.IO) {
+    suspend fun reapplyFilters(): Boolean = withScanLockAndWriteTransaction {
+        reapplyFilterStateInTransaction()
+    }
+
+    /**
+     * Applies [mutateRules] and the exclusion re-evaluation it requires in a single write
+     * transaction, so a rule row and the track exclusion flags derived from it commit or roll back
+     * together and a failed re-apply can never leave a committed rule with stale exclusions.
+     *
+     * The mutation deliberately runs inside the transaction this method owns instead of the caller
+     * opening one around [reapplyFilters]: Room has a single WRITE connection, so an outer
+     * transaction would hold that connection and then wait for [scanMutex], while [scan] and
+     * [reapplyFilters] take [scanMutex] first and the connection second - a lock-order inversion
+     * that deadlocks. For the same reason [mutateRules] must not switch dispatcher (for example
+     * with `withContext`), because the connection is confined to the coroutine that opened the
+     * transaction.
+     *
+     * Returns false when the transaction failed; nothing is committed in that case.
+     */
+    suspend fun mutateRulesAndReapplyFilters(mutateRules: suspend () -> Unit): Boolean =
+        withScanLockAndWriteTransaction {
+            mutateRules()
+            reapplyFilterStateInTransaction()
+        }
+
+    /**
+     * Recomputes the exclusion state of every stored track. The caller must already hold a write
+     * transaction, and must not leave the coroutine that opened it.
+     */
+    private suspend fun reapplyFilterStateInTransaction() {
+        val rules = filterRuleDao.getRules().map { it.toDomain() }
+        val compiledRules = FilterEngine.compile(rules)
+        val overrides = trackOverrideDao.getOverrides()
+            .associate { it.trackFingerprint to it.isForceIncluded }
+        for (row in trackDao.getFilterRows()) {
+            val matched = compiledRules.firstMatch(row.toFilterTrack())
+            val isExcluded = matched != null
+            val excludedByRuleId = matched?.id
+            val isForceIncluded = overrides[row.trackFingerprint] ?: false
+            val unchanged = isExcluded == row.isExcluded &&
+                excludedByRuleId == row.excludedByRuleId &&
+                isForceIncluded == row.isForceIncluded
+            if (!unchanged) {
+                trackDao.updateFilterState(
+                    fileId = row.fileId,
+                    isExcluded = isExcluded,
+                    ruleId = excludedByRuleId,
+                    isForceIncluded = isForceIncluded
+                )
+            }
+        }
+    }
+
+    /**
+     * Runs [block] inside one write transaction while holding [scanMutex], which is the lock order
+     * every other entry point uses. Any failure rolls the transaction back and is reported as
+     * false; cancellation is rethrown.
+     */
+    private suspend fun withScanLockAndWriteTransaction(block: suspend () -> Unit): Boolean =
         scanMutex.withLock {
             try {
-                val rules = filterRuleDao.getRules().map { it.toDomain() }
-                val compiledRules = FilterEngine.compile(rules)
-                val overrides = trackOverrideDao.getOverrides()
-                    .associate { it.trackFingerprint to it.isForceIncluded }
-                for (row in trackDao.getFilterRows()) {
-                    val matched = compiledRules.firstMatch(row.toFilterTrack())
-                    val isExcluded = matched != null
-                    val excludedByRuleId = matched?.id
-                    val isForceIncluded = overrides[row.trackFingerprint] ?: false
-                    if (isExcluded == row.isExcluded &&
-                        excludedByRuleId == row.excludedByRuleId &&
-                        isForceIncluded == row.isForceIncluded
-                    ) {
-                        continue
-                    }
-                    trackDao.updateFilterState(
-                        fileId = row.fileId,
-                        isExcluded = isExcluded,
-                        ruleId = excludedByRuleId,
-                        isForceIncluded = isForceIncluded
-                    )
-                }
+                database.withWriteTransaction { block() }
                 true
             } catch (e: CancellationException) {
                 throw e
@@ -217,7 +284,6 @@ class LibraryScanner @Inject constructor(
                 false
             }
         }
-    }
 
     private fun applyFilterState(
         entity: TrackEntity,
@@ -233,17 +299,21 @@ class LibraryScanner @Inject constructor(
         )
     }
 
-    private fun buildEntity(
+    private suspend fun buildEntity(
         row: MediaStoreTrack,
         lrcUri: String?,
         storedSortKeys: StoredSortKeyIndex
     ): TrackEntity {
-        val analyzed = audioFileAnalyzer.analyze(
-            contentUri = row.contentUri,
-            fileName = row.displayName,
-            fileSize = row.sizeBytes,
-            fallbackDurationMs = row.durationMs
-        )
+        // Opening and reading the media stream is blocking file I/O; the parse and hash work that
+        // follows is short, so the whole analysis stays on the IO dispatcher.
+        val analyzed = withContext(Dispatchers.IO) {
+            audioFileAnalyzer.analyze(
+                contentUri = row.contentUri,
+                fileName = row.displayName,
+                fileSize = row.sizeBytes,
+                fallbackDurationMs = row.durationMs
+            )
+        }
         val tags = analyzed.tags
         val title = (row.title.usableText() ?: tags.title.usableText())
             ?: row.displayName.substringBeforeLast('.').ifBlank { "Unknown Title" }
@@ -337,6 +407,17 @@ class LibraryScanner @Inject constructor(
         return false
     }
 
+    /** Ends a scan that must not reconcile: nothing is queried, written or deleted. */
+    private fun refuseScan(reason: String): Boolean {
+        mutableProgress.value = ScanProgress(
+            isScanning = false,
+            scannedCount = 0,
+            totalFound = 0,
+            lastScanError = reason
+        )
+        return false
+    }
+
     private fun splitGenres(raw: String?): List<String> {
         val text = raw.usableText() ?: return emptyList()
         return text.split(';', '/', '、', ',')
@@ -399,6 +480,8 @@ class LibraryScanner @Inject constructor(
         private const val UPSERT_BATCH_SIZE = 200
         private const val HI_RES_SAMPLE_RATE = 48_000
         private const val HI_RES_BIT_DEPTH = 24
+        private const val UNTRUSTED_WHITELIST_ERROR =
+            "Scan skipped: no scanned folder is configured. Re-select folders to resume scanning."
     }
 }
 

@@ -40,11 +40,22 @@ object Id3v2TagReader {
         val tagSize = ByteOps.synchsafeToInt(header, 6)
         val hasFooter = major == 4 && (flags and 0x10) != 0
         val footerSize = if (hasFooter) 10 else 0
-        val audioStart = HEADER_SIZE.toLong() + tagSize.toLong() + footerSize.toLong()
+        val declaredAudioStart =
+            HEADER_SIZE.toLong() + tagSize.toLong() + footerSize.toLong()
+        // A declared tag size past end of file cannot describe real audio; clamping keeps the
+        // offset inside the file without changing it for any tag that fits.
+        val audioStart = if (fileLength > 0L) {
+            minOf(declaredAudioStart, fileLength)
+        } else {
+            declaredAudioStart
+        }
         if (tagSize < 0 || tagSize > MAX_TAG_BYTES) {
             return AudioTags(audioStartOffset = audioStart)
         }
-        val bodyBytes = ByteStreams.readUpTo(input, tagSize)
+        val bodyBytes = ByteStreams.readUpTo(
+            input,
+            ByteStreams.clampToRemaining(tagSize, fileLength, HEADER_SIZE.toLong())
+        )
         if (hasFooter) ByteStreams.skipFully(input, 10L)
         if (major != 3 && major != 4) {
             return AudioTags(audioStartOffset = audioStart)
@@ -78,11 +89,11 @@ object Id3v2TagReader {
             if (position + 4 > body.size) return
             if (major == 3) {
                 val extendedSize = ByteOps.readIntBE(body, position)
-                if (extendedSize < 0) return
+                if (extendedSize < 0 || extendedSize > body.size - position - 4) return
                 position += 4 + extendedSize
             } else {
                 val extendedSize = ByteOps.synchsafeToInt(body, position)
-                if (extendedSize < 4) return
+                if (extendedSize < 4 || extendedSize > body.size - position) return
                 position += extendedSize
             }
         }
@@ -91,18 +102,19 @@ object Id3v2TagReader {
             val id = String(body, position, 4, StandardCharsets.ISO_8859_1)
             if (!id.all { it in 'A'..'Z' || it in '0'..'9' }) break
             val rawSize = ByteOps.readIntBE(body, position + 4)
+            val frameStart = position + FRAME_HEADER_SIZE
+            val maxFrameSize = body.size - frameStart
             var frameSize = if (major == 4) ByteOps.synchsafeToInt(body, position + 4) else rawSize
-            if (major == 4 &&
-                (frameSize < 0 || position + FRAME_HEADER_SIZE + frameSize > body.size)
-            ) {
+            if (major == 4 && (frameSize < 0 || frameSize > maxFrameSize)) {
                 val plainCandidate = rawSize
-                if (plainCandidate in 0..(body.size - position - FRAME_HEADER_SIZE)) {
+                if (plainCandidate in 0..maxFrameSize) {
                     frameSize = plainCandidate
                 }
             }
-            val frameStart = position + FRAME_HEADER_SIZE
+            // Compare against the remaining bytes: an absolute end offset overflows Int for a
+            // declared frame size near Int.MAX_VALUE and would index past the body.
+            if (frameSize < 0 || frameSize > maxFrameSize) break
             val frameEnd = frameStart + frameSize
-            if (frameSize < 0 || frameEnd > body.size) break
             var dataStart = frameStart
             var usable = true
             if (major == 4) {

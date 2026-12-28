@@ -31,8 +31,9 @@ data class FilterEvaluation(
 )
 
 /**
- * Pre-compiled enabled rules in priority order. Invalid regular expressions are compiled to a
- * never-matching rule so a typo in user input cannot crash a scan or exclude the whole library.
+ * Pre-compiled enabled rules in priority order. Patterns the scanner refuses (invalid, over-long
+ * or exponentially backtracking) are compiled to a never-matching rule so neither a typo nor a
+ * rule imported from a backup can crash a scan or exclude the whole library.
  */
 class CompiledFilterRules internal constructor(private val entries: List<CompiledRule>) {
     fun firstMatch(track: FilterTrack): FilterRule? =
@@ -109,14 +110,66 @@ object FilterEngine {
 
     private fun compileRule(rule: FilterRule): CompiledFilterRules.CompiledRule {
         val regex = if (rule.matchType == RuleMatchType.REGEX && rule.pattern.isNotBlank()) {
-            try {
-                Regex(rule.pattern, RegexOption.IGNORE_CASE)
-            } catch (e: IllegalArgumentException) {
-                null
-            }
+            compileRuleRegex(rule.pattern)
         } else {
             null
         }
         return CompiledFilterRules.CompiledRule(rule, regex)
     }
+
+    /**
+     * Compiles a stored pattern, or returns null so the rule never matches. A pattern the scanner
+     * refuses - longer than [MAX_RULE_PATTERN_LENGTH] or quantifying a group that already carries a
+     * quantifier, such as `(a+)+` - is skipped instead of stalling a scan, which is what the rule
+     * tester already enforces for rules typed in the UI.
+     */
+    private fun compileRuleRegex(pattern: String): Regex? {
+        if (pattern.length > MAX_RULE_PATTERN_LENGTH) return null
+        if (hasNestedQuantifier(pattern)) return null
+        return try {
+            Regex(pattern, RegexOption.IGNORE_CASE)
+        } catch (e: IllegalArgumentException) {
+            null
+        }
+    }
+
+    /**
+     * Returns whether [pattern] quantifies a group that already contains a quantifier, such as
+     * `(a+)+`, which backtracks exponentially on non-matching input.
+     */
+    private fun hasNestedQuantifier(pattern: String): Boolean {
+        val enclosingQuantifiers = ArrayDeque<Boolean>()
+        var quantifierInGroup = false
+        var index = 0
+        while (index < pattern.length) {
+            when (pattern[index]) {
+                '\\' -> index++
+                '[' -> {
+                    index++
+                    while (index < pattern.length && pattern[index] != ']') {
+                        if (pattern[index] == '\\') index++
+                        index++
+                    }
+                }
+                '(' -> {
+                    enclosingQuantifiers.addLast(quantifierInGroup)
+                    quantifierInGroup = false
+                }
+                ')' -> {
+                    val innerQuantifier = quantifierInGroup
+                    val enclosing = enclosingQuantifiers.removeLastOrNull() ?: false
+                    val next = pattern.getOrNull(index + 1)
+                    val groupIsQuantified = next == '*' || next == '+' || next == '{'
+                    if (innerQuantifier && groupIsQuantified) return true
+                    quantifierInGroup = enclosing || innerQuantifier || groupIsQuantified
+                }
+                '*', '+', '{' -> quantifierInGroup = true
+            }
+            index++
+        }
+        return false
+    }
+
+    /** Longest stored pattern the scanner compiles; longer rules never match. */
+    private const val MAX_RULE_PATTERN_LENGTH = 200
 }

@@ -13,6 +13,15 @@ import kotlinx.coroutines.sync.withLock
  * rows hold device-local MediaStore ids/content URIs, so they must be dropped and rebuilt by a
  * full scan. Play events, playlists, filter rules and overrides are global data and are never
  * touched here.
+ *
+ * The `tracks` table is cleared only when the identity is genuinely absent, which happens when a
+ * database arrives without its `local_device_state` file (that file is excluded from cloud backup
+ * and device transfer). An unreadable `local_device_state` file is a different state: its
+ * corruption handler repairs it to a sentinel instead of to empty preferences, and
+ * [LocalDeviceStateStore.wasRepairedFromCorruption] reports it. In that case the id is lost but the
+ * library on this device is still valid, so the existing rows are adopted and only a fresh id is
+ * written. A file that never existed yields the serializer's default value and never reaches the
+ * handler, so a fresh install and a restored database keep clearing the table as before.
  */
 @Singleton
 class DeviceIdentityManager @Inject constructor(
@@ -21,12 +30,21 @@ class DeviceIdentityManager @Inject constructor(
 ) {
     private val mutex = Mutex()
 
-    /** Returns true when a new device identity was created and the tracks table was cleared. */
+    /**
+     * Returns true when a new device identity was created, which forces the caller into a full
+     * scan. The tracks table is cleared only when the previous identity was genuinely absent.
+     */
     suspend fun ensureIdentityMigrated(): Boolean = mutex.withLock {
-        val existing = localDeviceStateStore.getDeviceInstanceId()
-        if (!existing.isNullOrBlank()) return@withLock false
+        // An unreadable store throws instead of reporting "no identity", so a transient DataStore
+        // error can never clear the library.
+        val repaired = localDeviceStateStore.wasRepairedFromCorruption()
+        if (!localDeviceStateStore.getDeviceInstanceId().isNullOrBlank()) return@withLock false
+        if (!repaired) {
+            // Rows are dropped before the identity is persisted: a kill in between only repeats an
+            // idempotent delete, while the reverse order would strand foreign-device rows forever.
+            trackDao.deleteAll()
+        }
         localDeviceStateStore.setDeviceInstanceId(UUID.randomUUID().toString())
-        trackDao.deleteAll()
         true
     }
 }

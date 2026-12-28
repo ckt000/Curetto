@@ -10,8 +10,9 @@ import java.nio.charset.StandardCharsets
  * Zero-dependency charset detection for legacy text payloads.
  *
  * Detection order: BOM (UTF-8 / UTF-16LE / UTF-16BE), strict UTF-8, then Shift_JIS (Windows-31J)
- * and GB18030 trial decodes. When both trial decodes succeed, the result containing more
- * hiragana/katakana wins, preferring Windows-31J; ISO-8859-1 is the final irreversible fallback.
+ * and GB18030 trial decodes. When both trial decodes succeed, both results are scored - kana
+ * counts for the candidate, halfwidth katakana, CJK extension A and private-use characters count
+ * against it - and Windows-31J wins a tie; ISO-8859-1 is the final irreversible fallback.
  */
 object SafeCharsetDecoder {
     private val UTF8 = StandardCharsets.UTF_8
@@ -42,7 +43,7 @@ object SafeCharsetDecoder {
         val gb18030 = decodeStrict(bytes, 0, bytes.size, GB18030)
         return when {
             windows31j != null && gb18030 != null -> {
-                if (countKana(windows31j) > 0) windows31j else gb18030
+                if (score(windows31j) >= score(gb18030)) windows31j else gb18030
             }
             windows31j != null -> windows31j
             gb18030 != null -> gb18030
@@ -80,11 +81,17 @@ object SafeCharsetDecoder {
         null
     }
 
-    private fun countKana(text: String): Int {
-        var count = 0
+    private fun score(text: String): Int {
+        var score = 0
         for (char in text) {
-            if (char in '\u3040'..'\u30FF') count++
+            score += when (char.code) {
+                in 0x3040..0x30FF -> 3
+                in 0xFF61..0xFF9F -> -2
+                in 0x3400..0x4DBF -> -2
+                in 0xE000..0xF8FF -> -2
+                else -> 0
+            }
         }
-        return count
+        return score
     }
 }

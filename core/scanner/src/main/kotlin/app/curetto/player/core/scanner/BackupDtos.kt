@@ -2,16 +2,47 @@ package app.curetto.player.core.scanner
 
 import app.curetto.player.core.database.entity.PlayEventEntity
 import java.io.IOException
-import java.io.PushbackReader
-import java.io.Reader
+import java.io.InputStream
+import java.io.PushbackInputStream
 import java.io.Writer
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
 
 internal const val BACKUP_FORMAT = "curetto-backup-v1.json"
 internal const val BACKUP_SCHEMA_VERSION = 1
+
+private const val MAX_META_VALUE_CHARS = 1 shl 16
+private const val MAX_PLAY_EVENT_VALUE_CHARS = 1 shl 20
+private const val MAX_COLLECTION_VALUE_CHARS = 1 shl 25
+private const val MAX_PLAYLISTS = 10_000
+private const val MAX_PLAYLIST_ENTRIES = 100_000
+private const val MAX_FILTER_RULES = 10_000
+private const val MAX_TRACK_OVERRIDES = 500_000
+private const val MAX_TRACK_SORT_KEYS = 500_000
+private const val VALUE_TOO_LARGE = "Backup value exceeds the supported maximum size"
+
+/** Hard ceiling on the play events one restore may accept. */
+internal const val MAX_IMPORT_PLAY_EVENTS = 2_000_000
+
+/**
+ * The one JSON configuration used for both export and import.
+ *
+ * `ignoreUnknownKeys` keeps forward compatibility with documents written by a newer app, and
+ * `coerceInputValues` makes an explicit `null` for a member that has a default fall back to that
+ * default, which is what legacy documents carrying `"meta": null` or null collections rely on.
+ */
+internal fun backupJson(): Json = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+    coerceInputValues = true
+}
+
+private fun requireCollectionSize(size: Int, max: Int, name: String) {
+    if (size > max) throw IOException("Backup $name exceed the supported maximum of $max")
+}
 
 @Serializable
 internal data class BackupFileDto(
@@ -111,16 +142,6 @@ internal data class BackupUserPreferencesDto(
     val playlistSortDirection: String = "ASCENDING"
 )
 
-/** Everything in a backup file except the potentially huge play-event stream. */
-internal data class BackupImportData(
-    val meta: BackupMetaDto = BackupMetaDto(),
-    val playlists: List<BackupPlaylistDto> = emptyList(),
-    val filterRules: List<BackupFilterRuleDto> = emptyList(),
-    val trackOverrides: List<BackupTrackOverrideDto> = emptyList(),
-    val trackSortKeys: List<BackupTrackSortKeyDto> = emptyList(),
-    val userPreferences: BackupUserPreferencesDto? = null
-)
-
 /**
  * Export-time header of a backup file: everything except the streamed play events.
  *
@@ -187,100 +208,165 @@ internal suspend fun writeBackupJson(
 }
 
 /**
- * Parses a backup document in a single streaming pass. Every play event is handed to
- * [onPlayEvent] immediately, so only one event object is decoded at a time.
+ * Reads and validates a whole backup document.
  *
- * When the top-level `meta` member is encountered it is decoded and passed to [validateMeta]
- * immediately, before any later members are read. A file that places `meta` after `playEvents`
- * may therefore hand earlier events to [onPlayEvent] before [validateMeta] rejects it; callers
- * must run this inside a transaction so those earlier writes are rolled back.
+ * The document is decoded by kotlinx.serialization in a single pass, so malformed input,
+ * mismatched brackets and anything after the closing brace are rejected by the library lexer
+ * before this function returns. Nothing is written by the caller until the returned document has
+ * passed [validateMeta] and the size limits.
+ *
+ * A document without `meta` still decodes, because every member of [BackupMetaDto] has a default;
+ * [validateMeta] therefore runs on the default meta and accepts legacy v1 documents that carry no
+ * `meta` at all.
  */
-internal suspend fun readBackupDocument(
-    reader: Reader,
+@OptIn(ExperimentalSerializationApi::class)
+internal fun readBackupDocument(
+    stream: InputStream,
     json: Json,
-    onPlayEvent: BackupPlayEventEmitter,
-    validateMeta: (BackupMetaDto) -> Unit = {}
-): BackupImportData {
-    val cursor = BackupJsonCursor(reader)
-    val eventSerializer = BackupPlayEventDto.serializer()
-    val playlistSerializer = ListSerializer(BackupPlaylistDto.serializer())
-    val ruleSerializer = ListSerializer(BackupFilterRuleDto.serializer())
-    val overrideSerializer = ListSerializer(BackupTrackOverrideDto.serializer())
-    val sortKeySerializer = ListSerializer(BackupTrackSortKeyDto.serializer())
-    var meta: BackupMetaDto = BackupMetaDto()
-    var playlists: List<BackupPlaylistDto> = emptyList()
-    var filterRules: List<BackupFilterRuleDto> = emptyList()
-    var trackOverrides: List<BackupTrackOverrideDto> = emptyList()
-    var trackSortKeys: List<BackupTrackSortKeyDto> = emptyList()
-    var userPreferences: BackupUserPreferencesDto? = null
+    validateMeta: (BackupMetaDto) -> Unit = {},
+    maxPlayEvents: Int = MAX_IMPORT_PLAY_EVENTS
+): BackupFileDto {
+    val document = json.decodeFromStream(
+        BackupFileDto.serializer(),
+        guardAgainstDocumentWithoutMembers(stream)
+    )
+    validateMeta(document.meta)
+    document.requireWithinLimits(maxPlayEvents)
+    return document
+}
 
-    cursor.beginObject()
+/**
+ * Rejects a document that carries no member at all.
+ *
+ * Every top-level member of [BackupFileDto] has a default, so a whole-document decode cannot tell
+ * `{}` from a real backup and would otherwise "restore successfully" with an all-default document.
+ * Only the opening brace and the insignificant whitespace around it are inspected - no value is
+ * tokenized - and the bytes the decoder needs are pushed back unchanged. Whitespace that is
+ * dropped here is insignificant outside a value, so the decoder sees an equivalent document.
+ */
+private fun guardAgainstDocumentWithoutMembers(stream: InputStream): InputStream {
+    val input = PushbackInputStream(stream, GUARD_PUSHBACK_BYTES)
+    val opening = input.readSignificantByte()
+    if (opening != OPENING_BRACE) {
+        if (opening >= 0) input.unread(opening)
+        return input
+    }
+    val next = input.readSignificantByte()
+    if (next == CLOSING_BRACE) throw IOException("Backup document has no members")
+    if (next >= 0) input.unread(next)
+    input.unread(opening)
+    return input
+}
+
+private fun PushbackInputStream.readSignificantByte(): Int {
     while (true) {
-        val name = cursor.nextMemberName() ?: break
-        when (name) {
-            "meta" -> {
-                val raw = cursor.readRawValue()
-                meta = if (raw.trim() == "null") {
-                    BackupMetaDto()
-                } else {
-                    json.decodeFromString(BackupMetaDto.serializer(), raw)
-                }
-                validateMeta(meta)
-            }
-            "playEvents" -> {
-                if (!cursor.consumeNullIfPresent()) {
-                    cursor.beginArray()
-                    while (true) {
-                        val rawEvent = cursor.nextArrayElement() ?: break
-                        onPlayEvent(json.decodeFromString(eventSerializer, rawEvent))
-                    }
-                }
-            }
-            "playlists" -> {
-                playlists = if (cursor.consumeNullIfPresent()) {
-                    emptyList<BackupPlaylistDto>()
-                } else {
-                    json.decodeFromString(playlistSerializer, cursor.readRawValue())
-                }
-            }
-            "filterRules" -> {
-                filterRules = if (cursor.consumeNullIfPresent()) {
-                    emptyList<BackupFilterRuleDto>()
-                } else {
-                    json.decodeFromString(ruleSerializer, cursor.readRawValue())
-                }
-            }
-            "trackOverrides" -> {
-                trackOverrides = if (cursor.consumeNullIfPresent()) {
-                    emptyList<BackupTrackOverrideDto>()
-                } else {
-                    json.decodeFromString(overrideSerializer, cursor.readRawValue())
-                }
-            }
-            "trackSortKeys" -> {
-                trackSortKeys = if (cursor.consumeNullIfPresent()) {
-                    emptyList<BackupTrackSortKeyDto>()
-                } else {
-                    json.decodeFromString(sortKeySerializer, cursor.readRawValue())
-                }
-            }
-            "userPreferences" -> {
-                userPreferences = json.decodeFromString(
-                    BackupUserPreferencesDto.serializer().nullable,
-                    cursor.readRawValue()
-                )
-            }
-            else -> cursor.skipValue()
+        val value = read()
+        if (value < 0) return value
+        if (value != SPACE && value != TAB && value != LINE_FEED && value != CARRIAGE_RETURN) {
+            return value
         }
     }
-    return BackupImportData(
-        meta = meta,
-        playlists = playlists,
-        filterRules = filterRules,
-        trackOverrides = trackOverrides,
-        trackSortKeys = trackSortKeys,
-        userPreferences = userPreferences
-    )
+}
+
+private const val GUARD_PUSHBACK_BYTES = 2
+private const val OPENING_BRACE = '{'.code
+private const val CLOSING_BRACE = '}'.code
+private const val SPACE = ' '.code
+private const val TAB = '\t'.code
+private const val LINE_FEED = '\n'.code
+private const val CARRIAGE_RETURN = '\r'.code
+
+/**
+ * Running character budget for one decoded value.
+ *
+ * The whole-document decoder never materializes raw JSON text, so the per-value caps now apply to
+ * the decoded characters of the same value. Decoded text is never longer than the raw text it came
+ * from, so every document the previous raw-text cap rejected is still rejected.
+ */
+private class ValueBudget(private val maxChars: Int) {
+    private var used = 0L
+
+    fun add(value: String) {
+        used += value.length
+        if (used > maxChars) throw IOException(VALUE_TOO_LARGE)
+    }
+
+    fun addAll(values: List<String>) {
+        for (value in values) add(value)
+    }
+}
+
+/** Applies the collection-count caps and the per-value character caps to a decoded document. */
+private fun BackupFileDto.requireWithinLimits(maxPlayEvents: Int) {
+    if (playEvents.size > maxPlayEvents) {
+        throw IOException("Backup exceeds the supported maximum of $maxPlayEvents play events")
+    }
+    val metaBudget = ValueBudget(MAX_META_VALUE_CHARS)
+    metaBudget.add(meta.format)
+    metaBudget.add(meta.appVersion)
+
+    for (event in playEvents) {
+        val budget = ValueBudget(MAX_PLAY_EVENT_VALUE_CHARS)
+        budget.add(event.eventUuid)
+        budget.add(event.trackFingerprint)
+        budget.add(event.semanticKey)
+        budget.add(event.titleSnapshot)
+        budget.add(event.albumKeySnapshot)
+        budget.add(event.albumNameSnapshot)
+        budget.addAll(event.artistsSnapshot)
+        budget.add(event.endReason)
+    }
+
+    requireCollectionSize(playlists.size, MAX_PLAYLISTS, "playlists")
+    val playlistBudget = ValueBudget(MAX_COLLECTION_VALUE_CHARS)
+    for (playlist in playlists) {
+        requireCollectionSize(playlist.entries.size, MAX_PLAYLIST_ENTRIES, "playlist entries")
+        playlistBudget.add(playlist.playlistUuid)
+        playlistBudget.add(playlist.name)
+        for (entry in playlist.entries) {
+            playlistBudget.add(entry.trackFingerprint)
+            playlistBudget.add(entry.semanticKey)
+            playlistBudget.add(entry.titleSnapshot)
+            playlistBudget.add(entry.artistSnapshot)
+        }
+    }
+
+    requireCollectionSize(filterRules.size, MAX_FILTER_RULES, "filter rules")
+    val ruleBudget = ValueBudget(MAX_COLLECTION_VALUE_CHARS)
+    for (rule in filterRules) {
+        ruleBudget.add(rule.name)
+        ruleBudget.add(rule.pattern)
+        ruleBudget.add(rule.matchType)
+        ruleBudget.add(rule.targetField)
+    }
+
+    requireCollectionSize(trackOverrides.size, MAX_TRACK_OVERRIDES, "track overrides")
+    val overrideBudget = ValueBudget(MAX_COLLECTION_VALUE_CHARS)
+    for (override in trackOverrides) overrideBudget.add(override.trackFingerprint)
+
+    requireCollectionSize(trackSortKeys.size, MAX_TRACK_SORT_KEYS, "track sort keys")
+    val sortKeyBudget = ValueBudget(MAX_COLLECTION_VALUE_CHARS)
+    for (sortKey in trackSortKeys) {
+        sortKeyBudget.add(sortKey.trackFingerprint)
+        sortKeyBudget.add(sortKey.semanticKey)
+        sortKeyBudget.add(sortKey.titleSortKey.orEmpty())
+        sortKeyBudget.add(sortKey.artistSortKey.orEmpty())
+    }
+
+    userPreferences?.let { preferences ->
+        val budget = ValueBudget(MAX_COLLECTION_VALUE_CHARS)
+        budget.addAll(preferences.whitelistPaths)
+        budget.add(preferences.artworkColorMode)
+        budget.add(preferences.gridDensity)
+        budget.add(preferences.trackSortField)
+        budget.add(preferences.trackSortDirection)
+        budget.add(preferences.albumSortField)
+        budget.add(preferences.albumSortDirection)
+        budget.add(preferences.artistSortField)
+        budget.add(preferences.artistSortDirection)
+        budget.add(preferences.playlistSortField)
+        budget.add(preferences.playlistSortDirection)
+    }
 }
 
 /**
@@ -322,267 +408,5 @@ internal class PlayEventImportAccumulator(
         }
         pending.clear()
         seenInBatch.clear()
-    }
-}
-
-/**
- * Minimal pull parser for the top-level backup object.
- *
- * Known top-level values are captured as raw JSON text and decoded with kotlinx.serialization so
- * its `ignoreUnknownKeys` semantics stay in effect. The play-event array is the only value that is
- * consumed element by element instead of materialized as one string.
- */
-internal class BackupJsonCursor(reader: Reader) {
-    private val input = PushbackReader(reader, PUSHBACK_BUFFER_SIZE)
-
-    fun beginObject() {
-        skipWhitespace()
-        expect('{')
-    }
-
-    fun nextMemberName(): String? {
-        skipWhitespace()
-        val c = input.read()
-        when (c) {
-            '}'.code -> return null
-            ','.code -> skipWhitespace()
-            -1 -> throw IOException("Unexpected end of JSON object")
-            else -> input.unread(c)
-        }
-        skipWhitespace()
-        val name = readEscapedString()
-        skipWhitespace()
-        expect(':')
-        return name
-    }
-
-    fun beginArray() {
-        skipWhitespace()
-        expect('[')
-    }
-
-    /**
-     * Consumes an explicit JSON `null` literal if the next value is one.
-     *
-     * Up to [NULL_LITERAL] characters are read; when they do not spell `null` every character is
-     * pushed back unchanged so the caller can still parse the actual value. The pushback buffer is
-     * sized for this lookahead. Returns true only when `null` was consumed.
-     */
-    fun consumeNullIfPresent(): Boolean {
-        skipWhitespace()
-        val read = CharArray(NULL_LITERAL.length)
-        var count = 0
-        while (count < read.size) {
-            val c = input.read()
-            if (c == -1) break
-            read[count++] = c.toChar()
-        }
-        if (count == read.size && read.concatToString() == NULL_LITERAL) {
-            return true
-        }
-        for (index in count - 1 downTo 0) {
-            input.unread(read[index].code)
-        }
-        return false
-    }
-
-    fun nextArrayElement(): String? {
-        skipWhitespace()
-        val c = input.read()
-        when (c) {
-            ']'.code -> return null
-            ','.code -> skipWhitespace()
-            -1 -> throw IOException("Unexpected end of JSON array")
-            else -> input.unread(c)
-        }
-        skipWhitespace()
-        return readRawValue()
-    }
-
-    fun readRawValue(): String {
-        skipWhitespace()
-        val c = input.read()
-        if (c == -1) throw IOException("Unexpected end of JSON value")
-        return when (c.toChar()) {
-            '"' -> readRawString()
-            '{', '[' -> readRawContainer(c.toChar())
-            else -> readRawPrimitive(c.toChar())
-        }
-    }
-
-    fun skipValue() {
-        skipWhitespace()
-        val c = input.read()
-        if (c == -1) throw IOException("Unexpected end of JSON value")
-        when (c.toChar()) {
-            '"' -> skipString()
-            '{', '[' -> skipContainer()
-            else -> skipPrimitive()
-        }
-    }
-
-    private fun readRawString(): String {
-        val builder = StringBuilder()
-        builder.append('"')
-        while (true) {
-            val c = input.read()
-            if (c == -1) throw IOException("Unterminated JSON string")
-            builder.append(c.toChar())
-            if (c == '\\'.code) {
-                val escaped = input.read()
-                if (escaped == -1) throw IOException("Unterminated JSON escape")
-                builder.append(escaped.toChar())
-            } else if (c == '"'.code) {
-                return builder.toString()
-            }
-        }
-    }
-
-    private fun readRawContainer(opening: Char): String {
-        val builder = StringBuilder()
-        builder.append(opening)
-        var depth = 1
-        var inString = false
-        while (depth > 0) {
-            val c = input.read()
-            if (c == -1) throw IOException("Unterminated JSON container")
-            builder.append(c.toChar())
-            if (inString) {
-                if (c == '\\'.code) {
-                    val escaped = input.read()
-                    if (escaped == -1) throw IOException("Unterminated JSON escape")
-                    builder.append(escaped.toChar())
-                } else if (c == '"'.code) {
-                    inString = false
-                }
-            } else {
-                when (c.toChar()) {
-                    '"' -> inString = true
-                    '{', '[' -> depth++
-                    '}', ']' -> depth--
-                }
-            }
-        }
-        return builder.toString()
-    }
-
-    private fun readRawPrimitive(first: Char): String {
-        val builder = StringBuilder()
-        builder.append(first)
-        while (true) {
-            val c = input.read()
-            if (c == -1) return builder.toString()
-            if (c.toChar().isWhitespace() || c == ','.code || c == ']'.code || c == '}'.code) {
-                input.unread(c)
-                return builder.toString()
-            }
-            builder.append(c.toChar())
-        }
-    }
-
-    private fun skipString() {
-        while (true) {
-            val c = input.read()
-            if (c == -1) throw IOException("Unterminated JSON string")
-            if (c == '\\'.code) {
-                if (input.read() == -1) throw IOException("Unterminated JSON escape")
-            } else if (c == '"'.code) {
-                return
-            }
-        }
-    }
-
-    private fun skipContainer() {
-        var depth = 1
-        var inString = false
-        while (depth > 0) {
-            val c = input.read()
-            if (c == -1) throw IOException("Unterminated JSON container")
-            if (inString) {
-                if (c == '\\'.code) {
-                    if (input.read() == -1) throw IOException("Unterminated JSON escape")
-                } else if (c == '"'.code) {
-                    inString = false
-                }
-            } else {
-                when (c.toChar()) {
-                    '"' -> inString = true
-                    '{', '[' -> depth++
-                    '}', ']' -> depth--
-                }
-            }
-        }
-    }
-
-    private fun skipPrimitive() {
-        while (true) {
-            val c = input.read()
-            if (c == -1) return
-            if (c.toChar().isWhitespace() || c == ','.code || c == ']'.code || c == '}'.code) {
-                input.unread(c)
-                return
-            }
-        }
-    }
-
-    private fun readEscapedString(): String {
-        val c = input.read()
-        if (c != '"'.code) throw IOException("Expected JSON member name")
-        val builder = StringBuilder()
-        while (true) {
-            val ch = input.read()
-            if (ch == -1) throw IOException("Unterminated JSON member name")
-            when (ch.toChar()) {
-                '"' -> return builder.toString()
-                '\\' -> {
-                    val escaped = input.read()
-                    if (escaped == -1) throw IOException("Unterminated JSON escape")
-                    when (escaped.toChar()) {
-                        '"' -> builder.append('"')
-                        '\\' -> builder.append('\\')
-                        '/' -> builder.append('/')
-                        'b' -> builder.append('\b')
-                        'f' -> builder.append('\u000C')
-                        'n' -> builder.append('\n')
-                        'r' -> builder.append('\r')
-                        't' -> builder.append('\t')
-                        'u' -> {
-                            val hex = StringBuilder(4)
-                            repeat(4) {
-                                val digit = input.read()
-                                if (digit == -1) throw IOException("Unterminated JSON escape")
-                                hex.append(digit.toChar())
-                            }
-                            builder.append(hex.toString().toInt(16).toChar())
-                        }
-                        else -> builder.append(escaped.toChar())
-                    }
-                }
-                else -> builder.append(ch.toChar())
-            }
-        }
-    }
-
-    private fun skipWhitespace() {
-        while (true) {
-            val c = input.read()
-            if (c == -1) return
-            if (!c.toChar().isWhitespace()) {
-                input.unread(c)
-                return
-            }
-        }
-    }
-
-    private fun expect(expected: Char) {
-        val c = input.read()
-        if (c != expected.code) {
-            throw IOException("Expected '$expected' but found '${c.toChar()}'")
-        }
-    }
-
-    private companion object {
-        const val PUSHBACK_BUFFER_SIZE = 4
-        const val NULL_LITERAL = "null"
     }
 }

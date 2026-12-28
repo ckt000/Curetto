@@ -4,6 +4,9 @@ import java.io.IOException
 import java.io.InputStream
 
 internal object ByteStreams {
+    /** Initial read buffer; the buffer only grows as bytes actually arrive. */
+    private const val READ_CHUNK_BYTES = 64 * 1024
+
     fun readFully(input: InputStream, length: Int): ByteArray {
         val buffer = ByteArray(length)
         var offset = 0
@@ -15,16 +18,36 @@ internal object ByteStreams {
         return buffer
     }
 
+    /**
+     * Reads at most [length] bytes, growing the buffer only as bytes actually arrive so a
+     * declared block size far larger than the stream never allocates it up front.
+     */
     fun readUpTo(input: InputStream, length: Int): ByteArray {
         if (length <= 0) return ByteArray(0)
-        val buffer = ByteArray(length)
+        var buffer = ByteArray(minOf(length, READ_CHUNK_BYTES))
         var offset = 0
         while (offset < length) {
-            val read = input.read(buffer, offset, length - offset)
+            if (offset == buffer.size) {
+                val grown = minOf(length.toLong(), buffer.size.toLong() * 2L).toInt()
+                buffer = buffer.copyOf(grown)
+            }
+            val read = input.read(buffer, offset, buffer.size - offset)
             if (read < 0) break
             if (read > 0) offset += read
         }
-        return if (offset == length) buffer else buffer.copyOf(offset)
+        return if (offset == buffer.size) buffer else buffer.copyOf(offset)
+    }
+
+    /**
+     * Clamps [length] to the bytes left in a file of [fileLength] after [consumed] bytes, so a
+     * declared block size larger than the file never allocates a buffer the file cannot fill.
+     */
+    fun clampToRemaining(length: Int, fileLength: Long, consumed: Long): Int {
+        if (length <= 0) return 0
+        if (fileLength <= 0L) return length
+        val remaining = fileLength - consumed
+        if (remaining <= 0L) return 0
+        return minOf(length.toLong(), remaining).toInt()
     }
 
     fun skipFully(input: InputStream, length: Long): Long {

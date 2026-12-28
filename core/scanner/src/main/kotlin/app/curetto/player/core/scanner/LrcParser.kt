@@ -15,15 +15,21 @@ import app.curetto.player.core.model.LrcLine
  * with `startTimeMs = 0`.
  */
 object LrcParser {
+    /** Upper bound for an LRC document, matching the TTML cap. */
+    const val MAX_LRC_BYTES: Int = 2 * 1024 * 1024
+
     private val TIME_TAG = Regex("\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]")
     private val OFFSET_TAG = Regex("\\[offset\\s*:\\s*([+-]?\\d+)\\s*]", RegexOption.IGNORE_CASE)
     private val METADATA_TAG = Regex("^\\[[a-zA-Z#]+:[^\\]]*]$")
     private val ELRC_INLINE_TAG = Regex("<\\d{1,3}:\\d{2}(?::\\d{2})?(?:[.:]\\d{1,3})?>")
 
-    fun parse(bytes: ByteArray): List<LrcLine> = parse(SafeCharsetDecoder.decode(bytes))
+    fun parse(bytes: ByteArray): List<LrcLine> {
+        if (bytes.isEmpty() || bytes.size > MAX_LRC_BYTES) return emptyList()
+        return parse(SafeCharsetDecoder.decode(bytes))
+    }
 
     fun parse(text: String): List<LrcLine> {
-        if (text.isEmpty()) return emptyList()
+        if (text.isEmpty() || text.length > MAX_LRC_BYTES) return emptyList()
         val cleaned = text.removePrefix("\uFEFF")
         val offsetMs = OFFSET_TAG.find(cleaned)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
         val timed = LinkedHashMap<Long, MutableList<String>>()
@@ -32,7 +38,7 @@ object LrcParser {
         for (rawLine in cleaned.lineSequence()) {
             val line = rawLine.trim()
             if (line.isEmpty()) continue
-            val matches = TIME_TAG.findAll(line).toList()
+            val matches = leadingTimeTags(line)
             if (matches.isEmpty()) {
                 if (!METADATA_TAG.matches(line)) plainLines.add(line)
                 continue
@@ -64,6 +70,21 @@ object LrcParser {
                 transliterationText = transliteration
             )
         }
+    }
+
+    /**
+     * Returns the timestamp tags that start the line and directly follow each other. A timestamp
+     * that appears inside the lyric text is content, not a second timed line.
+     */
+    private fun leadingTimeTags(line: String): List<MatchResult> {
+        val matches = mutableListOf<MatchResult>()
+        var index = 0
+        while (true) {
+            val match = TIME_TAG.matchAt(line, index) ?: break
+            matches.add(match)
+            index = match.range.last + 1
+        }
+        return matches
     }
 
     private fun mergeText(primary: String, extras: List<String>): Pair<String?, String?> {

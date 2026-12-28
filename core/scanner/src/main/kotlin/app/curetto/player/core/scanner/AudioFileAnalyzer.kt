@@ -40,6 +40,12 @@ class AudioFileAnalyzer @Inject constructor(@ApplicationContext private val cont
         return AnalyzedAudio(tags = tags, fingerprint = fingerprint)
     }
 
+    /**
+     * Tag parsing never throws: a file whose tags cannot be read falls back to an empty
+     * [AudioTags] so fingerprinting can still run. Every allocation is bounded upstream by
+     * [ByteStreams.clampToRemaining], the incremental [ByteStreams.readUpTo] and the per-format
+     * size caps in the tag readers, so no `Error` subtype has to be caught here.
+     */
     private fun readTags(uri: Uri, fileName: String, fileSize: Long): AudioTags = try {
         context.contentResolver.openInputStream(uri)?.use { input ->
             TagExtractor.extract(input, fileName, fileSize)

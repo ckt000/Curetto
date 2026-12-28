@@ -1,10 +1,12 @@
 package app.curetto.player.core.scanner
 
 import app.curetto.player.core.database.entity.PlayEventEntity
-import java.io.StringReader
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.io.InputStream
 import java.io.StringWriter
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.builtins.ListSerializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -12,10 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackupRepositoryImplTest {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json = backupJson()
 
     @Test
     fun streamedWriterMatchesWholeDocumentSerialization() = runTest {
@@ -180,7 +179,7 @@ class BackupRepositoryImplTest {
     @Test
     fun importTreatsExplicitNullCollectionsAsEmpty() = runTest {
         // Fields are deliberately out of order, include unknown members, and end with a null
-        // collection so the parser must recover correctly whether null is followed by ',' or '}'.
+        // collection so the decoder must recover correctly whether null is followed by ',' or '}'.
         val handWritten = """
             {
               "playEvents": null,
@@ -194,23 +193,9 @@ class BackupRepositoryImplTest {
             }
         """.trimIndent()
 
-        val store = FakePlayEventStore()
-        val accumulator = PlayEventImportAccumulator(
-            batchSize = 500,
-            entityFor = { dto -> dto.toEntity() },
-            insertBatch = { events -> store.insertAll(events) }
-        )
-        val imported = readBackupDocument(
-            reader = StringReader(handWritten),
-            json = json,
-            onPlayEvent = { dto -> accumulator.add(dto) }
-        )
-        val (inserted, skipped) = accumulator.finish()
+        val imported = readBackupDocument(stream(handWritten), json)
 
-        assertEquals(0, inserted)
-        assertEquals(0, skipped)
-        assertTrue(store.batchSizes.isEmpty())
-        assertTrue(store.byUuid.isEmpty())
+        assertTrue(imported.playEvents.isEmpty())
         assertTrue(imported.playlists.isEmpty())
         assertTrue(imported.filterRules.isEmpty())
         assertTrue(imported.trackOverrides.isEmpty())
@@ -232,14 +217,9 @@ class BackupRepositoryImplTest {
             }
         """.trimIndent()
 
-        val events = mutableListOf<BackupPlayEventDto>()
-        val imported = readBackupDocument(
-            reader = StringReader(handWritten),
-            json = json,
-            onPlayEvent = { dto -> events.add(dto) }
-        )
+        val imported = readBackupDocument(stream(handWritten), json)
 
-        assertTrue(events.isEmpty())
+        assertTrue(imported.playEvents.isEmpty())
         assertEquals(listOf("rule"), imported.filterRules.map { it.name })
         assertEquals(listOf("playlist-1"), imported.playlists.map { it.playlistUuid })
         assertTrue(imported.trackSortKeys.isEmpty())
@@ -256,89 +236,63 @@ class BackupRepositoryImplTest {
             {"meta": null, "playEvents": []}
         """.trimIndent()
 
-        val events = mutableListOf<BackupPlayEventDto>()
-        val imported = readBackupDocument(
-            reader = StringReader(handWritten),
-            json = json,
-            onPlayEvent = { dto -> events.add(dto) }
-        )
+        val imported = readBackupDocument(stream(handWritten), json)
 
-        assertTrue(events.isEmpty())
+        assertTrue(imported.playEvents.isEmpty())
         assertEquals(BackupMetaDto(), imported.meta)
     }
 
     @Test
-    fun validateMetaRejectsUnsupportedVersionBeforeLaterPlayEvents() = runTest {
-        val handWritten = """
-            {
-              "meta": {"schemaVersion": 2, "appVersion": "future"},
-              "playEvents": [
-                {"eventUuid": "should-not-be-emitted"}
-              ]
-            }
+    fun legacyDocumentWithoutMetaIsAccepted() = runTest {
+        // Real exports from the first release carry no meta member at all.
+        val legacy = """
+            {"playEvents":[{"eventUuid":"legacy-1"}],"playlists":[],"trackSortKeys":[]}
         """.trimIndent()
-        val seenMeta = mutableListOf<BackupMetaDto>()
-        val events = mutableListOf<BackupPlayEventDto>()
-        var failure: Throwable? = null
-        try {
-            readBackupDocument(
-                reader = StringReader(handWritten),
-                json = json,
-                onPlayEvent = { dto -> events.add(dto) },
-                validateMeta = { meta ->
-                    seenMeta.add(meta)
-                    require(meta.schemaVersion in 1..BACKUP_SCHEMA_VERSION) {
-                        "Unsupported backup schema version: ${meta.schemaVersion}"
-                    }
-                }
-            )
-        } catch (e: Exception) {
-            failure = e
-        }
 
-        assertTrue(failure is IllegalArgumentException)
-        assertEquals("Unsupported backup schema version: 2", failure?.message)
-        assertEquals(listOf(2), seenMeta.map { it.schemaVersion })
-        assertEquals("future", seenMeta.single().appVersion)
-        assertTrue(events.isEmpty())
+        val store = FakePlayEventStore()
+        val result = importDocument(legacy, store)
+        assertEquals(1, result.inserted)
+        assertEquals(0, result.skipped)
+        assertEquals(BackupMetaDto(), result.meta)
     }
 
     @Test
-    fun validateMetaRejectsUnsupportedVersionAfterEarlierPlayEventsWhenMetaIsLast() = runTest {
-        val handWritten = """
-            {
-              "playEvents": [
-                {"eventUuid": "before-meta"}
-              ],
-              "meta": {"schemaVersion": 2}
-            }
-        """.trimIndent()
-        val eventUuids = mutableListOf<String>()
-        var failure: Throwable? = null
-        try {
-            readBackupDocument(
-                reader = StringReader(handWritten),
-                json = json,
-                onPlayEvent = { dto -> eventUuids.add(dto.eventUuid) },
-                validateMeta = { meta ->
-                    require(meta.schemaVersion in 1..BACKUP_SCHEMA_VERSION) {
-                        "Unsupported backup schema version: ${meta.schemaVersion}"
-                    }
-                }
-            )
-        } catch (e: Exception) {
-            failure = e
+    fun documentWithoutMembersIsRejected() {
+        for (document in listOf("{}", "  {  }  ", "\n{\n}\n")) {
+            val failure = readFailure(document)
+            assertNotNull("An empty document must not restore: $document", failure)
+            assertTrue(failure is IOException)
+            assertEquals("Backup document has no members", failure?.message)
         }
-
-        assertTrue(failure is IllegalArgumentException)
-        // Events streamed before meta was seen have already reached onPlayEvent. The importer
-        // runs reading and accumulator inserts in one write transaction, so validation throwing
-        // here rolls those earlier inserts back.
-        assertEquals(listOf("before-meta"), eventUuids)
     }
 
     @Test
-    fun malformedJsonInsidePlayEventsThrowsAfterEarlierEventsWereStreamed() = runTest {
+    fun documentWithOnlyUnknownMembersIsAccepted() = runTest {
+        val imported = readBackupDocument(stream("""{"unknown":1}"""), json)
+        assertEquals(BackupMetaDto(), imported.meta)
+    }
+
+    @Test
+    fun trailingDataAfterTheDocumentIsRejected() {
+        val failure = readFailure("""{"meta":{}} {"meta":{}}""")
+        assertNotNull("Trailing data must be rejected", failure)
+    }
+
+    @Test
+    fun truncatedDocumentIsRejected() {
+        assertNotNull(readFailure("""{"meta":{}"""))
+        assertNotNull(readFailure("""{"playEvents":[{"eventUuid":"a"}"""))
+        assertNotNull(readFailure("""{"playlists":[{"playlistUuid":"a"}"""))
+    }
+
+    @Test
+    fun mismatchedBracketIsRejected() {
+        assertNotNull(readFailure("""{"meta":{}}]"""))
+        assertNotNull(readFailure("""{"playlists":[{"playlistUuid":"a"}}"""))
+    }
+
+    @Test
+    fun malformedPlayEventIsRejected() {
         val handWritten = """
             {
               "meta": {"schemaVersion": 1},
@@ -350,44 +304,130 @@ class BackupRepositoryImplTest {
             }
         """.trimIndent()
 
-        val store = FakePlayEventStore()
-        val accumulator = PlayEventImportAccumulator(
-            batchSize = 1,
-            entityFor = { dto -> dto.toEntity() },
-            insertBatch = { events -> store.insertAll(events) }
-        )
-        var failure: Throwable? = null
-        try {
-            readBackupDocument(
-                reader = StringReader(handWritten),
-                json = json,
-                onPlayEvent = { dto -> accumulator.add(dto) }
-            )
-        } catch (e: Exception) {
-            failure = e
-        }
-
-        assertNotNull("Malformed playEvents must fail", failure)
-        // The first event was streamed and already flushed to the store. The real importer wraps
-        // reading and accumulator flushing in one database.withWriteTransaction, so a failure
-        // like this rolls that partial batch back instead of committing it.
-        assertEquals(setOf("first"), store.byUuid.keys)
-        assertEquals(listOf(1), store.batchSizes)
+        assertNotNull("Malformed playEvents must fail", readFailure(handWritten))
     }
 
-    private suspend fun importDocument(document: String, store: FakePlayEventStore): ImportCounts {
+    @Test
+    fun overCapPlayEventCountIsRejected() {
+        val document = json.encodeToString(
+            BackupFileDto.serializer(),
+            BackupFileDto(playEvents = (0 until 3).map { event(uuid = "event-$it") })
+        )
+        val failure = readFailure(document, maxPlayEvents = 2)
+        assertTrue(failure is IOException)
+        assertEquals("Backup exceeds the supported maximum of 2 play events", failure?.message)
+    }
+
+    @Test
+    fun overCapPlaylistCountIsRejected() {
+        val playlists = (0 until 10_001).map { BackupPlaylistDto(playlistUuid = "playlist-$it") }
+        val document = """{"playlists":${
+            json.encodeToString(ListSerializer(BackupPlaylistDto.serializer()), playlists)
+        }}"""
+
+        val failure = readFailure(document)
+        assertTrue(failure is IOException)
+        assertEquals(
+            "Backup playlists exceed the supported maximum of 10000",
+            failure?.message
+        )
+    }
+
+    @Test
+    fun overCapPlaylistEntryCountIsRejected() {
+        val entries = (0 until 100_001).map { BackupPlaylistEntryDto(position = it) }
+        val playlist = BackupPlaylistDto(playlistUuid = "playlist-1", entries = entries)
+        val document = """{"playlists":${
+            json.encodeToString(ListSerializer(BackupPlaylistDto.serializer()), listOf(playlist))
+        }}"""
+
+        val failure = readFailure(document)
+        assertTrue(failure is IOException)
+        assertEquals(
+            "Backup playlist entries exceed the supported maximum of 100000",
+            failure?.message
+        )
+    }
+
+    @Test
+    fun overCapPlayEventValueIsRejected() {
+        val oversized = "x".repeat((1 shl 20) + 1)
+        val document = """{"playEvents":[{"eventUuid":"a","titleSnapshot":"$oversized"}]}"""
+
+        val failure = readFailure(document)
+        assertTrue(failure is IOException)
+        assertEquals("Backup value exceeds the supported maximum size", failure?.message)
+    }
+
+    @Test
+    fun validateMetaRejectsUnsupportedSchemaVersion() {
+        val handWritten = """
+            {
+              "meta": {"schemaVersion": 2, "appVersion": "future"},
+              "playEvents": [{"eventUuid": "should-not-be-imported"}]
+            }
+        """.trimIndent()
+
+        val failure = runCatching {
+            readBackupDocument(
+                stream = stream(handWritten),
+                json = json,
+                validateMeta = { meta ->
+                    require(meta.schemaVersion in 1..BACKUP_SCHEMA_VERSION) {
+                        "Unsupported backup schema version: ${meta.schemaVersion}"
+                    }
+                }
+            )
+        }.exceptionOrNull()
+
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals("Unsupported backup schema version: 2", failure?.message)
+    }
+
+    @Test
+    fun validateMetaRejectsUnsupportedFormat() {
+        val handWritten = """{"meta": {"format": "some-other-app.json", "schemaVersion": 1}}"""
+
+        val failure = runCatching {
+            readBackupDocument(
+                stream = stream(handWritten),
+                json = json,
+                validateMeta = { meta ->
+                    require(meta.format == BACKUP_FORMAT) {
+                        "Unsupported backup format: ${meta.format}"
+                    }
+                }
+            )
+        }.exceptionOrNull()
+
+        assertTrue(failure is IllegalArgumentException)
+        assertEquals("Unsupported backup format: some-other-app.json", failure?.message)
+    }
+
+    private fun stream(document: String): InputStream =
+        ByteArrayInputStream(document.toByteArray(Charsets.UTF_8))
+
+    private fun readFailure(
+        document: String,
+        maxPlayEvents: Int = MAX_IMPORT_PLAY_EVENTS
+    ): Throwable? = runCatching {
+        readBackupDocument(stream(document), json, maxPlayEvents = maxPlayEvents)
+    }.exceptionOrNull()
+
+    private suspend fun importDocument(
+        document: String,
+        store: FakePlayEventStore,
+        maxPlayEvents: Int = MAX_IMPORT_PLAY_EVENTS
+    ): ImportCounts {
+        val backup = readBackupDocument(stream(document), json, maxPlayEvents = maxPlayEvents)
         val accumulator = PlayEventImportAccumulator(
             batchSize = 500,
             entityFor = { dto -> dto.toEntity() },
             insertBatch = { events -> store.insertAll(events) }
         )
-        val imported = readBackupDocument(
-            reader = StringReader(document),
-            json = json,
-            onPlayEvent = { dto -> accumulator.add(dto) }
-        )
+        for (event in backup.playEvents) accumulator.add(event)
         val (inserted, skipped) = accumulator.finish()
-        return ImportCounts(inserted = inserted, skipped = skipped, meta = imported.meta)
+        return ImportCounts(inserted = inserted, skipped = skipped, meta = backup.meta)
     }
 
     private fun BackupPlayEventDto.toEntity(): PlayEventEntity = PlayEventEntity(

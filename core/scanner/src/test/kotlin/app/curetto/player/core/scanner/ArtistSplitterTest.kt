@@ -11,7 +11,14 @@ class ArtistSplitterTest {
         assertEquals(listOf("A", "B"), ArtistSplitter.split("A; B"))
         assertEquals(listOf("A", "B"), ArtistSplitter.split("A；B"))
         assertEquals(listOf("A", "B"), ArtistSplitter.split("A / B"))
-        assertEquals(listOf("A", "B"), ArtistSplitter.split("A/B"))
+    }
+
+    @Test
+    fun protectsUnspacedSlashInsideNames() {
+        assertEquals(listOf("AC/DC"), ArtistSplitter.split("AC/DC"))
+        assertEquals(listOf("K/DA"), ArtistSplitter.split("K/DA"))
+        assertEquals(listOf("22/7"), ArtistSplitter.split("22/7"))
+        assertEquals(listOf("A", "B"), ArtistSplitter.split("A / B"))
     }
 
     @Test

@@ -194,7 +194,8 @@ class LibraryRepositoryImpl @Inject constructor(
     override suspend fun getPlayableVisibleTracks(query: String): List<TrackSummary> {
         val escapedQuery = escapeLikeQuery(query.trim())
         val sort = trackSortPreference.first()
-        return withContext(Dispatchers.IO) {
+        // The DAO call dispatches itself; the projection mapping below is CPU bound.
+        return withContext(Dispatchers.Default) {
             trackDao.getVisibleTracksFiltered(
                 escapedQuery = escapedQuery,
                 sortField = sort.field.name,
@@ -211,7 +212,8 @@ class LibraryRepositoryImpl @Inject constructor(
     ): TrackLocateResult? {
         val escapedQuery = escapeLikeQuery(query.trim())
         val sort = trackSortPreference.first()
-        return withContext(Dispatchers.IO) {
+        // The DAO call dispatches itself; the section walk below is CPU bound.
+        return withContext(Dispatchers.Default) {
             val rows = trackDao.getVisibleSectionRows(
                 escapedQuery = escapedQuery,
                 sortField = sortField.name,
@@ -263,7 +265,7 @@ class LibraryRepositoryImpl @Inject constructor(
             return emptyMap()
         }
         val escapedQuery = escapeLikeQuery(query.trim())
-        return withContext(Dispatchers.IO) {
+        return withContext(Dispatchers.Default) {
             val rows = trackDao.getVisibleSectionRows(
                 escapedQuery = escapedQuery,
                 sortField = sort.field.name,
@@ -472,6 +474,8 @@ class LibraryRepositoryImpl @Inject constructor(
         return if (!locales.isEmpty && locales[0] != null) locales[0] else Locale.getDefault()
     }
 
+    // The DAO call dispatches itself, but resolving lyrics reads an external file through the
+    // content resolver, so these two stay on the IO dispatcher.
     override suspend fun getTrackDetail(fileId: Long): TrackDetail? = withContext(Dispatchers.IO) {
         trackDao.getEntity(fileId)?.toDetail()?.let { detail ->
             val resolved = LyricsResolver.resolve(
@@ -498,107 +502,101 @@ class LibraryRepositoryImpl @Inject constructor(
         ).lines
     }
 
-    override suspend fun createPlaylist(name: String): Long = withContext(Dispatchers.IO) {
+    override suspend fun createPlaylist(name: String): Long {
         val cleanedName = name.trim().ifEmpty {
             ContextCompat.getContextForLanguage(context)
                 .getString(R.string.default_playlist_name)
         }
-        playlistDao.insertPlaylist(
+        val playlistUuid = UUID.randomUUID().toString()
+        val insertedId = playlistDao.insertPlaylist(
             PlaylistEntity(
-                playlistUuid = UUID.randomUUID().toString(),
+                playlistUuid = playlistUuid,
                 name = cleanedName,
                 updatedAtMs = System.currentTimeMillis()
             )
         )
+        // The insert is IGNORE on the unique uuid, so a lost race returns -1 instead of an id.
+        if (insertedId > 0L) return insertedId
+        return playlistDao.findByUuid(playlistUuid)?.id ?: insertedId
     }
 
     override suspend fun renamePlaylist(playlistId: Long, newName: String) {
         val cleanedName = newName.trim()
         if (cleanedName.isEmpty()) return
-        withContext(Dispatchers.IO) {
-            val playlist = playlistDao.getPlaylist(playlistId) ?: return@withContext
-            playlistDao.updatePlaylist(
-                playlist.copy(name = cleanedName, updatedAtMs = System.currentTimeMillis())
-            )
-        }
+        val playlist = playlistDao.getPlaylist(playlistId) ?: return
+        playlistDao.updatePlaylist(
+            playlist.copy(name = cleanedName, updatedAtMs = System.currentTimeMillis())
+        )
     }
 
     override suspend fun deletePlaylist(playlistId: Long) {
-        withContext(Dispatchers.IO) {
-            database.withWriteTransaction {
-                playlistDao.deleteEntries(playlistId)
-                playlistDao.deletePlaylist(playlistId)
-            }
+        database.withWriteTransaction {
+            playlistDao.deleteEntries(playlistId)
+            playlistDao.deletePlaylist(playlistId)
         }
     }
 
     override suspend fun addTracksToPlaylist(playlistId: Long, tracks: List<TrackSummary>) {
         if (tracks.isEmpty()) return
-        withContext(Dispatchers.IO) {
-            database.withWriteTransaction {
-                val playlist = playlistDao.getPlaylist(playlistId)
-                    ?: return@withWriteTransaction
-                var position = playlistDao.maxPosition(playlistId) + 1
-                val entries = tracks.map { track ->
-                    PlaylistTrackEntity(
-                        playlistId = playlistId,
-                        position = position++,
-                        trackFingerprint = track.trackFingerprint,
-                        semanticKey = track.semanticKey,
-                        titleSnapshot = track.title,
-                        artistSnapshot = track.artists.joinToString(" / ")
-                    )
-                }
-                playlistDao.insertEntries(entries)
-                playlistDao.updatePlaylist(
-                    playlist.copy(updatedAtMs = System.currentTimeMillis())
+        database.withWriteTransaction {
+            val playlist = playlistDao.getPlaylist(playlistId)
+                ?: return@withWriteTransaction
+            var position = playlistDao.maxPosition(playlistId) + 1
+            val entries = tracks.map { track ->
+                PlaylistTrackEntity(
+                    playlistId = playlistId,
+                    position = position++,
+                    trackFingerprint = track.trackFingerprint,
+                    semanticKey = track.semanticKey,
+                    titleSnapshot = track.title,
+                    artistSnapshot = track.artists.joinToString(" / ")
                 )
             }
+            playlistDao.insertEntries(entries)
+            playlistDao.updatePlaylist(
+                playlist.copy(updatedAtMs = System.currentTimeMillis())
+            )
         }
     }
 
     override suspend fun removeTrackFromPlaylist(playlistId: Long, position: Int) {
-        withContext(Dispatchers.IO) {
-            database.withWriteTransaction {
-                val playlist = playlistDao.getPlaylist(playlistId)
-                    ?: return@withWriteTransaction
-                val entries = playlistDao.getEntries(playlistId)
-                val remaining = entries.filter { it.position != position }
-                if (remaining.size == entries.size) return@withWriteTransaction
-                val renumbered = remaining.mapIndexed { index, entry ->
-                    entry.copy(position = index)
-                }
-                playlistDao.deleteEntries(playlistId)
-                playlistDao.insertEntries(renumbered)
-                playlistDao.updatePlaylist(
-                    playlist.copy(updatedAtMs = System.currentTimeMillis())
-                )
+        database.withWriteTransaction {
+            val playlist = playlistDao.getPlaylist(playlistId)
+                ?: return@withWriteTransaction
+            val entries = playlistDao.getEntries(playlistId)
+            val remaining = entries.filter { it.position != position }
+            if (remaining.size == entries.size) return@withWriteTransaction
+            val renumbered = remaining.mapIndexed { index, entry ->
+                entry.copy(position = index)
             }
+            playlistDao.deleteEntries(playlistId)
+            playlistDao.insertEntries(renumbered)
+            playlistDao.updatePlaylist(
+                playlist.copy(updatedAtMs = System.currentTimeMillis())
+            )
         }
     }
 
     override suspend fun reorderPlaylist(playlistId: Long, fromPos: Int, toPos: Int) {
-        withContext(Dispatchers.IO) {
-            database.withWriteTransaction {
-                val playlist = playlistDao.getPlaylist(playlistId)
-                    ?: return@withWriteTransaction
-                val entries = playlistDao.getEntries(playlistId).toMutableList()
-                val fromIndex = entries.indexOfFirst { it.position == fromPos }
-                val toIndex = entries.indexOfFirst { it.position == toPos }
-                if (fromIndex < 0 || toIndex < 0 || fromIndex == toIndex) {
-                    return@withWriteTransaction
-                }
-                val moved = entries.removeAt(fromIndex)
-                entries.add(toIndex, moved)
-                val renumbered = entries.mapIndexed { index, entry ->
-                    entry.copy(position = index)
-                }
-                playlistDao.deleteEntries(playlistId)
-                playlistDao.insertEntries(renumbered)
-                playlistDao.updatePlaylist(
-                    playlist.copy(updatedAtMs = System.currentTimeMillis())
-                )
+        database.withWriteTransaction {
+            val playlist = playlistDao.getPlaylist(playlistId)
+                ?: return@withWriteTransaction
+            val entries = playlistDao.getEntries(playlistId).toMutableList()
+            val fromIndex = entries.indexOfFirst { it.position == fromPos }
+            val toIndex = entries.indexOfFirst { it.position == toPos }
+            if (fromIndex < 0 || toIndex < 0 || fromIndex == toIndex) {
+                return@withWriteTransaction
             }
+            val moved = entries.removeAt(fromIndex)
+            entries.add(toIndex, moved)
+            val renumbered = entries.mapIndexed { index, entry ->
+                entry.copy(position = index)
+            }
+            playlistDao.deleteEntries(playlistId)
+            playlistDao.insertEntries(renumbered)
+            playlistDao.updatePlaylist(
+                playlist.copy(updatedAtMs = System.currentTimeMillis())
+            )
         }
     }
 
@@ -611,7 +609,8 @@ class LibraryRepositoryImpl @Inject constructor(
     private fun readExternalLyricsBytes(uriString: String): ByteArray? = try {
         val uri = Uri.parse(uriString)
         context.contentResolver.openInputStream(uri)?.use { input ->
-            input.readBytes()
+            val bytes = ByteStreams.readUpTo(input, LrcParser.MAX_LRC_BYTES + 1)
+            bytes.takeIf { it.size <= LrcParser.MAX_LRC_BYTES }
         }
     } catch (e: IOException) {
         null

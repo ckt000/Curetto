@@ -16,6 +16,9 @@ object WavTagReader {
     private const val MAX_FMT_BYTES = 64
     private const val MAX_LIST_BYTES = 1024 * 1024
     private const val MAX_ID3_CHUNK_BYTES = 8 * 1024 * 1024
+    private const val MAX_PLAUSIBLE_SAMPLE_RATE = 768_000
+    private const val MAX_PLAUSIBLE_CHANNELS = 64
+    private const val MAX_PLAUSIBLE_BITS_PER_SAMPLE = 64
 
     fun read(bytes: ByteArray): AudioTags? = read(ByteArrayInputStream(bytes), bytes.size.toLong())
 
@@ -115,18 +118,41 @@ object WavTagReader {
             fileLength > dataOffset -> minOf(dataSize, fileLength - dataOffset)
             else -> dataSize
         }
+        // Header values outside these bounds cannot describe real PCM; deriving a duration or
+        // bit rate from them only produces overflowed garbage.
+        val plausibleFmt = sampleRate in 1..MAX_PLAUSIBLE_SAMPLE_RATE &&
+            channels in 1..MAX_PLAUSIBLE_CHANNELS &&
+            bitsPerSample in 1..MAX_PLAUSIBLE_BITS_PER_SAMPLE
         val durationMs = when {
-            byteRate > 0 && effectiveDataSize > 0L -> effectiveDataSize * 1000L / byteRate
-            sampleRate > 0 && channels > 0 && bitsPerSample > 0 && effectiveDataSize > 0L ->
-                effectiveDataSize * 8000L / (sampleRate.toLong() * channels * bitsPerSample)
+            byteRate > 0 && effectiveDataSize > 0L -> runCatching {
+                Math.multiplyExact(effectiveDataSize, 1000L) / byteRate
+            }.getOrDefault(0L)
+            plausibleFmt && effectiveDataSize > 0L -> {
+                val bitsPerSecond = runCatching {
+                    Math.multiplyExact(
+                        Math.multiplyExact(sampleRate.toLong(), channels.toLong()),
+                        bitsPerSample.toLong()
+                    )
+                }.getOrNull()
+                if (bitsPerSecond != null && bitsPerSecond > 0L) {
+                    runCatching {
+                        Math.multiplyExact(effectiveDataSize, 8000L) / bitsPerSecond
+                    }.getOrDefault(0L)
+                } else {
+                    0L
+                }
+            }
             else -> 0L
         }
-        val resolvedByteRate = if (byteRate >
-            0
-        ) {
-            byteRate
-        } else {
-            sampleRate * channels * (bitsPerSample / 8)
+        val resolvedByteRate: Long = when {
+            byteRate > 0 -> byteRate.toLong()
+            plausibleFmt -> runCatching {
+                Math.multiplyExact(
+                    Math.multiplyExact(sampleRate.toLong(), channels.toLong()),
+                    (bitsPerSample / 8).toLong()
+                )
+            }.getOrDefault(0L)
+            else -> 0L
         }
         val title = id3Tags?.title?.takeIf { it.isNotBlank() } ?: listTitle
         val album = id3Tags?.album?.takeIf { it.isNotBlank() } ?: listAlbum
@@ -149,7 +175,7 @@ object WavTagReader {
             durationMs = durationMs,
             sampleRate = sampleRate,
             bitDepth = bitsPerSample,
-            bitRate = resolvedByteRate * 8,
+            bitRate = (resolvedByteRate * 8L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
             format = "WAV",
             audioStartOffset = if (dataOffset >= 0L) dataOffset else 0L,
             audioEndOffset = if (dataOffset >= 0L) dataOffset + effectiveDataSize else null

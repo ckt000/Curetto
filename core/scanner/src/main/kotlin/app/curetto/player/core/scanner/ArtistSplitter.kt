@@ -6,8 +6,9 @@ import java.util.Locale
  * Bracket-depth aware artist credit splitter for Japanese libraries.
  *
  * Only separators at nesting depth 0 are split points, so bracketed member lists such as
- * `QU4RTZ (相良茉優、鬼頭明里)` stay intact. Known group names (22/7, Aqours, 虹ヶ咲, ...) and
- * numeric fractions are protected from slash and middle-dot splitting.
+ * `QU4RTZ (相良茉優、鬼頭明里)` stay intact. Known group names (22/7, Aqours, 虹ヶ咲, ...),
+ * numeric fractions and unspaced slashes between alphanumeric names (`AC/DC`, `K/DA`) are
+ * protected from splitting.
  */
 object ArtistSplitter {
     private const val OPEN_BRACKETS = "([{（［｛【「『〈《"
@@ -79,8 +80,28 @@ object ArtistSplitter {
             ) {
                 return true
             }
+            if (isUnspacedAlphanumericJoin(text, index, left, right)) {
+                return true
+            }
         }
         return left in PROTECTED_GROUP_NAMES || right in PROTECTED_GROUP_NAMES
+    }
+
+    /**
+     * Keeps names that carry a slash inside the name itself (`AC/DC`, `K/DA`): both neighbours
+     * are alphanumeric and the separator has no whitespace around it.
+     */
+    private fun isUnspacedAlphanumericJoin(
+        text: String,
+        index: Int,
+        left: String,
+        right: String
+    ): Boolean {
+        if (left.isEmpty() || right.isEmpty()) return false
+        if (!left.all { it.isLetterOrDigit() } || !right.all { it.isLetterOrDigit() }) return false
+        val before = text.getOrNull(index - 1) ?: return false
+        val after = text.getOrNull(index + 1) ?: return false
+        return !before.isWhitespace() && !after.isWhitespace()
     }
 
     private fun leftToken(text: String, index: Int): String {

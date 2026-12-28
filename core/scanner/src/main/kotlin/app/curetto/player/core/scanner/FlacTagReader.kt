@@ -51,7 +51,10 @@ object FlacTagReader {
             offset += 4L
             when (blockType) {
                 BLOCK_STREAMINFO -> {
-                    val data = ByteStreams.readUpTo(input, length)
+                    val data = ByteStreams.readUpTo(
+                        input,
+                        ByteStreams.clampToRemaining(length, fileLength, offset)
+                    )
                     if (data.size < STREAMINFO_LENGTH) return null
                     val packed = ByteOps.readLongBE(data, 10)
                     sampleRate = ((packed ushr 44) and 0xFFFFF).toInt()
@@ -64,7 +67,10 @@ object FlacTagReader {
                     if (length > MAX_VORBIS_COMMENT_BYTES) {
                         ByteStreams.skipFully(input, length.toLong())
                     } else {
-                        val data = ByteStreams.readUpTo(input, length)
+                        val data = ByteStreams.readUpTo(
+                            input,
+                            ByteStreams.clampToRemaining(length, fileLength, offset)
+                        )
                         parseVorbisComment(data, fields)
                     }
                     offset += length
@@ -86,7 +92,14 @@ object FlacTagReader {
             0L
         }
         val bitRate = if (durationMs > 0L && fileLength > 0L) {
-            (fileLength * 8L * 1000L / durationMs).toInt()
+            val totalBits = runCatching {
+                Math.multiplyExact(Math.multiplyExact(fileLength, 8L), 1000L)
+            }.getOrNull()
+            if (totalBits == null) {
+                0
+            } else {
+                (totalBits / durationMs).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+            }
         } else {
             0
         }

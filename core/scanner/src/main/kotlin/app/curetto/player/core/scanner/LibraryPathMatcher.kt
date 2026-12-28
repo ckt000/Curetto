@@ -34,6 +34,14 @@ object LibraryPathMatcher {
         }
     }
 
+    /**
+     * True when at least one entry normalizes to a directory prefix, that is when a MediaStore
+     * query built from [whitelistPaths] can return anything at all. Callers use it to refuse a
+     * scan that would otherwise reconcile the library against an empty result set.
+     */
+    fun hasUsableDirectoryPrefix(whitelistPaths: List<String>): Boolean =
+        whitelistPaths.any { normalizeDirectoryPrefix(it) != null }
+
     fun likePattern(prefix: String): String {
         val escaped = buildString {
             for (char in prefix) {
