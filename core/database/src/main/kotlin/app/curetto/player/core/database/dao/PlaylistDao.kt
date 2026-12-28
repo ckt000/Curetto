@@ -5,6 +5,7 @@ import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
 import androidx.room3.Update
+import androidx.room3.Upsert
 import app.curetto.player.core.database.entity.PlaylistEntity
 import app.curetto.player.core.database.entity.PlaylistTrackEntity
 import kotlinx.coroutines.flow.Flow
@@ -23,7 +24,7 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlists WHERE playlistUuid = :uuid LIMIT 1")
     suspend fun findByUuid(uuid: String): PlaylistEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertPlaylist(playlist: PlaylistEntity): Long
 
     @Update
@@ -48,10 +49,16 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlist_tracks")
     suspend fun getAllEntries(): List<PlaylistTrackEntity>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    /**
+     * Upserts on the `(playlistId, position)` primary key instead of replacing: `REPLACE` resolves
+     * a conflict by deleting the row before inserting, and SQLite runs foreign key actions on rows
+     * deleted that way, so an entry insert would silently drop any future table that depends on
+     * `playlist_tracks`. `@Upsert` updates the conflicting row in place and never deletes.
+     */
+    @Upsert
     suspend fun insertEntry(entry: PlaylistTrackEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertEntries(entries: List<PlaylistTrackEntity>)
 
     @Query("DELETE FROM playlist_tracks WHERE playlistId = :playlistId")

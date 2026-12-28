@@ -20,6 +20,10 @@ private const val TRACK_SUMMARY_COLUMNS =
         "trackNumber, discNumber, durationMs, format, sampleRate, bitRate, bitDepth, " +
         "hasArtwork, isHiRes, dateAddedMs, isExcluded, isForceIncluded"
 
+private const val TRACK_BRIDGE_COLUMNS =
+    "trackFingerprint, semanticKey, title, artists, albumName, sortKey, fileName, " +
+        "artistSortKey, isExcluded"
+
 private const val VISIBLE_TRACK_FILTER = "(isExcluded = 0 OR isForceIncluded = 1)"
 
 private const val TRACK_SEARCH_FILTER =
@@ -168,6 +172,20 @@ data class TrackFilterRow(
     val isForceIncluded: Boolean
 )
 
+/** Minimal row served over the sort-key bridge IPC surface; never selects embeddedLyrics. */
+@ColumnTypeConverters(StringListConverter::class)
+data class TrackSortKeyBridgeRow(
+    val trackFingerprint: String,
+    val semanticKey: String,
+    val title: String,
+    val artists: List<String>,
+    val albumName: String,
+    val sortKey: String?,
+    val fileName: String,
+    val artistSortKey: String?,
+    val isExcluded: Boolean
+)
+
 @Dao
 @DaoReturnTypeConverters(PagingSourceDaoReturnTypeConverter::class)
 interface TrackDao {
@@ -213,45 +231,46 @@ interface TrackDao {
     suspend fun countMissingVisibleSortKeys(): Int
 
     @Query(
-        "SELECT * FROM tracks " +
+        "SELECT " + TRACK_BRIDGE_COLUMNS + " FROM tracks " +
             "WHERE needsSortKey = 1 OR sortKey IS NULL OR sortKey = '' " +
             "ORDER BY title COLLATE NOCASE, fileId LIMIT :limit OFFSET :offset"
     )
-    suspend fun getMissingSortKeyTracks(limit: Int, offset: Int): List<TrackEntity>
+    suspend fun getMissingSortKeyTracks(limit: Int, offset: Int): List<TrackSortKeyBridgeRow>
 
     @Query(
-        "SELECT * FROM tracks WHERE (isExcluded = 0 OR isForceIncluded = 1) " +
-            "AND (needsSortKey = 1 OR sortKey IS NULL OR sortKey = '') " +
+        "SELECT " + TRACK_BRIDGE_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
+            " AND (needsSortKey = 1 OR sortKey IS NULL OR sortKey = '') " +
             "ORDER BY title COLLATE NOCASE, fileId LIMIT :limit OFFSET :offset"
     )
-    suspend fun getMissingVisibleSortKeyTracks(limit: Int, offset: Int): List<TrackEntity>
+    suspend fun getMissingVisibleSortKeyTracks(limit: Int, offset: Int): List<TrackSortKeyBridgeRow>
 
     @Query("SELECT COUNT(*) FROM tracks")
     suspend fun countAllTracks(): Int
 
     @Query(
-        "SELECT * FROM tracks ORDER BY title COLLATE NOCASE, fileId LIMIT :limit OFFSET :offset"
+        "SELECT " + TRACK_BRIDGE_COLUMNS + " FROM tracks " +
+            "ORDER BY title COLLATE NOCASE, fileId LIMIT :limit OFFSET :offset"
     )
-    suspend fun getAllTracksPaged(limit: Int, offset: Int): List<TrackEntity>
+    suspend fun getAllTracksPaged(limit: Int, offset: Int): List<TrackSortKeyBridgeRow>
 
     @Query("SELECT COUNT(*) FROM tracks WHERE " + VISIBLE_TRACK_FILTER)
     suspend fun countVisibleTracks(): Int
 
     @Query(
-        "SELECT * FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
+        "SELECT " + TRACK_BRIDGE_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
             " ORDER BY title COLLATE NOCASE, fileId LIMIT :limit OFFSET :offset"
     )
-    suspend fun getVisibleTracksPaged(limit: Int, offset: Int): List<TrackEntity>
+    suspend fun getVisibleTracksPaged(limit: Int, offset: Int): List<TrackSortKeyBridgeRow>
 
     @Query(
-        "SELECT * FROM tracks WHERE (isExcluded = 0 OR isForceIncluded = 1) " +
-            "AND (title COLLATE NOCASE LIKE '%' || :query || '%' ESCAPE '\\' " +
+        "SELECT " + TRACK_BRIDGE_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
+            " AND (title COLLATE NOCASE LIKE '%' || :query || '%' ESCAPE '\\' " +
             "OR albumName COLLATE NOCASE LIKE '%' || :query || '%' ESCAPE '\\' " +
             "OR fileName COLLATE NOCASE LIKE '%' || :query || '%' ESCAPE '\\' " +
             "OR artists COLLATE NOCASE LIKE '%' || :query || '%' ESCAPE '\\') " +
             "ORDER BY title COLLATE NOCASE LIMIT :limit"
     )
-    suspend fun searchTracks(query: String, limit: Int): List<TrackEntity>
+    suspend fun searchTracks(query: String, limit: Int): List<TrackSortKeyBridgeRow>
 
     @Upsert
     suspend fun upsert(entity: TrackEntity)

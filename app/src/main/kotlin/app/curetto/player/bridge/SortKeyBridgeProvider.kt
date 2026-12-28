@@ -10,8 +10,8 @@ import app.curetto.player.BuildConfig
 import app.curetto.player.addon.AddonSignatureVerifier
 import app.curetto.player.core.database.dao.PlayEventDao
 import app.curetto.player.core.database.dao.TrackDao
+import app.curetto.player.core.database.dao.TrackSortKeyBridgeRow
 import app.curetto.player.core.database.dao.TrackSortKeyDao
-import app.curetto.player.core.database.entity.TrackEntity
 import app.curetto.player.core.database.entity.TrackSortKeyEntity
 import app.curetto.player.core.database.toRecord
 import app.curetto.player.core.database.toSummary
@@ -28,9 +28,13 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeParseException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -49,8 +53,14 @@ import kotlinx.serialization.json.put
  * Hilt entry points are resolved lazily inside [call] on purpose: a ContentProvider's
  * `onCreate()` runs before `Application.onCreate()`, so Hilt's SingletonComponent is not ready
  * yet at that point.
+ *
+ * `call()` must answer synchronously, so the Binder thread only validates the caller and then
+ * parks on a latch. Every suspending query and write runs on [workScope]; the deadline bounds how
+ * long the caller waits, never how long the database work may run.
  */
 class SortKeyBridgeProvider : ContentProvider() {
+    private val workScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate(): Boolean = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
@@ -105,10 +115,42 @@ class SortKeyBridgeProvider : ContentProvider() {
         }
     }
 
-    private fun <T> runBounded(timeoutMs: Long, fallback: () -> T, block: suspend () -> T): T =
-        runBlocking(Dispatchers.IO) {
-            withTimeoutOrNull(timeoutMs) { block() } ?: fallback()
+    private fun <T : Any> runBounded(
+        timeoutMs: Long,
+        fallback: () -> T,
+        block: suspend () -> T
+    ): T {
+        val outcome = AtomicReference<BoundedOutcome<T>?>(null)
+        val finished = CountDownLatch(1)
+        workScope.launch {
+            try {
+                outcome.set(BoundedOutcome(value = block()))
+            } catch (error: Throwable) {
+                // Captured rather than rethrown: an unhandled exception would reach the scope's
+                // default handler. The caller rethrows it on the Binder thread instead.
+                outcome.set(BoundedOutcome(error = error))
+            } finally {
+                finished.countDown()
+            }
         }
+        val completed = try {
+            finished.await(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return fallback()
+        }
+        if (!completed) {
+            // The caller gives up, but the query or write keeps running to completion instead of
+            // being cancelled half-way through a transaction.
+            return fallback()
+        }
+        val result = outcome.get() ?: return fallback()
+        val error = result.error
+        if (error != null) throw error
+        return result.value ?: fallback()
+    }
+
+    private class BoundedOutcome<T : Any>(val value: T? = null, val error: Throwable? = null)
 
     private suspend fun getMissingSortKeys(entryPoint: BridgeEntryPoint, extras: Bundle?): String {
         val requestedLimit = extras?.getInt(EXTRA_LIMIT, DEFAULT_LIMIT) ?: DEFAULT_LIMIT
@@ -365,7 +407,7 @@ class SortKeyBridgeProvider : ContentProvider() {
         put("error", message)
     }.toString()
 
-    private fun trackItemJson(track: TrackEntity): JsonObject = buildJsonObject {
+    private fun trackItemJson(track: TrackSortKeyBridgeRow): JsonObject = buildJsonObject {
         put("trackFingerprint", track.trackFingerprint)
         put("semanticKey", track.semanticKey)
         put("title", track.title)

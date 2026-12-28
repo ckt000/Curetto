@@ -9,6 +9,9 @@ import app.curetto.player.core.model.JapaneseSortText
 
 data class TrackSortKeySyncResult(val updatedCount: Int, val notFoundCount: Int)
 
+/** Keeps each bulk `IN (:fingerprints)` lookup well inside SQLite's bound-variable limit. */
+private const val LOOKUP_CHUNK_SIZE = 500
+
 @Dao
 abstract class TrackSortKeyDao {
     @Query("SELECT * FROM track_sort_keys")
@@ -16,6 +19,9 @@ abstract class TrackSortKeyDao {
 
     @Query("SELECT * FROM track_sort_keys WHERE trackFingerprint = :fingerprint LIMIT 1")
     abstract suspend fun findByFingerprint(fingerprint: String): TrackSortKeyEntity?
+
+    @Query("SELECT * FROM track_sort_keys WHERE trackFingerprint IN (:fingerprints)")
+    abstract suspend fun findByFingerprints(fingerprints: List<String>): List<TrackSortKeyEntity>
 
     @Query("SELECT * FROM track_sort_keys WHERE semanticKey = :semanticKey LIMIT 1")
     abstract suspend fun findBySemanticKey(semanticKey: String): TrackSortKeyEntity?
@@ -56,14 +62,22 @@ abstract class TrackSortKeyDao {
     /**
      * Persists the sort keys and applies them to the current tracks in one transaction.
      * Rows are matched by fingerprint first and by semanticKey when the fingerprint misses.
+     *
+     * Existing rows are read in bulk and an entry never overwrites a row that is newer than it,
+     * so restoring an older backup cannot revert a key written later by the AI/manual path; such
+     * an entry leaves both `track_sort_keys` and `tracks` untouched. Entries that carry no usable
+     * key are counted as not found.
      */
     @Transaction
     open suspend fun upsertAndSyncTracks(
         entries: List<TrackSortKeyEntity>
     ): TrackSortKeySyncResult {
+        if (entries.isEmpty()) return TrackSortKeySyncResult(0, 0)
+        val now = System.currentTimeMillis()
+        val stored = loadByFingerprints(entries)
+        val toUpsert = ArrayList<TrackSortKeyEntity>(entries.size)
         var updatedCount = 0
         var notFoundCount = 0
-        val now = System.currentTimeMillis()
         for (entry in entries) {
             if (entry.trackFingerprint.isBlank()) {
                 notFoundCount++
@@ -71,30 +85,29 @@ abstract class TrackSortKeyDao {
             }
             val titleKey = JapaneseSortText.normalizeReadingKey(entry.titleSortKey)
             val artistKey = JapaneseSortText.normalizeReadingKey(entry.artistSortKey)
-            val semanticKey = entry.semanticKey.trim()
             if (titleKey == null && artistKey == null) {
                 notFoundCount++
                 continue
             }
-            val existing = findByFingerprint(entry.trackFingerprint)
-            val mergedSemanticKey = semanticKey.ifEmpty { existing?.semanticKey.orEmpty() }
-            val mergedTitleKey = titleKey ?: existing?.titleSortKey
-            val mergedArtistKey = artistKey ?: existing?.artistSortKey
-            val stored = entry.copy(
-                semanticKey = mergedSemanticKey,
-                titleSortKey = mergedTitleKey,
-                artistSortKey = mergedArtistKey,
-                updatedAtMs = if (entry.updatedAtMs > 0L) entry.updatedAtMs else now
+            val existing = stored[entry.trackFingerprint]
+            val incomingUpdatedAtMs = entry.updatedAtMs.coerceAtLeast(0L)
+            if (existing != null && existing.updatedAtMs > incomingUpdatedAtMs) continue
+            val merged = entry.copy(
+                semanticKey = entry.semanticKey.trim().ifEmpty { existing?.semanticKey.orEmpty() },
+                titleSortKey = titleKey ?: existing?.titleSortKey,
+                artistSortKey = artistKey ?: existing?.artistSortKey,
+                updatedAtMs = if (incomingUpdatedAtMs > 0L) incomingUpdatedAtMs else now
             )
-            upsert(stored)
+            stored[merged.trackFingerprint] = merged
+            toUpsert.add(merged)
             var affected = applySortKeyByFingerprint(
-                fingerprint = stored.trackFingerprint,
+                fingerprint = merged.trackFingerprint,
                 titleSortKey = titleKey,
                 artistSortKey = artistKey
             )
-            if (affected == 0 && mergedSemanticKey.isNotEmpty()) {
+            if (affected == 0 && merged.semanticKey.isNotEmpty()) {
                 affected = applySortKeyBySemanticKey(
-                    semanticKey = mergedSemanticKey,
+                    semanticKey = merged.semanticKey,
                     titleSortKey = titleKey,
                     artistSortKey = artistKey
                 )
@@ -105,6 +118,25 @@ abstract class TrackSortKeyDao {
                 notFoundCount++
             }
         }
+        if (toUpsert.isNotEmpty()) upsertAll(toUpsert)
         return TrackSortKeySyncResult(updatedCount, notFoundCount)
+    }
+
+    private suspend fun loadByFingerprints(
+        entries: List<TrackSortKeyEntity>
+    ): MutableMap<String, TrackSortKeyEntity> {
+        val fingerprints = entries.map { it.trackFingerprint }
+            .filter { it.isNotBlank() }
+            .distinct()
+        val result = HashMap<String, TrackSortKeyEntity>(fingerprints.size)
+        var index = 0
+        while (index < fingerprints.size) {
+            val end = minOf(index + LOOKUP_CHUNK_SIZE, fingerprints.size)
+            for (entity in findByFingerprints(fingerprints.subList(index, end))) {
+                result[entity.trackFingerprint] = entity
+            }
+            index = end
+        }
+        return result
     }
 }
