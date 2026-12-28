@@ -1,6 +1,7 @@
 package app.curetto.player.feature.library
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +39,10 @@ import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
+
+// Right-hand slot reserved for the fast index touch target so it never overlaps row actions:
+// 4.dp outer end margin + 48.dp rail touch width (FastIndexBar RAIL_TOUCH_WIDTH).
+private val FAST_INDEX_TOUCH_GUTTER = 52.dp
 
 @Composable
 internal fun SongsTab(
@@ -128,9 +133,19 @@ internal fun SongsTab(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
+        val showFastIndex = sortField == TrackSortField.TITLE ||
+            sortField == TrackSortField.ARTIST
+        val showFastIndexRail = showFastIndex && sectionStarts.isNotEmpty()
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize(),
+            // End-only inset keeps the rail touch strip clear of rows and their trailing
+            // overflow buttons without changing top/bottom spacing or item indices.
+            contentPadding = if (showFastIndexRail) {
+                PaddingValues(end = FAST_INDEX_TOUCH_GUTTER)
+            } else {
+                PaddingValues(end = 0.dp)
+            }
         ) {
             items(
                 count = pagingItems.itemCount,
@@ -170,9 +185,7 @@ internal fun SongsTab(
                 Spacer(modifier = Modifier.height(miniPlayerPadding + 16.dp))
             }
         }
-        val showFastIndex = sortField == TrackSortField.TITLE ||
-            sortField == TrackSortField.ARTIST
-        if (showFastIndex && sectionStarts.isNotEmpty()) {
+        if (showFastIndexRail) {
             DraggableFastIndexBar(
                 sections = sectionStarts.keys.toList(),
                 sectionStarts = sectionStarts,
