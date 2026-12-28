@@ -36,8 +36,8 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -158,7 +158,6 @@ private fun PlaybackScrubber(
             // The wavy indicator publishes its own progress node; clearing it leaves a single
             // slider node that TalkBack and D-pad users can read and move.
             .clearAndSetSemantics {
-                role = Role.Slider
                 contentDescription = scrubberDescription
                 stateDescription = scrubberState
                 progressBarRangeInfo = ProgressBarRangeInfo(
