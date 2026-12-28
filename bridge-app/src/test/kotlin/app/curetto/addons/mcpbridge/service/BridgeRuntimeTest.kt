@@ -74,4 +74,49 @@ class BridgeRuntimeTest {
         BridgeRuntime.onStopped(newGen)
         assertFalse(BridgeRuntime.state.value.isRunning)
     }
+
+    @Test
+    fun stoppedGenerationCannotBeResurrectedByStartActivityCountdownOrError() {
+        val gen = BridgeRuntime.acquireGeneration()
+        val nextGen = BridgeRuntime.acquireGeneration()
+
+        BridgeRuntime.onStarted(
+            generation = gen,
+            port = 42000,
+            remainingMs = 60_000L,
+            idleTimeoutMinutes = 30,
+            nowElapsedMs = 1_000L
+        )
+        assertEquals(30, BridgeRuntime.state.value.idleTimeoutMinutes)
+        assertEquals(45_000L, BridgeRuntime.remainingMsAt(16_000L))
+
+        BridgeRuntime.onActivity(generation = gen, remainingMs = 60_000L, nowElapsedMs = 20_000L)
+        assertEquals(55_000L, BridgeRuntime.remainingMsAt(25_000L))
+
+        BridgeRuntime.onStopped(gen)
+        assertFalse(BridgeRuntime.state.value.isRunning)
+        assertEquals(0L, BridgeRuntime.remainingMsAt(25_000L))
+
+        BridgeRuntime.onStarted(gen, port = 42000, remainingMs = 60_000L)
+        BridgeRuntime.onActivity(gen, remainingMs = 60_000L, nowElapsedMs = 30_000L)
+        BridgeRuntime.onCountdown(gen, remainingMs = 50_000L)
+        BridgeRuntime.onError(gen, message = "late failure")
+
+        assertFalse(BridgeRuntime.state.value.isRunning)
+        assertEquals(0L, BridgeRuntime.state.value.remainingMs)
+        assertNull(BridgeRuntime.state.value.error)
+
+        BridgeRuntime.onStarted(nextGen, port = 42001, remainingMs = 90_000L)
+        assertTrue(BridgeRuntime.state.value.isRunning)
+        assertEquals(42001, BridgeRuntime.state.value.port)
+        BridgeRuntime.onStopped(nextGen)
+    }
+
+    @Test
+    fun stoppedBeforeStartPreventsDelayedStart() {
+        val gen = BridgeRuntime.acquireGeneration()
+        BridgeRuntime.onStopped(gen)
+        BridgeRuntime.onStarted(gen, port = 43000, remainingMs = 60_000L)
+        assertFalse(BridgeRuntime.state.value.isRunning)
+    }
 }

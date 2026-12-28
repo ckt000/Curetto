@@ -14,6 +14,7 @@ import app.curetto.addon.api.EffectTrigger
 import app.curetto.addon.api.FooterLines
 import app.curetto.addon.api.LaunchAddonPermissionActivity
 import app.curetto.addon.api.LogList
+import app.curetto.addon.api.OpenAppDetails
 import app.curetto.addon.api.OpenNotificationSettings
 import app.curetto.addon.api.StatusRow
 import app.curetto.addon.api.TextInputDialog
@@ -162,6 +163,10 @@ class BridgeUiSchemaTest {
             ),
             localNetworkBanner.trigger
         )
+        val localNetworkSettingsButton = elements.filterIsInstance<ActionButton>()
+            .single { it.testTag == "bridge_local_network_settings_button" }
+        assertEquals(EffectTrigger(OpenAppDetails), localNetworkSettingsButton.trigger)
+        assertFalse(localNetworkSettingsButton.primary)
 
         val logList = elements.filterIsInstance<LogList>()
             .single { it.testTag == "bridge_logs_list" }

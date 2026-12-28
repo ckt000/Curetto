@@ -152,7 +152,7 @@ class AddonsControlProvider : ContentProvider() {
     private class DispatchOutcome(val value: Bundle? = null, val error: Throwable? = null)
 
     private companion object {
-        // The handler's own bound is 8 s; wait slightly longer before giving up.
+        // The handler's own bound is 5 s; wait slightly longer before giving up.
         const val CALL_TIMEOUT_MS = 10_000L
         const val WORKER_THREADS = 2
         val worker: ExecutorService = Executors.newFixedThreadPool(WORKER_THREADS) { runnable ->

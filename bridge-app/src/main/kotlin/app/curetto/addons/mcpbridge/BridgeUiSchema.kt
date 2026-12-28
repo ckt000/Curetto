@@ -17,6 +17,7 @@ import app.curetto.addon.api.EffectTrigger
 import app.curetto.addon.api.FooterLines
 import app.curetto.addon.api.LaunchAddonPermissionActivity
 import app.curetto.addon.api.LogList
+import app.curetto.addon.api.OpenAppDetails
 import app.curetto.addon.api.OpenNotificationSettings
 import app.curetto.addon.api.StatusRow
 import app.curetto.addon.api.TextInputDialog
@@ -279,6 +280,14 @@ internal object BridgeUiSchema {
                         )
                     ),
                     testTag = "bridge_local_network_banner"
+                )
+            )
+            add(
+                ActionButton(
+                    label = strings.get(R.string.local_network_settings_action),
+                    trigger = EffectTrigger(OpenAppDetails),
+                    primary = false,
+                    testTag = "bridge_local_network_settings_button"
                 )
             )
         }

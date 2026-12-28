@@ -265,6 +265,12 @@ class McpDispatcherTest {
             ),
             properties.keys
         )
+        val searchTool = tools.first { element ->
+            element.jsonObject["name"]!!.jsonPrimitive.content == "search_tracks"
+        }.jsonObject
+        val searchQuerySchema = searchTool["inputSchema"]!!.jsonObject["properties"]!!
+            .jsonObject["query"]!!.jsonObject
+        assertEquals(200, searchQuerySchema["maxLength"]!!.jsonPrimitive.int)
         val startDateSchema = properties["startDate"]!!.jsonObject
         assertEquals("string", startDateSchema["type"]!!.jsonPrimitive.content)
         val endDateSchema = properties["endDate"]!!.jsonObject
@@ -696,6 +702,106 @@ class McpDispatcherTest {
             .jsonArray[0].jsonObject
         assertEquals("fp-artist", artistPayload["trackFingerprint"]!!.jsonPrimitive.content)
         assertEquals("artist", artistPayload["artistSortKey"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun rejectsNonScalarIdsAndMalformedNotifications() {
+        val invalidIds = listOf("""{"a":1}""", "[1]", "true", "1.5")
+        for (rawId in invalidIds) {
+            val response = dispatcher.handle(
+                """{"jsonrpc":"2.0","id":$rawId,"method":"tools/list","params":{}}"""
+            )
+            assertEquals(400, response.statusCode)
+            assertEquals(-32600, errorCode(response))
+        }
+
+        val missingMethodNoId = dispatcher.handle("""{"jsonrpc":"2.0"}""")
+        assertEquals(400, missingMethodNoId.statusCode)
+        assertEquals(-32600, errorCode(missingMethodNoId))
+
+        val blankMethodNullId = dispatcher.handle("""{"jsonrpc":"2.0","id":null,"method":"  "}""")
+        assertEquals(400, blankMethodNullId.statusCode)
+        assertEquals(-32600, errorCode(blankMethodNullId))
+    }
+
+    @Test
+    fun rejectsNonObjectArgumentsAndInvalidUpsertFields() {
+        val arrayArgs = callTool(id = 1, name = "get_missing_sort_keys", arguments = "[]")
+        assertEquals(200, arrayArgs.statusCode)
+        assertEquals(-32602, errorCode(arrayArgs))
+
+        val nullArgs = callTool(id = 2, name = "get_missing_sort_keys", arguments = "null")
+        assertEquals(200, nullArgs.statusCode)
+        assertEquals(-32602, errorCode(nullArgs))
+
+        val nonStringSemanticKey = callTool(
+            id = 3,
+            name = "upsert_sort_keys",
+            arguments = """{"items":[{"trackFingerprint":"fp",""" +
+                """"semanticKey":123,"titleSortKey":"キ"}]}"""
+        )
+        assertEquals(-32602, errorCode(nonStringSemanticKey))
+
+        val nonStringArtistKey = callTool(
+            id = 4,
+            name = "upsert_sort_keys",
+            arguments = """{"items":[{"trackFingerprint":"fp",""" +
+                """"titleSortKey":"キ","artistSortKey":true}]}"""
+        )
+        assertEquals(-32602, errorCode(nonStringArtistKey))
+
+        val longFingerprint = "f".repeat(513)
+        val oversizedFingerprint = callTool(
+            id = 5,
+            name = "upsert_sort_keys",
+            arguments = """{"items":[{"trackFingerprint":"$longFingerprint",""" +
+                """"titleSortKey":"キ"}]}"""
+        )
+        assertEquals(-32602, errorCode(oversizedFingerprint))
+
+        val longSortKey = "ア".repeat(257)
+        val oversizedSortKey = callTool(
+            id = 6,
+            name = "upsert_sort_keys",
+            arguments = """{"items":[{"trackFingerprint":"fp",""" +
+                """"titleSortKey":"$longSortKey"}]}"""
+        )
+        assertEquals(-32602, errorCode(oversizedSortKey))
+
+        val blankOptional = callTool(
+            id = 7,
+            name = "upsert_sort_keys",
+            arguments = """{"items":[{"trackFingerprint":"fp",""" +
+                """"titleSortKey":"キ","artistSortKey":"   "}]}"""
+        )
+        assertFalse(isToolError(blankOptional))
+        val sanitized = json.parseToJsonElement(gateway.upsertPayloads.single())
+            .jsonArray[0].jsonObject
+        assertFalse(sanitized.containsKey("artistSortKey"))
+    }
+
+    @Test
+    fun getPlaybackStatsRejectsNonObjectResponseAndAcceptsNullUnusedRangeKeys() {
+        gateway.playbackStatsResult = Result.success("[]")
+        val arrayResponse = callTool(
+            id = 1,
+            name = "get_playback_stats",
+            arguments = """{"startDate":"2026-12-01","endDate":"2026-12-19"}"""
+        )
+        assertTrue(isToolError(arrayResponse))
+
+        gateway.playbackStatsResult = Result.success(
+            """{"totalValidPlays":1,"topTracks":[],"topArtists":[],""" +
+                """"topAlbums":[],"daily":[]}"""
+        )
+        val nullUnused = callTool(
+            id = 2,
+            name = "get_playback_stats",
+            arguments = """{"startDate":"2026-12-01","endDate":"2026-12-19",""" +
+                """"startMs":null,"endMs":null}"""
+        )
+        assertEquals(200, nullUnused.statusCode)
+        assertFalse(isToolError(nullUnused))
     }
 
     @Test

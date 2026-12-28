@@ -20,18 +20,22 @@ import app.curetto.player.core.model.AppLanguageGateway
 import app.curetto.player.core.model.InstalledAddon
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Locale
+import java.util.concurrent.TimeoutException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Discovers signature-verified companion add-on providers and drives them over the
@@ -48,6 +52,8 @@ class AddonGatewayImpl @Inject constructor(
     @AddonIoDispatcher private val ioDispatcher: CoroutineDispatcher
 ) : AddonGateway {
     private val refreshMutex = Mutex()
+
+    @Volatile
     private var cacheLoaded = false
     private val lastKnownDescriptors = HashMap<String, List<AddonDescriptor>>()
 
@@ -58,7 +64,8 @@ class AddonGatewayImpl @Inject constructor(
     override val addons: StateFlow<List<InstalledAddon>> = _addons.asStateFlow()
 
     init {
-        packageMonitor.start {
+        packageMonitor.start { packageName ->
+            if (!shouldRefreshForPackage(packageName)) return@start
             scope.launch {
                 refreshAddons()
             }
@@ -134,10 +141,28 @@ class AddonGatewayImpl @Inject constructor(
         }
         val declaredInLiveList =
             AddonDiscovery.isDeclaredService(_addons.value, packageName, serviceClassName)
-        val declaredInCache = serviceClassName.isNotBlank() &&
+        var declaredInCache = serviceClassName.isNotBlank() &&
             cachedDescriptorsSnapshot[packageName].orEmpty().any { descriptor ->
                 descriptor.serviceClassName == serviceClassName
             }
+        if (!declaredInLiveList &&
+            !declaredInCache &&
+            !cacheLoaded &&
+            serviceClassName.isNotBlank()
+        ) {
+            val loadedFromDisk = try {
+                runBlocking(ioDispatcher) {
+                    withTimeoutOrNull(CACHE_LOAD_SYNC_TIMEOUT_MS) {
+                        descriptorStore.loadAll()
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            }
+            declaredInCache = loadedFromDisk?.get(packageName).orEmpty().any { descriptor ->
+                descriptor.serviceClassName == serviceClassName
+            }
+        }
         if (!declaredInLiveList && !declaredInCache) {
             return AddonStartResult.Failed(
                 reason = AddonStartFailureReason.INVALID_STATE,
@@ -157,8 +182,20 @@ class AddonGatewayImpl @Inject constructor(
 
     private suspend fun ensureCacheLoadedLocked() {
         if (cacheLoaded) return
+        val loaded = try {
+            descriptorStore.loadAll()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return
+        }
         lastKnownDescriptors.clear()
-        lastKnownDescriptors.putAll(descriptorStore.loadAll())
+        for ((packageName, descriptors) in loaded) {
+            val compatible = compatibleDescriptors(descriptors)
+            if (compatible.isNotEmpty()) {
+                lastKnownDescriptors[packageName] = compatible
+            }
+        }
         cachedDescriptorsSnapshot = lastKnownDescriptors.toMap()
         cacheLoaded = true
     }
@@ -187,6 +224,15 @@ class AddonGatewayImpl @Inject constructor(
                     removeDescriptors(packageName)
                     continue
                 }
+                if (forceStoppedBeforeFetch) {
+                    // Do not wake force-stopped companion packages during background refreshes.
+                    appendCachedEntries(
+                        discovered = discovered,
+                        packageName = packageName,
+                        isForceStopped = true
+                    )
+                    continue
+                }
                 val descriptors = fetchDescriptors(endpoint.authority, localeTag)
                 if (descriptors == null) {
                     // Retain cached descriptors on transient IPC failures so force-stopped or
@@ -194,19 +240,18 @@ class AddonGatewayImpl @Inject constructor(
                     appendCachedEntries(
                         discovered = discovered,
                         packageName = packageName,
-                        isForceStopped = forceStoppedBeforeFetch
+                        isForceStopped = false
                     )
                     continue
                 }
-                // A successful provider call wakes the package, so re-read FLAG_STOPPED
-                // instead of trusting the stale snapshot taken before the IPC.
+                val compatibleDescriptors = compatibleDescriptors(descriptors)
                 val forceStopped = readForceStopped(packageName)
                 if (forceStopped == null) {
                     removeDescriptors(packageName)
                     continue
                 }
-                storeDescriptors(packageName, descriptors)
-                for (descriptor in descriptors) {
+                storeDescriptors(packageName, compatibleDescriptors)
+                for (descriptor in compatibleDescriptors) {
                     val status = if (forceStopped) {
                         null
                     } else {
@@ -298,37 +343,58 @@ class AddonGatewayImpl @Inject constructor(
         return (applicationInfo.flags and ApplicationInfo.FLAG_STOPPED) != 0
     }
 
-    private fun fetchDescriptors(authority: String, localeTag: String): List<AddonDescriptor>? =
-        try {
-            val extras = Bundle().apply {
-                putString(AddonContract.EXTRA_LOCALE_TAG, localeTag)
-            }
-            val json = callForJson(authority, AddonContract.METHOD_LIST_ADDONS, extras)
-            AddonCodec.decodeDescriptorList(json)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
+    private fun shouldRefreshForPackage(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        if (packageName in cachedDescriptorsSnapshot) return true
+        return try {
+            queryProviderEndpoints().any { endpoint -> endpoint.packageName == packageName }
+        } catch (_: RuntimeException) {
+            false
         }
+    }
 
-    private fun fetchStatus(authority: String, addonId: String, localeTag: String): AddonStatus? =
-        try {
-            val extras = Bundle().apply {
-                putString(AddonContract.EXTRA_ADDON_ID, addonId)
-                putString(AddonContract.EXTRA_LOCALE_TAG, localeTag)
-            }
-            val json = callForJson(authority, AddonContract.METHOD_STATUS, extras)
-            AddonCodec.decode<AddonStatus>(json)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            null
+    private fun compatibleDescriptors(descriptors: List<AddonDescriptor>): List<AddonDescriptor> =
+        descriptors.filter { AddonCodec.isCompatible(AddonContract.ADDON_API_VERSION, it) }
+
+    private suspend fun fetchDescriptors(
+        authority: String,
+        localeTag: String
+    ): List<AddonDescriptor>? = try {
+        val extras = Bundle().apply {
+            putString(AddonContract.EXTRA_LOCALE_TAG, localeTag)
         }
+        val json = callForJson(authority, AddonContract.METHOD_LIST_ADDONS, extras)
+        AddonCodec.decodeDescriptorList(json)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
+
+    private suspend fun fetchStatus(
+        authority: String,
+        addonId: String,
+        localeTag: String
+    ): AddonStatus? = try {
+        val extras = Bundle().apply {
+            putString(AddonContract.EXTRA_ADDON_ID, addonId)
+            putString(AddonContract.EXTRA_LOCALE_TAG, localeTag)
+        }
+        val json = callForJson(authority, AddonContract.METHOD_STATUS, extras)
+        AddonCodec.decode<AddonStatus>(json)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
+    }
 
     private fun resolveAuthority(packageName: String): String? =
         queryProviderEndpoints().firstOrNull { it.packageName == packageName }?.authority
 
-    private fun <T> runProviderCall(packageName: String, block: (String) -> T): Result<T> {
+    private suspend fun <T> runProviderCall(
+        packageName: String,
+        block: suspend (String) -> T
+    ): Result<T> {
         if (!signatureVerifier.isTrustedPackage(packageName)) {
             return Result.failure(
                 SecurityException(
@@ -357,7 +423,7 @@ class AddonGatewayImpl @Inject constructor(
         }
     }
 
-    private fun callForJson(authority: String, method: String, extras: Bundle): String {
+    private suspend fun callForJson(authority: String, method: String, extras: Bundle): String {
         val result = callProvider(authority, method, extras)
             ?: throw IllegalStateException(nullResultMessage(method, authority))
         return result.getString(AddonContract.RESULT_JSON)
@@ -366,13 +432,34 @@ class AddonGatewayImpl @Inject constructor(
             )
     }
 
-    private fun callProvider(authority: String, method: String, extras: Bundle): Bundle? =
-        context.contentResolver.call(
-            "content://$authority".toUri(),
-            method,
-            null,
-            extras
-        )
+    private suspend fun callProvider(authority: String, method: String, extras: Bundle): Bundle? {
+        val deferred = CompletableDeferred<Bundle?>()
+        val job = scope.launch(ioDispatcher) {
+            try {
+                val response = context.contentResolver.call(
+                    "content://$authority".toUri(),
+                    method,
+                    null,
+                    extras
+                )
+                deferred.complete(response)
+            } catch (cancelled: CancellationException) {
+                deferred.cancel(cancelled)
+                throw cancelled
+            } catch (error: Throwable) {
+                deferred.completeExceptionally(error)
+            }
+        }
+        val wrapped = withTimeoutOrNull(PROVIDER_IPC_TIMEOUT_MS) {
+            ProviderCallResult(deferred.await())
+        } ?: run {
+            job.cancel()
+            throw TimeoutException("Add-on provider call timed out: $method ($authority)")
+        }
+        return wrapped.value
+    }
+
+    private class ProviderCallResult(val value: Bundle?)
 
     private fun nullResultMessage(method: String, authority: String): String =
         "Add-on provider returned no result for $method ($authority)"
@@ -391,11 +478,17 @@ class AddonGatewayImpl @Inject constructor(
     }
 
     private suspend fun storeDescriptors(packageName: String, descriptors: List<AddonDescriptor>) {
+        if (descriptors.isEmpty()) {
+            removeDescriptors(packageName)
+            return
+        }
         lastKnownDescriptors[packageName] = descriptors
         cachedDescriptorsSnapshot = lastKnownDescriptors.toMap()
         try {
             descriptorStore.put(packageName, descriptors)
-        } catch (_: Throwable) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
         }
     }
 
@@ -404,9 +497,16 @@ class AddonGatewayImpl @Inject constructor(
         cachedDescriptorsSnapshot = lastKnownDescriptors.toMap()
         try {
             descriptorStore.remove(packageName)
-        } catch (_: Throwable) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
         }
     }
 
     private data class ProviderEndpoint(val packageName: String, val authority: String)
+
+    private companion object {
+        const val PROVIDER_IPC_TIMEOUT_MS = 12_000L
+        const val CACHE_LOAD_SYNC_TIMEOUT_MS = 500L
+    }
 }

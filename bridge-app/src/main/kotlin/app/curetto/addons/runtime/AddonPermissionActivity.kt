@@ -12,7 +12,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import app.curetto.addon.api.AddonContract
+import app.curetto.addons.R
 import app.curetto.addons.mcpbridge.service.BridgeMcpService
+import app.curetto.addons.mcpbridge.service.BridgeRuntime
 
 /**
  * Transparent helper activity requested by the host to prompt for the notification permission,
@@ -25,9 +27,11 @@ import app.curetto.addons.mcpbridge.service.BridgeMcpService
  */
 class AddonPermissionActivity : ComponentActivity() {
     private var requestNotifications = false
+    private var requestLocalNetwork = true
     private var requestIgnoreBatteryOptimizations = false
     private var stage = STAGE_NOTIFICATIONS
     private var awaitingPermissionResult = false
+    private var localNetworkRationaleBefore = false
     private var serviceStartHandled = false
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -40,8 +44,16 @@ class AddonPermissionActivity : ComponentActivity() {
     private val localNetworkPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {
-        // proceedAfterLocalNetwork checks the live permission grant before starting the service.
-        proceedAfterLocalNetwork()
+        val granted = !needsLocalNetworkPermission()
+        val rationaleAfter = shouldShowRequestPermissionRationale(
+            Manifest.permission.ACCESS_LOCAL_NETWORK
+        )
+        val permanentlyDenied = shouldOpenAppDetailsOnLocalNetworkDenial(
+            rationaleBeforeRequest = localNetworkRationaleBefore,
+            rationaleAfterDenial = rationaleAfter,
+            granted = granted
+        )
+        proceedAfterLocalNetwork(localNetworkPermanentlyDenied = permanentlyDenied)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,6 +61,16 @@ class AddonPermissionActivity : ComponentActivity() {
         requestNotifications = intent.getBooleanExtra(
             AddonContract.EXTRA_REQUEST_NOTIFICATIONS,
             false
+        )
+        requestLocalNetwork = shouldRequestLocalNetworkPermission(
+            hasExtra = intent.hasExtra(AddonContract.EXTRA_REQUEST_LOCAL_NETWORK),
+            extraValue = intent.getBooleanExtra(
+                AddonContract.EXTRA_REQUEST_LOCAL_NETWORK,
+                false
+            ),
+            requestedServiceClassName = intent.getStringExtra(
+                AddonContract.EXTRA_START_SERVICE_CLASS
+            )
         )
         requestIgnoreBatteryOptimizations = intent.getBooleanExtra(
             AddonContract.EXTRA_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
@@ -71,6 +93,10 @@ class AddonPermissionActivity : ComponentActivity() {
                 STATE_AWAITING_PERMISSION_RESULT,
                 false
             )
+            localNetworkRationaleBefore = savedInstanceState.getBoolean(
+                STATE_LOCAL_NETWORK_RATIONALE_BEFORE,
+                false
+            )
             serviceStartHandled = savedInstanceState.getBoolean(
                 STATE_SERVICE_START_HANDLED,
                 false
@@ -83,6 +109,7 @@ class AddonPermissionActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putInt(STATE_STAGE, stage)
         outState.putBoolean(STATE_AWAITING_PERMISSION_RESULT, awaitingPermissionResult)
+        outState.putBoolean(STATE_LOCAL_NETWORK_RATIONALE_BEFORE, localNetworkRationaleBefore)
         outState.putBoolean(STATE_SERVICE_START_HANDLED, serviceStartHandled)
     }
 
@@ -102,7 +129,7 @@ class AddonPermissionActivity : ComponentActivity() {
                 !awaitingPermissionResult -> launchNotificationPermissionRequest()
             }
             STAGE_LOCAL_NETWORK -> when {
-                !needsLocalNetworkPermission() -> proceedAfterLocalNetwork()
+                !shouldPromptLocalNetwork() -> proceedAfterLocalNetwork()
                 !awaitingPermissionResult -> launchLocalNetworkPermissionRequest()
             }
             // STAGE_AFTER_PERMISSIONS already ran to completion and called finish().
@@ -116,6 +143,9 @@ class AddonPermissionActivity : ComponentActivity() {
     }
 
     private fun launchLocalNetworkPermissionRequest() {
+        localNetworkRationaleBefore = shouldShowRequestPermissionRationale(
+            Manifest.permission.ACCESS_LOCAL_NETWORK
+        )
         awaitingPermissionResult = true
         localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
     }
@@ -128,16 +158,15 @@ class AddonPermissionActivity : ComponentActivity() {
         if (stage != STAGE_NOTIFICATIONS) return
         stage = STAGE_LOCAL_NETWORK
         awaitingPermissionResult = false
-        // The add-on's only function is a loopback endpoint, and Android 17 requires
-        // ACCESS_LOCAL_NETWORK for accepting an incoming TCP connection. The request is made
-        // whenever the permission is still missing, not only when the host forwarded the extra,
-        // because a host that predates EXTRA_REQUEST_LOCAL_NETWORK never sends it.
-        if (needsLocalNetworkPermission()) {
+        if (shouldPromptLocalNetwork()) {
             launchLocalNetworkPermissionRequest()
         } else {
             proceedAfterLocalNetwork()
         }
     }
+
+    private fun shouldPromptLocalNetwork(): Boolean =
+        requestLocalNetwork && needsLocalNetworkPermission()
 
     private fun needsLocalNetworkPermission(): Boolean =
         checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) !=
@@ -145,11 +174,16 @@ class AddonPermissionActivity : ComponentActivity() {
 
     // Intentional: this add-on is sideload-only and is not distributed on Google Play.
     @SuppressLint("BatteryLife")
-    private fun proceedAfterLocalNetwork() {
+    private fun proceedAfterLocalNetwork(localNetworkPermanentlyDenied: Boolean = false) {
         if (stage == STAGE_AFTER_PERMISSIONS) return
         stage = STAGE_AFTER_PERMISSIONS
         awaitingPermissionResult = false
         startRequestedBridgeServiceIfAllowed()
+        if (localNetworkPermanentlyDenied) {
+            openAppDetailsFallback()
+            finish()
+            return
+        }
         if (!requestIgnoreBatteryOptimizations) {
             finish()
             return
@@ -189,10 +223,15 @@ class AddonPermissionActivity : ComponentActivity() {
                 this,
                 Intent(this, BridgeMcpService::class.java)
             )
-        } catch (_: RuntimeException) {
+        } catch (error: RuntimeException) {
             // ForegroundServiceStartNotAllowedException (IllegalStateException) or
             // SecurityException must never crash this transparent activity when the system
             // refuses a foreground service start.
+            val fallback = AddonLocaleHelper.localizedContext(
+                this,
+                AddonHostPreferences.cachedHostLocaleTag()
+            ).getString(R.string.service_error_start_failed)
+            BridgeRuntime.onError(BridgeRuntime.acquireGeneration(), error.message ?: fallback)
         }
     }
 
@@ -217,6 +256,8 @@ class AddonPermissionActivity : ComponentActivity() {
         private const val STAGE_AFTER_PERMISSIONS = 2
         private const val STATE_STAGE = "addon_permission_stage"
         private const val STATE_AWAITING_PERMISSION_RESULT = "addon_permission_awaiting_result"
+        private const val STATE_LOCAL_NETWORK_RATIONALE_BEFORE =
+            "addon_permission_local_network_rationale_before"
         private const val STATE_SERVICE_START_HANDLED = "addon_permission_service_started"
     }
 }

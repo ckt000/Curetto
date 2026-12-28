@@ -2,6 +2,8 @@ package app.curetto.addons.mcpbridge.mcp
 
 import app.curetto.addons.mcpbridge.data.McpLogBus
 import app.curetto.addons.mcpbridge.data.SortKeyIpcGateway
+import app.curetto.addons.mcpbridge.mcp.McpArgValidation.isPresentNonNull
+import app.curetto.addons.mcpbridge.mcp.McpArgValidation.isValidRequestId
 import app.curetto.addons.mcpbridge.mcp.McpArgValidation.isValidUpsertItem
 import app.curetto.addons.mcpbridge.mcp.McpArgValidation.missingSummary
 import app.curetto.addons.mcpbridge.mcp.McpArgValidation.parseIsoDateOrNull
@@ -11,6 +13,7 @@ import app.curetto.addons.mcpbridge.mcp.McpArgValidation.strictBoolean
 import app.curetto.addons.mcpbridge.mcp.McpArgValidation.strictInt
 import app.curetto.addons.mcpbridge.mcp.McpArgValidation.strictLong
 import app.curetto.addons.mcpbridge.mcp.McpArgValidation.strictString
+import java.nio.charset.StandardCharsets
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -45,7 +48,7 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
                 return errorResponse(null, -32700, "Parse error")
             }
             json.parseToJsonElement(body)
-        } catch (_: Throwable) {
+        } catch (_: Exception) {
             return errorResponse(null, -32700, "Parse error")
         }
         return when (root) {
@@ -72,13 +75,12 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
         }
         val id = obj["id"]
         val isNotification = id == null || id is JsonNull
+        if (!isNotification && !id.isValidRequestId()) {
+            return errorResponse(null, -32600, "Invalid Request")
+        }
         val method = obj["method"].strictString()
         if (method.isNullOrBlank()) {
-            return if (isNotification) {
-                McpDispatchResponse(202, null)
-            } else {
-                errorResponse(id, -32600, "Invalid Request")
-            }
+            return errorResponse(if (isNotification) null else id, -32600, "Invalid Request")
         }
         if (isNotification) return McpDispatchResponse(202, null)
 
@@ -136,7 +138,12 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
     private fun callTool(params: JsonObject): ToolCallOutcome {
         val name = params["name"].strictString()
             ?: return ToolCallOutcome.ProtocolError(-32602, "Missing tool name")
-        val arguments = params["arguments"] as? JsonObject ?: JsonObject(emptyMap())
+        val rawArguments = params["arguments"]
+        val arguments = when (rawArguments) {
+            null -> JsonObject(emptyMap())
+            is JsonObject -> rawArguments
+            else -> return ToolCallOutcome.ProtocolError(-32602, "arguments must be an object")
+        }
         return when (name) {
             TOOL_GET_MISSING_SORT_KEYS -> callGetMissingSortKeys(arguments)
             TOOL_SEARCH_TRACKS -> callSearchTracks(arguments)
@@ -253,7 +260,14 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
             }
             sanitizedItems.add(sanitizedUpsertItem(item))
         }
-        return ipcClient.upsertSortKeys(JsonArray(sanitizedItems).toString()).fold(
+        val payload = JsonArray(sanitizedItems).toString()
+        if (payload.toByteArray(StandardCharsets.UTF_8).size > MAX_UPSERT_PAYLOAD_BYTES) {
+            return ToolCallOutcome.ProtocolError(
+                -32602,
+                "items payload exceeds maximum size of $MAX_UPSERT_PAYLOAD_BYTES bytes"
+            )
+        }
+        return ipcClient.upsertSortKeys(payload).fold(
             onSuccess = { jsonText ->
                 val element = parseProviderJson(jsonText)
                 val errorMessage = providerErrorMessage(element)
@@ -284,10 +298,13 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
 
     /** Rebuilds one item from the schema's known keys so unknown fields never reach the host. */
     private fun sanitizedUpsertItem(item: JsonObject): JsonObject = buildJsonObject {
-        item["trackFingerprint"].strictString()?.let { put("trackFingerprint", it) }
-        item["semanticKey"].strictString()?.let { put("semanticKey", it) }
-        item["titleSortKey"].strictString()?.let { put("titleSortKey", it) }
-        item["artistSortKey"].strictString()?.let { put("artistSortKey", it) }
+        item["trackFingerprint"].strictString()?.trim()?.let { put("trackFingerprint", it) }
+        item["semanticKey"].strictString()?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { put("semanticKey", it) }
+        item["titleSortKey"].strictString()?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { put("titleSortKey", it) }
+        item["artistSortKey"].strictString()?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { put("artistSortKey", it) }
     }
 
     /** Returns whether [body] nests containers deeper than the recursive parser tolerates. */
@@ -317,8 +334,10 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
     }
 
     private fun callGetPlaybackStats(arguments: JsonObject): ToolCallOutcome {
-        val hasDateRange = arguments.containsKey("startDate") || arguments.containsKey("endDate")
-        val hasMsRange = arguments.containsKey("startMs") || arguments.containsKey("endMs")
+        val hasDateRange = arguments["startDate"].isPresentNonNull() ||
+            arguments["endDate"].isPresentNonNull()
+        val hasMsRange = arguments["startMs"].isPresentNonNull() ||
+            arguments["endMs"].isPresentNonNull()
         if (!hasDateRange && !hasMsRange) {
             return ToolCallOutcome.ProtocolError(
                 -32602,
@@ -367,7 +386,7 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
             val parsedStartMs = arguments["startMs"]?.strictLong()
                 ?: return ToolCallOutcome.ProtocolError(
                     -32602,
-                    if (arguments["startMs"] == null) {
+                    if (!arguments["startMs"].isPresentNonNull()) {
                         "Both startMs and endMs are required"
                     } else {
                         "startMs must be an integer epoch millisecond value"
@@ -376,7 +395,7 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
             val parsedEndMs = arguments["endMs"]?.strictLong()
                 ?: return ToolCallOutcome.ProtocolError(
                     -32602,
-                    if (arguments["endMs"] == null) {
+                    if (!arguments["endMs"].isPresentNonNull()) {
                         "Both startMs and endMs are required"
                     } else {
                         "endMs must be an integer epoch millisecond value"
@@ -411,20 +430,23 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
             includeDaily = includeDaily
         ).fold(
             onSuccess = { jsonText ->
-                val errorMessage = providerErrorMessage(parseProviderJson(jsonText))
-                if (errorMessage != null) {
-                    McpLogBus.record(
-                        toolName = TOOL_GET_PLAYBACK_STATS,
-                        summary = errorMessage,
-                        isError = true
-                    )
-                    ToolCallOutcome.Result(toolResult(errorMessage, isError = true))
-                } else {
-                    McpLogBus.record(
-                        toolName = TOOL_GET_PLAYBACK_STATS,
-                        summary = statsSummary(json, rangeLabel, jsonText)
-                    )
-                    ToolCallOutcome.Result(toolResult(jsonText, isError = false))
+                val element = parseProviderJson(jsonText)
+                val errorMessage = providerErrorMessage(element)
+                when {
+                    errorMessage != null ->
+                        recordAndReturnMessageError(TOOL_GET_PLAYBACK_STATS, errorMessage)
+                    element !is JsonObject ->
+                        recordAndReturnMessageError(
+                            TOOL_GET_PLAYBACK_STATS,
+                            INVALID_PROVIDER_RESPONSE_MESSAGE
+                        )
+                    else -> {
+                        McpLogBus.record(
+                            toolName = TOOL_GET_PLAYBACK_STATS,
+                            summary = statsSummary(json, rangeLabel, jsonText)
+                        )
+                        ToolCallOutcome.Result(toolResult(jsonText, isError = false))
+                    }
                 }
             },
             onFailure = { error -> recordAndReturnError(TOOL_GET_PLAYBACK_STATS, error) }
@@ -575,13 +597,14 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
         const val ERROR_CODE_UNSUPPORTED_PROTOCOL_VERSION = -32022
         const val MAX_UPSERT_ITEMS = McpToolSchemas.MAX_UPSERT_ITEMS
         private const val MAX_JSON_DEPTH = 64
-        private const val MAX_QUERY_LENGTH = 200
+        private const val MAX_QUERY_LENGTH = McpToolSchemas.MAX_QUERY_LENGTH
+        private const val MAX_UPSERT_PAYLOAD_BYTES = 256 * 1024
         private const val SERVER_NAME = "curetto-sortkey-bridge"
         private const val SERVER_VERSION = "1.0.0"
         private const val DEFAULT_LIMIT = 50
         private const val INVALID_UPSERT_ITEM_MESSAGE =
-            "each item requires trackFingerprint and at least one of " +
-                "titleSortKey or artistSortKey"
+            "each item requires a valid trackFingerprint and at least one non-blank " +
+                "titleSortKey or artistSortKey within field length limits"
         private const val INVALID_PROVIDER_RESPONSE_MESSAGE =
             "Invalid JSON response from provider"
         private const val UNEXPECTED_SEARCH_RESPONSE_MESSAGE =

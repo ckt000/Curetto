@@ -1,10 +1,5 @@
-# Keep the shared add-on contract models, MCP schema models, and generated serializers.
+# Keep shared add-on contract models and generated serializers.
+# Avoid blanket package keep rules so R8 full mode can shrink and optimize unused code.
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
 -keep class app.curetto.addon.api.** { *; }
--keepclassmembers class app.curetto.addon.api.** { *; }
--keep class app.curetto.addons.mcpbridge.mcp.McpModels* { *; }
--keep class app.curetto.addons.mcpbridge.mcp.JsonRpc* { *; }
--keep class app.curetto.addons.mcpbridge.mcp.Mcp* { *; }
--keep class app.curetto.addons.mcpbridge.mcp.** { *; }
--keepclassmembers class app.curetto.addons.mcpbridge.mcp.** { *; }
 -keep,allowobfuscation,allowshrinking class kotlinx.serialization.** { *; }

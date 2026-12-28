@@ -16,6 +16,7 @@ object AddonCodec {
     val json: Json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
+        coerceInputValues = true
         classDiscriminator = "type"
     }
 

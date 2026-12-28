@@ -58,7 +58,6 @@
             android:exported="true"
             android:permission="app.curetto.player.permission.ADDON_ACCESS"
             android:excludeFromRecents="true"
-            android:noHistory="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
     </application>

@@ -15,7 +15,23 @@ import kotlinx.serialization.json.longOrNull
 
 /** Strict JSON argument extraction and log-summary helpers for [McpDispatcher]. */
 internal object McpArgValidation {
+    const val MAX_FINGERPRINT_LENGTH = 512
+    const val MAX_SEMANTIC_KEY_LENGTH = 512
+    const val MAX_SORT_KEY_LENGTH = 256
     private val DATE_PATTERN = Regex("""\d{4}-\d{2}-\d{2}""")
+
+    /** Returns true only for string or integer JSON-RPC request IDs. */
+    fun JsonElement?.isValidRequestId(): Boolean {
+        val primitive = this as? JsonPrimitive ?: return false
+        if (primitive is JsonNull) return false
+        if (primitive.isString) return true
+        if (primitive.longOrNull == null) return false
+        val raw = primitive.content
+        return !raw.contains('.') && !raw.contains('e', ignoreCase = true)
+    }
+
+    /** Returns true when the element is present and not JSON null. */
+    fun JsonElement?.isPresentNonNull(): Boolean = this != null && this !is JsonNull
 
     /** Returns the string value only for actual JSON string primitives. */
     fun JsonElement?.strictString(): String? {
@@ -63,11 +79,31 @@ internal object McpArgValidation {
 
     fun isValidUpsertItem(item: JsonObject): Boolean {
         val fingerprint = item["trackFingerprint"].strictString()
-        val titleSortKey = item["titleSortKey"].strictString()
-        val artistSortKey = item["artistSortKey"].strictString()
-        val hasSortKey = !titleSortKey.isNullOrBlank() || !artistSortKey.isNullOrBlank()
-        return !fingerprint.isNullOrBlank() && hasSortKey
+        if (fingerprint.isNullOrBlank() || fingerprint.length > MAX_FINGERPRINT_LENGTH) {
+            return false
+        }
+        optionalStringWithinLimit(item, "semanticKey", MAX_SEMANTIC_KEY_LENGTH)
+            ?: return false
+        val titleSortKey = optionalStringWithinLimit(item, "titleSortKey", MAX_SORT_KEY_LENGTH)
+            ?: return false
+        val artistSortKey = optionalStringWithinLimit(item, "artistSortKey", MAX_SORT_KEY_LENGTH)
+            ?: return false
+        return !titleSortKey.value.isNullOrBlank() || !artistSortKey.value.isNullOrBlank()
     }
+
+    private fun optionalStringWithinLimit(
+        item: JsonObject,
+        key: String,
+        maxLength: Int
+    ): OptionalStringResult? {
+        val element = item[key] ?: return OptionalStringResult(null)
+        if (element is JsonNull) return OptionalStringResult(null)
+        val value = element.strictString() ?: return null
+        if (value.length > maxLength) return null
+        return OptionalStringResult(value)
+    }
+
+    private class OptionalStringResult(val value: String?)
 
     fun statsSummary(json: Json, rangeLabel: String, text: String): String = runCatching {
         val obj = json.parseToJsonElement(text) as JsonObject

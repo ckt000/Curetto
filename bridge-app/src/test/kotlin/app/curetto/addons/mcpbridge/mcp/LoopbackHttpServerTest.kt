@@ -419,6 +419,174 @@ class LoopbackHttpServerTest {
         }
     }
 
+    @Test
+    fun allowsRepeatedAcceptHeaderAndSetsAllowHeaderOn405() {
+        withServer { server, callbackCount ->
+            val repeatedAccept = send(
+                server,
+                "POST /mcp HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "Accept: application/json\r\n" +
+                    "Accept: text/event-stream\r\n" +
+                    "Authorization: Bearer $TOKEN\r\n" +
+                    "Mcp-Method: server/discover\r\n" +
+                    "MCP-Protocol-Version: 2026-07-28\r\n" +
+                    "Content-Type: application/json\r\n" +
+                    "Content-Length: ${discoverBody.toByteArray(StandardCharsets.UTF_8).size}\r\n" +
+                    "Connection: close\r\n\r\n" +
+                    discoverBody
+            )
+            assertEquals(200, repeatedAccept.status)
+            assertEquals(1, callbackCount.get())
+
+            val postHealth = send(
+                server,
+                "POST /health HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "Connection: close\r\n\r\n"
+            )
+            assertEquals(405, postHealth.status)
+            assertEquals("GET", postHealth.headers["allow"])
+
+            val getMcp = send(
+                server,
+                "GET /mcp HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "Connection: close\r\n\r\n"
+            )
+            assertEquals(405, getMcp.status)
+            assertEquals("POST", getMcp.headers["allow"])
+        }
+    }
+
+    @Test
+    fun rejectsMalformedHostOriginHeadersEncodingAndInvalidUtf8Body() {
+        withServer { server, callbackCount ->
+            val malformedHosts = listOf("127.0.0.1:80@evil.com", "[::1]evil.com")
+            for (host in malformedHosts) {
+                val res = send(
+                    server,
+                    "GET /health HTTP/1.1\r\n" +
+                        "Host: $host\r\n" +
+                        "Connection: close\r\n\r\n"
+                )
+                assertEquals(403, res.status)
+            }
+
+            val malformedOrigins = listOf(
+                "ftp://127.0.0.1",
+                "http://evil.com@127.0.0.1",
+                "http://127.0.0.1/path"
+            )
+            for (origin in malformedOrigins) {
+                val res = send(
+                    server,
+                    "GET /health HTTP/1.1\r\n" +
+                        "Host: 127.0.0.1\r\n" +
+                        "Origin: $origin\r\n" +
+                        "Connection: close\r\n\r\n"
+                )
+                assertEquals(403, res.status)
+            }
+
+            val colonlessHeader = send(
+                server,
+                "GET /health HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "MalformedHeaderWithoutColon\r\n" +
+                    "Connection: close\r\n\r\n"
+            )
+            assertEquals(400, colonlessHeader.status)
+
+            val malformedLength = send(
+                server,
+                "POST /mcp HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "Authorization: Bearer $TOKEN\r\n" +
+                    "Content-Length: abc\r\n" +
+                    "Connection: close\r\n\r\n"
+            )
+            assertEquals(400, malformedLength.status)
+
+            val unsupportedEncoding = send(
+                server,
+                "POST /mcp HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "Authorization: Bearer $TOKEN\r\n" +
+                    "Transfer-Encoding: gzip, chunked\r\n" +
+                    "Connection: close\r\n\r\n"
+            )
+            assertEquals(501, unsupportedEncoding.status)
+
+            val invalidUtf8Bytes = byteArrayOf(0xFF.toByte(), 0xFE.toByte())
+            val invalidUtf8Head = (
+                "POST /mcp HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "Authorization: Bearer $TOKEN\r\n" +
+                    "Mcp-Method: server/discover\r\n" +
+                    "MCP-Protocol-Version: 2026-07-28\r\n" +
+                    "Content-Type: application/json\r\n" +
+                    "Content-Length: ${invalidUtf8Bytes.size}\r\n" +
+                    "Connection: close\r\n\r\n"
+                ).toByteArray(StandardCharsets.ISO_8859_1)
+            val invalidUtf8Res = sendRawBytes(server, invalidUtf8Head + invalidUtf8Bytes)
+            assertEquals(400, invalidUtf8Res.status)
+            assertEquals(0, callbackCount.get())
+        }
+    }
+
+    @Test
+    fun supportsExpect100ContinueAndRejectsUnknownExpect() {
+        withServer { server, callbackCount ->
+            val address = requireNotNull(server.boundAddress)
+            val bodyBytes = discoverBody.toByteArray(StandardCharsets.UTF_8)
+            val responseText = Socket().use { socket ->
+                socket.connect(InetSocketAddress(address, server.boundPort), SOCKET_TIMEOUT_MS)
+                socket.soTimeout = SOCKET_TIMEOUT_MS
+                val output = socket.getOutputStream()
+                val header = "POST /mcp HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "Authorization: Bearer $TOKEN\r\n" +
+                    "Mcp-Method: server/discover\r\n" +
+                    "MCP-Protocol-Version: 2026-07-28\r\n" +
+                    "Content-Type: application/json\r\n" +
+                    "Content-Length: ${bodyBytes.size}\r\n" +
+                    "Expect: 100-continue\r\n" +
+                    "Connection: close\r\n\r\n"
+                output.write(header.toByteArray(StandardCharsets.ISO_8859_1))
+                output.flush()
+                val input = socket.getInputStream()
+                val interim = StringBuilder()
+                while (!interim.endsWith("\r\n\r\n")) {
+                    val b = input.read()
+                    if (b == -1) error("Unexpected EOF waiting for 100 Continue")
+                    interim.append(b.toChar())
+                }
+                assertEquals("HTTP/1.1 100 Continue\r\n\r\n", interim.toString())
+                output.write(bodyBytes)
+                output.flush()
+                interim.toString() + input.readBytes().toString(StandardCharsets.UTF_8)
+            }
+            assertTrue(responseText.startsWith("HTTP/1.1 100 Continue\r\n\r\n"))
+            val finalResponse = parseResponse(
+                responseText.removePrefix("HTTP/1.1 100 Continue\r\n\r\n")
+            )
+            assertEquals(200, finalResponse.status)
+            assertEquals(1, callbackCount.get())
+
+            val badExpect = send(
+                server,
+                "POST /mcp HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "Authorization: Bearer $TOKEN\r\n" +
+                    "Content-Length: 2\r\n" +
+                    "Expect: magic\r\n" +
+                    "Connection: close\r\n\r\n{}"
+            )
+            assertEquals(417, badExpect.status)
+        }
+    }
+
     private fun withServer(block: (LoopbackHttpServer, AtomicInteger) -> Unit) {
         val callbackCount = AtomicInteger(0)
         val server = LoopbackHttpServer(
@@ -532,13 +700,16 @@ class LoopbackHttpServerTest {
         }
     }
 
-    private fun sendRaw(server: LoopbackHttpServer, request: String): HttpResponse {
+    private fun sendRaw(server: LoopbackHttpServer, request: String): HttpResponse =
+        sendRawBytes(server, request.toByteArray(StandardCharsets.UTF_8))
+
+    private fun sendRawBytes(server: LoopbackHttpServer, requestBytes: ByteArray): HttpResponse {
         val address = requireNotNull(server.boundAddress)
         return Socket().use { socket ->
             socket.connect(InetSocketAddress(address, server.boundPort), SOCKET_TIMEOUT_MS)
             socket.soTimeout = SOCKET_TIMEOUT_MS
             socket.getOutputStream().apply {
-                write(request.toByteArray(StandardCharsets.UTF_8))
+                write(requestBytes)
                 flush()
             }
             val buffer = ByteArrayOutputStream()

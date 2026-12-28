@@ -41,7 +41,7 @@ internal object AddonDiscovery {
         addons: List<InstalledAddon>,
         packageName: String,
         serviceClassName: String
-    ): Boolean = addons.any { addon ->
+    ): Boolean = serviceClassName.isNotBlank() && addons.any { addon ->
         addon.packageName == packageName && addon.descriptor.serviceClassName == serviceClassName
     }
 }

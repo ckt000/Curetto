@@ -13,6 +13,7 @@ internal object McpToolSchemas {
     const val DEFAULT_TOP_LIMIT = 10
     const val MAX_TOP_LIMIT = 50
     const val MAX_UPSERT_ITEMS = 200
+    const val MAX_QUERY_LENGTH = 200
 
     fun discoverResult(): JsonObject = buildJsonObject {
         put(
@@ -121,7 +122,7 @@ internal object McpToolSchemas {
             "inputSchema",
             objectSchema(
                 properties = buildJsonObject {
-                    put("query", stringProperty("Search keyword"))
+                    put("query", stringProperty("Search keyword", maxLength = MAX_QUERY_LENGTH))
                 },
                 required = listOf("query")
             )
@@ -262,10 +263,12 @@ internal object McpToolSchemas {
         put("additionalProperties", false)
     }
 
-    private fun stringProperty(description: String): JsonObject = buildJsonObject {
-        put("type", "string")
-        put("description", description)
-    }
+    private fun stringProperty(description: String, maxLength: Int? = null): JsonObject =
+        buildJsonObject {
+            put("type", "string")
+            put("description", description)
+            if (maxLength != null) put("maxLength", maxLength)
+        }
 
     private fun booleanProperty(description: String, defaultValue: Boolean): JsonObject =
         buildJsonObject {

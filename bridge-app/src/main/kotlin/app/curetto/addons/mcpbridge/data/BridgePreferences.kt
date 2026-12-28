@@ -7,6 +7,8 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import app.curetto.addons.mcpbridge.PORT_MAX
+import app.curetto.addons.mcpbridge.PORT_MIN
 import java.util.UUID
 import kotlin.math.abs
 import kotlinx.coroutines.flow.Flow
@@ -40,7 +42,7 @@ class BridgePreferences(context: Context) {
 
     suspend fun setPort(port: Int) {
         appContext.bridgeDataStore.edit { preferences ->
-            preferences[KEY_PORT] = port.coerceIn(1024, 65535)
+            preferences[KEY_PORT] = port.coerceIn(PORT_MIN, PORT_MAX)
         }
     }
 

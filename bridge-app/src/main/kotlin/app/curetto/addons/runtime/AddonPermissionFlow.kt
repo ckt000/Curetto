@@ -19,3 +19,25 @@ internal fun shouldStartServiceAfterPermission(
     !alreadyStarted &&
     !requestedServiceClassName.isNullOrBlank() &&
     requestedServiceClassName == bridgeServiceClassName
+
+/**
+ * Resolves whether `ACCESS_LOCAL_NETWORK` should be requested. Older hosts predate
+ * `EXTRA_REQUEST_LOCAL_NETWORK` and omit the extra, so omission defaults to `true`.
+ * Modern hosts that explicitly pass `false` are respected unless a service start was requested.
+ */
+internal fun shouldRequestLocalNetworkPermission(
+    hasExtra: Boolean,
+    extraValue: Boolean,
+    requestedServiceClassName: String?
+): Boolean = !requestedServiceClassName.isNullOrBlank() || if (hasExtra) extraValue else true
+
+/**
+ * Detects a silent permanent denial of `ACCESS_LOCAL_NETWORK`, where the system denies the
+ * request without showing a prompt (`shouldShowRequestPermissionRationale` is `false` both
+ * before and after the request).
+ */
+internal fun shouldOpenAppDetailsOnLocalNetworkDenial(
+    rationaleBeforeRequest: Boolean,
+    rationaleAfterDenial: Boolean,
+    granted: Boolean
+): Boolean = !granted && !rationaleBeforeRequest && !rationaleAfterDenial

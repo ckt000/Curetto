@@ -12,6 +12,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.first
+import kotlinx.serialization.SerializationException
 
 private val Context.addonDiscoveryDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "curetto_addon_discovery"
@@ -26,14 +27,18 @@ class AddonDescriptorStore @Inject constructor(@ApplicationContext private val c
     private val dataStore = context.addonDiscoveryDataStore
 
     suspend fun loadAll(): HashMap<String, List<AddonDescriptor>> {
-        val preferences = runCatching { dataStore.data.first() }.getOrNull() ?: return HashMap()
+        val preferences = dataStore.data.first()
         val result = HashMap<String, List<AddonDescriptor>>()
         for ((key, value) in preferences.asMap()) {
             val packageName = key.name
             if (packageName.isBlank() || value !is String) continue
-            val descriptors = runCatching {
+            val descriptors = try {
                 AddonCodec.decodeDescriptorList(value)
-            }.getOrNull() ?: continue
+            } catch (_: SerializationException) {
+                continue
+            } catch (_: IllegalArgumentException) {
+                continue
+            }
             if (descriptors.isNotEmpty()) {
                 result[packageName] = descriptors
             }

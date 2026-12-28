@@ -6,8 +6,10 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
+import androidx.room3.withReadTransaction
 import app.curetto.player.BuildConfig
 import app.curetto.player.addon.AddonSignatureVerifier
+import app.curetto.player.core.database.CurettoDatabase
 import app.curetto.player.core.database.dao.PlayEventDao
 import app.curetto.player.core.database.dao.TrackDao
 import app.curetto.player.core.database.dao.TrackSortKeyBridgeRow
@@ -28,7 +30,9 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeParseException
+import java.time.temporal.ChronoUnit
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
@@ -44,7 +48,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
 /**
@@ -61,6 +64,7 @@ import kotlinx.serialization.json.put
  */
 class SortKeyBridgeProvider : ContentProvider() {
     private val workScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val concurrencyPermits = Semaphore(MAX_CONCURRENT_CALLS)
 
     override fun onCreate(): Boolean = true
 
@@ -77,37 +81,48 @@ class SortKeyBridgeProvider : ContentProvider() {
         return when (method) {
             METHOD_PING -> runBounded(
                 timeoutMs = IPC_CALL_TIMEOUT_MS,
+                cancelOnTimeout = true,
                 fallback = { Bundle().apply { putBoolean(KEY_OK, false) } }
             ) {
-                Bundle().apply {
-                    putBoolean(KEY_OK, true)
-                    putString(KEY_APP_VERSION, BuildConfig.VERSION_NAME)
-                    putInt(
-                        KEY_MISSING_COUNT,
-                        entryPoint.trackDao().countMissingVisibleSortKeys()
-                    )
+                try {
+                    Bundle().apply {
+                        putBoolean(KEY_OK, true)
+                        putString(KEY_APP_VERSION, BuildConfig.VERSION_NAME)
+                        putInt(
+                            KEY_MISSING_COUNT,
+                            entryPoint.trackDao().countMissingVisibleSortKeys()
+                        )
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    Bundle().apply { putBoolean(KEY_OK, false) }
                 }
             }
             METHOD_GET_MISSING_SORT_KEYS -> runBounded(
                 timeoutMs = IPC_CALL_TIMEOUT_MS,
+                cancelOnTimeout = true,
                 fallback = { resultBundle(missingErrorJson("Request timed out")) }
             ) {
                 resultBundle(getMissingSortKeys(entryPoint, extras))
             }
             METHOD_SEARCH_TRACKS -> runBounded(
                 timeoutMs = IPC_CALL_TIMEOUT_MS,
+                cancelOnTimeout = true,
                 fallback = { resultBundle(errorJson("Request timed out")) }
             ) {
                 resultBundle(searchTracks(entryPoint, extras))
             }
             METHOD_UPSERT_SORT_KEYS -> runBounded(
                 timeoutMs = IPC_CALL_TIMEOUT_MS,
+                cancelOnTimeout = false,
                 fallback = { resultBundle(upsertErrorJson("Request timed out")) }
             ) {
                 resultBundle(upsertSortKeys(entryPoint, arg))
             }
             METHOD_GET_PLAYBACK_STATS -> runBounded(
                 timeoutMs = STATS_CALL_TIMEOUT_MS,
+                cancelOnTimeout = true,
                 fallback = { resultBundle(errorJson("Request timed out")) }
             ) {
                 resultBundle(getPlaybackStats(entryPoint, extras))
@@ -118,12 +133,16 @@ class SortKeyBridgeProvider : ContentProvider() {
 
     private fun <T : Any> runBounded(
         timeoutMs: Long,
+        cancelOnTimeout: Boolean,
         fallback: () -> T,
         block: suspend () -> T
     ): T {
+        if (!concurrencyPermits.tryAcquire()) {
+            return fallback()
+        }
         val outcome = AtomicReference<BoundedOutcome<T>?>(null)
         val finished = CountDownLatch(1)
-        workScope.launch {
+        val job = workScope.launch {
             try {
                 outcome.set(BoundedOutcome(value = block()))
             } catch (cancelled: CancellationException) {
@@ -133,6 +152,7 @@ class SortKeyBridgeProvider : ContentProvider() {
                 // default handler. The caller rethrows it on the Binder thread instead.
                 outcome.set(BoundedOutcome(error = error))
             } finally {
+                concurrencyPermits.release()
                 finished.countDown()
             }
         }
@@ -140,11 +160,13 @@ class SortKeyBridgeProvider : ContentProvider() {
             finished.await(timeoutMs, TimeUnit.MILLISECONDS)
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
+            if (cancelOnTimeout) job.cancel()
             return fallback()
         }
         if (!completed) {
-            // The caller gives up, but the query or write keeps running to completion instead of
-            // being cancelled half-way through a transaction.
+            if (cancelOnTimeout) {
+                job.cancel()
+            }
             return fallback()
         }
         val result = outcome.get() ?: return fallback()
@@ -155,43 +177,65 @@ class SortKeyBridgeProvider : ContentProvider() {
 
     private class BoundedOutcome<T : Any>(val value: T? = null, val error: Throwable? = null)
 
-    private suspend fun getMissingSortKeys(entryPoint: BridgeEntryPoint, extras: Bundle?): String {
-        val requestedLimit = extras?.getInt(EXTRA_LIMIT, DEFAULT_LIMIT) ?: DEFAULT_LIMIT
-        val limit = requestedLimit.coerceIn(1, MAX_LIMIT)
-        val offset = (extras?.getInt(EXTRA_OFFSET, 0) ?: 0).coerceAtLeast(0)
-        val includeAlreadySorted =
-            extras?.getBoolean(EXTRA_INCLUDE_ALREADY_SORTED, false) ?: false
-        val includeExcluded =
-            extras?.getBoolean(EXTRA_INCLUDE_EXCLUDED, false) ?: false
-        val trackDao = entryPoint.trackDao()
-        val totalMissing = if (includeExcluded) {
-            trackDao.countMissingSortKeys()
-        } else {
-            trackDao.countMissingVisibleSortKeys()
+    private suspend fun getMissingSortKeys(entryPoint: BridgeEntryPoint, extras: Bundle?): String =
+        try {
+            val requestedLimit = extras?.getInt(EXTRA_LIMIT, DEFAULT_LIMIT) ?: DEFAULT_LIMIT
+            val limit = requestedLimit.coerceIn(1, MAX_LIMIT)
+            val offset = (extras?.getInt(EXTRA_OFFSET, 0) ?: 0).coerceAtLeast(0)
+            val includeAlreadySorted =
+                extras?.getBoolean(EXTRA_INCLUDE_ALREADY_SORTED, false) ?: false
+            val includeExcluded =
+                extras?.getBoolean(EXTRA_INCLUDE_EXCLUDED, false) ?: false
+            val trackDao = entryPoint.trackDao()
+            val snapshot = entryPoint.database().withReadTransaction {
+                val totalMissing = if (includeExcluded) {
+                    trackDao.countMissingSortKeys()
+                } else {
+                    trackDao.countMissingVisibleSortKeys()
+                }
+                val tracks = when {
+                    includeAlreadySorted && includeExcluded ->
+                        trackDao.getAllTracksPaged(limit, offset)
+                    includeAlreadySorted -> trackDao.getVisibleTracksPaged(limit, offset)
+                    includeExcluded -> trackDao.getMissingSortKeyTracks(limit, offset)
+                    else -> trackDao.getMissingVisibleSortKeyTracks(limit, offset)
+                }
+                val totalCount = when {
+                    includeAlreadySorted && includeExcluded -> trackDao.countAllTracks()
+                    includeAlreadySorted -> trackDao.countVisibleTracks()
+                    else -> totalMissing
+                }
+                MissingSortKeysSnapshot(totalMissing, totalCount, tracks)
+            }
+            buildJsonObject {
+                put("totalMissing", snapshot.totalMissing)
+                put("totalCount", snapshot.totalCount)
+                put(
+                    "hasMore",
+                    snapshot.tracks.isNotEmpty() &&
+                        offset.toLong() + snapshot.tracks.size < snapshot.totalCount
+                )
+                put("items", JsonArray(snapshot.tracks.map { trackItemJson(it) }))
+            }.toString()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            missingErrorJson(e.message ?: "Failed to load sort keys")
         }
-        val tracks = when {
-            includeAlreadySorted && includeExcluded -> trackDao.getAllTracksPaged(limit, offset)
-            includeAlreadySorted -> trackDao.getVisibleTracksPaged(limit, offset)
-            includeExcluded -> trackDao.getMissingSortKeyTracks(limit, offset)
-            else -> trackDao.getMissingVisibleSortKeyTracks(limit, offset)
-        }
-        val totalCount = when {
-            includeAlreadySorted && includeExcluded -> trackDao.countAllTracks()
-            includeAlreadySorted -> trackDao.countVisibleTracks()
-            else -> totalMissing
-        }
-        return buildJsonObject {
-            put("totalMissing", totalMissing)
-            put("totalCount", totalCount)
-            put("hasMore", offset + tracks.size < totalCount)
-            put("items", JsonArray(tracks.map { trackItemJson(it) }))
-        }.toString()
-    }
 
-    private suspend fun searchTracks(entryPoint: BridgeEntryPoint, extras: Bundle?): String {
-        val query = escapeLikeQuery(extras?.getString(EXTRA_QUERY).orEmpty())
-        val tracks = entryPoint.trackDao().searchTracks(query, SEARCH_LIMIT)
-        return JsonArray(tracks.map { trackItemJson(it) }).toString()
+    private suspend fun searchTracks(entryPoint: BridgeEntryPoint, extras: Bundle?): String = try {
+        val rawQuery = extras?.getString(EXTRA_QUERY).orEmpty()
+        if (rawQuery.length > MAX_QUERY_LENGTH) {
+            errorJson("Query exceeds maximum length of $MAX_QUERY_LENGTH characters")
+        } else {
+            val query = escapeLikeQuery(rawQuery)
+            val tracks = entryPoint.trackDao().searchTracks(query, SEARCH_LIMIT)
+            JsonArray(tracks.map { trackItemJson(it) }).toString()
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        errorJson(e.message ?: "Failed to search tracks")
     }
 
     private fun escapeLikeQuery(query: String): String = query
@@ -200,6 +244,11 @@ class SortKeyBridgeProvider : ContentProvider() {
         .replace("_", "\\_")
 
     private suspend fun upsertSortKeys(entryPoint: BridgeEntryPoint, arg: String?): String {
+        if (arg != null && arg.length > MAX_UPSERT_PAYLOAD_CHARS) {
+            return upsertErrorJson(
+                "Payload exceeds maximum length of $MAX_UPSERT_PAYLOAD_CHARS characters"
+            )
+        }
         val parsed = if (arg.isNullOrBlank()) {
             JsonArray(emptyList())
         } else {
@@ -216,27 +265,40 @@ class SortKeyBridgeProvider : ContentProvider() {
             return upsertErrorJson("Payload exceeds maximum batch size of $MAX_LIMIT")
         }
         val now = System.currentTimeMillis()
-        val entries = parsed.mapNotNull { element ->
-            val obj = element as? JsonObject ?: return@mapNotNull null
-            val fingerprint = obj.optionalString("trackFingerprint")?.trim().orEmpty()
-            if (fingerprint.isEmpty()) return@mapNotNull null
-            TrackSortKeyEntity(
-                trackFingerprint = fingerprint,
-                semanticKey = obj.optionalString("semanticKey")?.trim().orEmpty(),
-                titleSortKey = JapaneseSortText.normalizeReadingKey(
-                    obj.optionalString("titleSortKey")
-                ),
-                artistSortKey = JapaneseSortText.normalizeReadingKey(
-                    obj.optionalString("artistSortKey")
-                ),
-                updatedAtMs = now
-            )
+        val entries = try {
+            parsed.mapNotNull { element ->
+                val obj = element as? JsonObject ?: return@mapNotNull null
+                val fingerprint = obj.optionalString("trackFingerprint", MAX_FIELD_LENGTH)
+                    ?.trim()
+                    .orEmpty()
+                if (fingerprint.isEmpty()) return@mapNotNull null
+                val semanticKey = obj.optionalString("semanticKey", MAX_FIELD_LENGTH)
+                    ?.trim()
+                    .orEmpty()
+                val titleSortKey = obj.optionalString("titleSortKey", MAX_FIELD_LENGTH)
+                val artistSortKey = obj.optionalString("artistSortKey", MAX_FIELD_LENGTH)
+                TrackSortKeyEntity(
+                    trackFingerprint = fingerprint,
+                    semanticKey = semanticKey,
+                    titleSortKey = JapaneseSortText.normalizeReadingKey(titleSortKey),
+                    artistSortKey = JapaneseSortText.normalizeReadingKey(artistSortKey),
+                    updatedAtMs = now
+                )
+            }
+        } catch (e: IllegalArgumentException) {
+            return upsertErrorJson(e.message ?: "Invalid sort key field")
         }
-        val result = entryPoint.trackSortKeyDao().upsertAndSyncTracks(entries)
-        return buildJsonObject {
-            put("updatedCount", result.updatedCount)
-            put("notFoundCount", result.notFoundCount)
-        }.toString()
+        return try {
+            val result = entryPoint.trackSortKeyDao().upsertAndSyncTracks(entries)
+            buildJsonObject {
+                put("updatedCount", result.updatedCount)
+                put("notFoundCount", result.notFoundCount)
+            }.toString()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            upsertErrorJson(e.message ?: "Failed to update sort keys")
+        }
     }
 
     private suspend fun getPlaybackStats(entryPoint: BridgeEntryPoint, extras: Bundle?): String {
@@ -247,6 +309,11 @@ class SortKeyBridgeProvider : ContentProvider() {
                 ?: DEFAULT_TOP_LIMIT
             val topLimit = requestedTopLimit.coerceIn(1, MAX_TOP_LIMIT)
             val includeDaily = extras?.getBoolean(EXTRA_INCLUDE_DAILY, false) ?: false
+            if (includeDaily &&
+                ChronoUnit.DAYS.between(range.startDate, range.endDate) > MAX_DAILY_SPAN_DAYS
+            ) {
+                return errorJson("Daily stats range exceeds maximum of 5 years")
+            }
             val artistsCache = HashMap<String, List<String>>()
             val events: List<PlayEventRecord> = entryPoint.playEventDao()
                 .getValidStatsBetween(range.startMs, range.endMsExclusive)
@@ -364,8 +431,8 @@ class SortKeyBridgeProvider : ContentProvider() {
         if (!hasStartMs || !hasEndMs) {
             throw IllegalArgumentException("Both startMs and endMs are required")
         }
-        val startMs = extras.getLong(EXTRA_START_MS)
-        val endMs = extras.getLong(EXTRA_END_MS)
+        val startMs = extras.requireLongExtra(EXTRA_START_MS)
+        val endMs = extras.requireLongExtra(EXTRA_END_MS)
         if (startMs > endMs) {
             throw IllegalArgumentException("startMs must not be greater than endMs")
         }
@@ -436,11 +503,35 @@ class SortKeyBridgeProvider : ContentProvider() {
         putString(RESULT_KEY, json)
     }
 
-    private fun JsonObject.optionalString(key: String): String? {
+    @Suppress("DEPRECATION")
+    private fun Bundle.requireLongExtra(key: String): Long {
+        val value = get(key)
+        if (value !is Long) {
+            throw IllegalArgumentException("$key must be a Long epoch millisecond value")
+        }
+        return value
+    }
+
+    private fun JsonObject.optionalString(key: String, maxLength: Int): String? {
         val element = this[key] ?: return null
         if (element is JsonNull) return null
-        return (element as? JsonPrimitive)?.contentOrNull
+        val primitive = element as? JsonPrimitive
+            ?: throw IllegalArgumentException("$key must be a string")
+        if (!primitive.isString) {
+            throw IllegalArgumentException("$key must be a string")
+        }
+        val value = primitive.content
+        if (value.length > maxLength) {
+            throw IllegalArgumentException("$key exceeds maximum length of $maxLength characters")
+        }
+        return value
     }
+
+    private class MissingSortKeysSnapshot(
+        val totalMissing: Int,
+        val totalCount: Int,
+        val tracks: List<TrackSortKeyBridgeRow>
+    )
 
     private data class PlaybackStatsRange(
         val startMs: Long,
@@ -502,12 +593,19 @@ class SortKeyBridgeProvider : ContentProvider() {
         private const val MAX_TOP_LIMIT = 50
         private const val IPC_CALL_TIMEOUT_MS = 10_000L
         private const val STATS_CALL_TIMEOUT_MS = 20_000L
+        private const val MAX_CONCURRENT_CALLS = 4
+        private const val MAX_UPSERT_PAYLOAD_CHARS = 256_000
+        private const val MAX_FIELD_LENGTH = 512
+        private const val MAX_QUERY_LENGTH = 200
+        private const val MAX_DAILY_SPAN_DAYS = 365L * 5L + 2L
     }
 }
 
 @EntryPoint
 @InstallIn(SingletonComponent::class)
 interface BridgeEntryPoint {
+    fun database(): CurettoDatabase
+
     fun trackDao(): TrackDao
 
     fun trackSortKeyDao(): TrackSortKeyDao

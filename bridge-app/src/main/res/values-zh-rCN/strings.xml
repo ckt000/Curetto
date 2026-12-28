@@ -24,12 +24,13 @@
     <string name="battery_disable_button">关闭电池限制</string>
     <string name="battery_associated_launch_note">部分系统可能不在电池优化列表显示无图标扩展，允许应用启动管理中的自启动、关联启动和后台活动同样有效。若主应用被强杀后无法唤起，请同时允许 Curetto 主应用关联启动/不受电池限制。</string>
     <string name="permissions_title">权限状态</string>
-    <string name="notifications_granted_label">已授予通知权限</string>
+    <string name="notifications_granted_label">已授予通知与本地网络权限</string>
     <string name="notification_permission_banner">尚未授予通知权限，允许后服务状态通知才能正常显示。</string>
     <string name="notification_permission_action">允许通知</string>
     <string name="notification_settings_action">打开通知设置</string>
     <string name="local_network_permission_banner">尚未授予本地网络访问权限，MCP 端点无法接受连接。</string>
     <string name="local_network_permission_action">允许本地网络</string>
+    <string name="local_network_settings_action">打开应用详情</string>
     <string name="badge_running">运行中</string>
     <string name="service_title">MCP 服务</string>
     <string name="service_running">运行中 http://127.0.0.1:%1$d/mcp</string>
@@ -62,6 +63,7 @@
     <string name="reset_token_confirm_message">正在运行的服务会停止，客户端需改用新 Token。</string>
     <string name="action_unknown">未知操作</string>
     <string name="idle_timeout_error">自动停止时间无效</string>
+    <string name="service_stop_before_settings_change">请先停止服务再修改此设置</string>
     <string name="logs_title">实时日志</string>
     <string name="logs_clear">清空日志</string>
     <string name="logs_empty">暂无调用记录</string>

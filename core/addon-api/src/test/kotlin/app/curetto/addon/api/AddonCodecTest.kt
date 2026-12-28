@@ -424,6 +424,21 @@ class AddonCodecTest {
         assertTrue(mixedDecoded.requestLocalNetwork)
     }
 
+    @Test
+    fun decodesUnknownToneEnumUsingDefaultValue() {
+        val bannerJson = """{"type":"banner","text":"Heads up","tone":"FUTURE_TONE"}"""
+        assertEquals(
+            Banner(text = "Heads up", tone = AddonTone.NEUTRAL),
+            AddonCodec.decode<AddonUiElement>(bannerJson)
+        )
+
+        val rowJson = """{"type":"status_row","label":"State","value":"OK","tone":"FUTURE_TONE"}"""
+        assertEquals(
+            StatusRow(label = "State", value = "OK", tone = AddonTone.NEUTRAL),
+            AddonCodec.decode<AddonUiElement>(rowJson)
+        )
+    }
+
     private fun assertEffectType(effect: AddonEffect, expectedType: String) {
         val encoded = AddonCodec.encode(effect)
         val element = Json.parseToJsonElement(encoded).jsonObject

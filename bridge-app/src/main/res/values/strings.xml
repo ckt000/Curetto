@@ -25,12 +25,13 @@
     <string name="battery_disable_button">Disable Battery Restrictions</string>
     <string name="battery_associated_launch_note">Some systems may hide add-ons without a launcher icon from the battery optimization list; allowing auto-start, associated launch, and background activity in app launch management works as well. If the main app cannot be launched after being force-stopped, also allow associated launch and unrestricted battery use for the Curetto main app.</string>
     <string name="permissions_title">Permissions</string>
-    <string name="notifications_granted_label">Notification permission granted</string>
+    <string name="notifications_granted_label">Notification and local network permissions granted</string>
     <string name="notification_permission_banner">Notification permission is not granted; allow it so the service status stays visible.</string>
     <string name="notification_permission_action">Allow Notifications</string>
     <string name="notification_settings_action">Open Notification Settings</string>
     <string name="local_network_permission_banner">Local network access is not granted; the MCP endpoint cannot accept connections without it.</string>
     <string name="local_network_permission_action">Allow Local Network</string>
+    <string name="local_network_settings_action">Open App Details</string>
     <string name="badge_running">Running</string>
     <string name="service_title">MCP Service</string>
     <string name="service_running">Running at http://127.0.0.1:%1$d/mcp</string>
@@ -64,6 +65,7 @@
     <string name="reset_token_confirm_message">The running service stops and clients must use the new token.</string>
     <string name="action_unknown">Unknown action</string>
     <string name="idle_timeout_error">Invalid auto-stop timeout</string>
+    <string name="service_stop_before_settings_change">Stop the service before changing this setting</string>
     <string name="logs_title">Live Logs</string>
     <string name="logs_clear">Clear Logs</string>
     <string name="logs_empty">No calls yet</string>

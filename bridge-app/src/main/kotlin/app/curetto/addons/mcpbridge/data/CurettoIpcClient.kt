@@ -113,8 +113,30 @@ class CurettoIpcClient(context: Context, private val localeTag: String? = null) 
             )
     }
 
-    private fun call(method: String, arg: String?, extras: Bundle?): Bundle? =
-        resolver.call(CONTENT_URI.toUri(), method, arg, extras)
+    private fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        verifyProviderOwnership()
+        return resolver.call(CONTENT_URI.toUri(), method, arg, extras)
+    }
+
+    private fun verifyProviderOwnership() {
+        val packageManager = appContext.packageManager
+        val providerInfo = packageManager.resolveContentProvider(
+            AUTHORITY,
+            PackageManager.ComponentInfoFlags.of(0L)
+        )
+        if (providerInfo?.packageName != TARGET_PACKAGE) {
+            throw SecurityException(
+                "Sort-key provider $AUTHORITY is missing or not owned by $TARGET_PACKAGE"
+            )
+        }
+        if (packageManager.checkSignatures(appContext.packageName, TARGET_PACKAGE) !=
+            PackageManager.SIGNATURE_MATCH
+        ) {
+            throw SecurityException(
+                "Sort-key provider package $TARGET_PACKAGE signature does not match"
+            )
+        }
+    }
 
     private fun localizedContext(): Context {
         val effectiveLocaleTag = localeTag ?: AddonHostPreferences.cachedHostLocaleTag()

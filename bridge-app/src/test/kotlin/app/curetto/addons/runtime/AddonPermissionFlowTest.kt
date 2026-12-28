@@ -76,6 +76,70 @@ class AddonPermissionFlowTest {
         )
     }
 
+    @Test
+    fun resolvesLocalNetworkRequestExtraAndServiceOverride() {
+        assertTrue(
+            shouldRequestLocalNetworkPermission(
+                hasExtra = false,
+                extraValue = false,
+                requestedServiceClassName = null
+            )
+        )
+        assertFalse(
+            shouldRequestLocalNetworkPermission(
+                hasExtra = true,
+                extraValue = false,
+                requestedServiceClassName = null
+            )
+        )
+        assertTrue(
+            shouldRequestLocalNetworkPermission(
+                hasExtra = true,
+                extraValue = true,
+                requestedServiceClassName = null
+            )
+        )
+        assertTrue(
+            shouldRequestLocalNetworkPermission(
+                hasExtra = true,
+                extraValue = false,
+                requestedServiceClassName = BRIDGE_SERVICE_CLASS_NAME
+            )
+        )
+    }
+
+    @Test
+    fun opensAppDetailsOnlyOnSilentPermanentLocalNetworkDenial() {
+        assertTrue(
+            shouldOpenAppDetailsOnLocalNetworkDenial(
+                rationaleBeforeRequest = false,
+                rationaleAfterDenial = false,
+                granted = false
+            )
+        )
+        assertFalse(
+            shouldOpenAppDetailsOnLocalNetworkDenial(
+                rationaleBeforeRequest = false,
+                rationaleAfterDenial = true,
+                granted = false
+            )
+        )
+        assertFalse(
+            shouldOpenAppDetailsOnLocalNetworkDenial(
+                rationaleBeforeRequest = true,
+                rationaleAfterDenial = false,
+                granted = false
+            )
+        )
+        assertFalse(
+            shouldOpenAppDetailsOnLocalNetworkDenial(
+                rationaleBeforeRequest = false,
+                rationaleAfterDenial = false,
+                granted = true
+            )
+        )
+    }
+
     private companion object {
         const val BRIDGE_SERVICE_CLASS_NAME =
             "app.curetto.addons.mcpbridge.service.BridgeMcpService"

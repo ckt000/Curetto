@@ -9,31 +9,34 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Observes package add/remove/replace broadcasts to trigger add-on rediscovery. */
+/** Observes package lifecycle broadcasts to trigger add-on rediscovery. */
 @Singleton
 class AddonPackageMonitor @Inject constructor(@ApplicationContext private val context: Context) {
     private val lock = Any()
 
     @Volatile
-    private var listener: (() -> Unit)? = null
+    private var listener: ((String?) -> Unit)? = null
 
     private var registered = false
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            listener?.invoke()
+            val packageName = intent?.data?.schemeSpecificPart?.takeIf { it.isNotBlank() }
+            listener?.invoke(packageName)
         }
     }
 
     /** Registers the receiver once and routes subsequent package changes to [onPackageChanged]. */
-    fun start(onPackageChanged: () -> Unit) {
+    fun start(onPackageChanged: (String?) -> Unit) {
         synchronized(lock) {
             listener = onPackageChanged
             if (registered) return
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_CHANGED)
                 addAction(Intent.ACTION_PACKAGE_REMOVED)
                 addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addAction(Intent.ACTION_PACKAGE_RESTARTED)
                 addDataScheme("package")
             }
             ContextCompat.registerReceiver(

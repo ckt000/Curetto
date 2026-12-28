@@ -178,5 +178,16 @@ class AddonDiscoveryTest {
             AddonDiscovery.isDeclaredService(addons, "pkg.beta", "pkg.alpha.BridgeService")
         )
         assertFalse(AddonDiscovery.isDeclaredService(addons, "pkg.alpha", ""))
+        assertFalse(AddonDiscovery.isDeclaredService(addons, "pkg.alpha", "   "))
+
+        val blankServiceAddons = AddonDiscovery.aggregate(
+            listOf(
+                DiscoveredAddon(
+                    packageName = "pkg.blank",
+                    descriptor = AddonDescriptor(addonId = "no_service", serviceClassName = "")
+                )
+            )
+        )
+        assertFalse(AddonDiscovery.isDeclaredService(blankServiceAddons, "pkg.blank", ""))
     }
 }
