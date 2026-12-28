@@ -380,11 +380,11 @@ class AddonGatewayImpl @Inject constructor(
     private fun resolveLocaleTag(explicitLocaleTag: String?): String {
         val explicit = explicitLocaleTag?.takeIf { it.isNotBlank() }
         if (explicit != null) return explicit
-        val appLanguageTag = appLanguageGateway.currentLanguage().languageTag
-        if (!appLanguageTag.isNullOrBlank()) return appLanguageTag
+        val appLocaleTag = appLanguageGateway.currentLocaleTag()
+        if (!appLocaleTag.isNullOrBlank()) return appLocaleTag
         val locales = context.resources.configuration.locales
         if (!locales.isEmpty) {
-            val tag = locales[0]?.toLanguageTag()
+            val tag = locales[0].toLanguageTag()
             if (!tag.isNullOrBlank()) return tag
         }
         return Locale.getDefault().toLanguageTag()
