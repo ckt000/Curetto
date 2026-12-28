@@ -83,6 +83,7 @@
     <string name="rule_pattern_placeholder_regex">例如 off vocal|オフボーカル</string>
     <string name="rule_pattern_placeholder_contains">例如 off vocal</string>
     <string name="rule_invalid_regex">正则表达式无效</string>
+    <string name="rule_regex_policy_rejected">正则不能超过 200 字符，且不能包含嵌套量词</string>
     <string name="rule_match_type_label">匹配方式</string>
     <string name="rule_match_contains_option">包含关键词（忽略大小写）</string>
     <string name="rule_match_regex_option">正则表达式</string>

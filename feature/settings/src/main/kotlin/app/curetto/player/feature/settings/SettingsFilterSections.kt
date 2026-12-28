@@ -47,8 +47,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.curetto.player.core.designsystem.R as DesignR
 import app.curetto.player.core.designsystem.component.SectionHeader
+import app.curetto.player.core.model.FilterPatternPolicy
 import app.curetto.player.core.model.FilterRule
 import app.curetto.player.core.model.RuleMatchType
+import app.curetto.player.core.model.RulePatternError
 import app.curetto.player.core.model.RuleTargetField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -375,7 +377,7 @@ internal fun AddRuleDialog(
                     },
                     isError = patternInvalid,
                     supportingText = if (patternInvalid) {
-                        { Text(text = stringResource(R.string.rule_invalid_regex)) }
+                        { Text(text = rulePatternErrorMessage(trimmedPattern)) }
                     } else {
                         null
                     }
@@ -451,6 +453,17 @@ internal fun AddRuleDialog(
             }
         }
     )
+}
+
+@Composable
+private fun rulePatternErrorMessage(pattern: String): String {
+    val errorRes = when (FilterPatternPolicy.regexError(pattern)) {
+        RulePatternError.TOO_LONG,
+        RulePatternError.NESTED_QUANTIFIER -> R.string.rule_regex_policy_rejected
+        RulePatternError.SYNTAX,
+        null -> R.string.rule_invalid_regex
+    }
+    return stringResource(errorRes)
 }
 
 @Composable

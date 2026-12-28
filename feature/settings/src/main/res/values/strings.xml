@@ -83,6 +83,7 @@
     <string name="rule_pattern_placeholder_regex">e.g. off vocal|オフボーカル</string>
     <string name="rule_pattern_placeholder_contains">e.g. off vocal</string>
     <string name="rule_invalid_regex">Invalid regular expression</string>
+    <string name="rule_regex_policy_rejected">Regex must be 200 characters or fewer and cannot contain nested quantifiers</string>
     <string name="rule_match_type_label">Match type</string>
     <string name="rule_match_contains_option">Contains keyword (case-insensitive)</string>
     <string name="rule_match_regex_option">Regular expression</string>
