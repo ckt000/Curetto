@@ -19,6 +19,7 @@ import app.curetto.player.core.model.PreferencesRepository
 import app.curetto.player.core.model.SortDirection
 import app.curetto.player.core.model.TrackSortField
 import app.curetto.player.core.model.UserPreferences
+import app.curetto.player.core.model.WhitelistPathPolicy
 import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
@@ -85,7 +86,7 @@ class PreferencesRepositoryImpl @Inject constructor(
         }
 
     override suspend fun setWhitelistPaths(paths: List<String>) {
-        val normalized = paths.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val normalized = WhitelistPathPolicy.normalizeList(paths)
         dataStore.edit { preferences ->
             preferences[WHITELIST_PATHS] = normalized.toSet()
             if (normalized.isNotEmpty()) preferences.remove(USER_PREFERENCES_REPAIRED)
@@ -99,10 +100,7 @@ class PreferencesRepositoryImpl @Inject constructor(
      * track row.
      */
     override suspend fun applyImportedPreferences(preferences: UserPreferences): Boolean {
-        val whitelist = preferences.whitelistPaths
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .distinct()
+        val whitelist = WhitelistPathPolicy.normalizeList(preferences.whitelistPaths)
         var whitelistApplied = true
         dataStore.edit { stored ->
             if (whitelist.isEmpty()) {
@@ -201,6 +199,6 @@ class PreferencesRepositoryImpl @Inject constructor(
         val ARTIST_SORT_DIRECTION = stringPreferencesKey("artist_sort_direction")
         val PLAYLIST_SORT_FIELD = stringPreferencesKey("playlist_sort_field")
         val PLAYLIST_SORT_DIRECTION = stringPreferencesKey("playlist_sort_direction")
-        val DEFAULT_WHITELIST_PATHS = listOf("Music/sync/")
+        val DEFAULT_WHITELIST_PATHS = listOf(WhitelistPathPolicy.DEFAULT_PATH)
     }
 }

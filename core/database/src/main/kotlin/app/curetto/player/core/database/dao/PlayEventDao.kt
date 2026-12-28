@@ -37,34 +37,34 @@ interface PlayEventDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(events: List<PlayEventEntity>): List<Long>
 
-    @Query("SELECT * FROM play_events ORDER BY startedAtMs ASC")
+    @Query("SELECT * FROM play_events ORDER BY startedAtMs ASC, id ASC")
     fun observeAll(): Flow<List<PlayEventEntity>>
 
-    @Query("SELECT * FROM play_events WHERE isValidPlay = 1 ORDER BY startedAtMs ASC")
+    @Query("SELECT * FROM play_events WHERE isValidPlay = 1 ORDER BY startedAtMs ASC, id ASC")
     fun observeAllValid(): Flow<List<PlayEventEntity>>
 
     @Query(
         "SELECT * FROM play_events WHERE startedAtMs >= :startMs AND startedAtMs < :endMs " +
-            "ORDER BY startedAtMs ASC"
+            "ORDER BY startedAtMs ASC, id ASC"
     )
     fun observeBetween(startMs: Long, endMs: Long): Flow<List<PlayEventEntity>>
 
     @Query(
         "SELECT * FROM play_events WHERE isValidPlay = 1 AND startedAtMs >= :startMs " +
-            "ORDER BY startedAtMs ASC"
+            "ORDER BY startedAtMs ASC, id ASC"
     )
     fun observeValidFrom(startMs: Long): Flow<List<PlayEventEntity>>
 
     @Query(
         "SELECT * FROM play_events WHERE isValidPlay = 1 AND startedAtMs >= :startMs " +
-            "AND startedAtMs < :endMs ORDER BY startedAtMs ASC"
+            "AND startedAtMs < :endMs ORDER BY startedAtMs ASC, id ASC"
     )
     fun observeValidBetween(startMs: Long, endMs: Long): Flow<List<PlayEventEntity>>
 
     @Query(
         "SELECT trackFingerprint, semanticKey, titleSnapshot, albumKeySnapshot, " +
             "albumNameSnapshot, artistsSnapshotJson, startedAtMs, hourOfDay, listenedMs, isHiRes " +
-            "FROM play_events WHERE isValidPlay = 1 ORDER BY startedAtMs ASC"
+            "FROM play_events WHERE isValidPlay = 1 ORDER BY startedAtMs ASC, id ASC"
     )
     fun observeAllValidStats(): Flow<List<PlayEventStatsProjection>>
 
@@ -72,7 +72,7 @@ interface PlayEventDao {
         "SELECT trackFingerprint, semanticKey, titleSnapshot, albumKeySnapshot, " +
             "albumNameSnapshot, artistsSnapshotJson, startedAtMs, hourOfDay, listenedMs, isHiRes " +
             "FROM play_events WHERE isValidPlay = 1 AND startedAtMs >= :startMs " +
-            "ORDER BY startedAtMs ASC"
+            "ORDER BY startedAtMs ASC, id ASC"
     )
     fun observeValidStatsFrom(startMs: Long): Flow<List<PlayEventStatsProjection>>
 
@@ -80,7 +80,7 @@ interface PlayEventDao {
         "SELECT trackFingerprint, semanticKey, titleSnapshot, albumKeySnapshot, " +
             "albumNameSnapshot, artistsSnapshotJson, startedAtMs, hourOfDay, listenedMs, isHiRes " +
             "FROM play_events WHERE isValidPlay = 1 AND startedAtMs >= :startMs " +
-            "AND startedAtMs < :endMs ORDER BY startedAtMs ASC"
+            "AND startedAtMs < :endMs ORDER BY startedAtMs ASC, id ASC"
     )
     fun observeValidStatsBetween(startMs: Long, endMs: Long): Flow<List<PlayEventStatsProjection>>
 
@@ -88,11 +88,11 @@ interface PlayEventDao {
         "SELECT trackFingerprint, semanticKey, titleSnapshot, albumKeySnapshot, " +
             "albumNameSnapshot, artistsSnapshotJson, startedAtMs, hourOfDay, listenedMs, isHiRes " +
             "FROM play_events WHERE isValidPlay = 1 AND startedAtMs >= :startMs " +
-            "AND startedAtMs < :endMs ORDER BY startedAtMs ASC"
+            "AND startedAtMs < :endMs ORDER BY startedAtMs ASC, id ASC"
     )
     suspend fun getValidStatsBetween(startMs: Long, endMs: Long): List<PlayEventStatsProjection>
 
-    @Query("SELECT * FROM play_events ORDER BY startedAtMs ASC")
+    @Query("SELECT * FROM play_events ORDER BY startedAtMs ASC, id ASC")
     suspend fun getAll(): List<PlayEventEntity>
 
     @Query("SELECT * FROM play_events WHERE id > :afterId ORDER BY id ASC LIMIT :limit")

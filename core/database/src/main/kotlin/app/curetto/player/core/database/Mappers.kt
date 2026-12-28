@@ -1,11 +1,13 @@
 package app.curetto.player.core.database
 
 import app.curetto.player.core.database.dao.PlayEventStatsProjection
+import app.curetto.player.core.database.dao.TrackPagedRow
 import app.curetto.player.core.database.entity.FilterRuleEntity
 import app.curetto.player.core.database.entity.PlayEventEntity
 import app.curetto.player.core.database.entity.TrackEntity
 import app.curetto.player.core.database.model.TrackSummaryProjection
 import app.curetto.player.core.model.FilterRule
+import app.curetto.player.core.model.PagedTrackItem
 import app.curetto.player.core.model.PlayEndReason
 import app.curetto.player.core.model.PlayEventRecord
 import app.curetto.player.core.model.RuleMatchType
@@ -46,6 +48,39 @@ fun TrackSummaryProjection.toSummary(): TrackSummary = TrackSummary(
     dateAddedMs = dateAddedMs,
     isExcluded = isExcluded,
     isForceIncluded = isForceIncluded
+)
+
+fun TrackPagedRow.toPagedTrackItem(): PagedTrackItem = PagedTrackItem(
+    track = TrackSummary(
+        fileId = fileId,
+        trackFingerprint = trackFingerprint,
+        semanticKey = semanticKey,
+        contentUri = contentUri,
+        relativePath = relativePath,
+        fileName = fileName,
+        title = title,
+        sortKey = sortKey,
+        artistSortKey = artistSortKey,
+        albumKey = albumKey,
+        albumName = albumName,
+        albumArtists = albumArtists,
+        artists = artists,
+        genres = genres,
+        year = year,
+        trackNumber = trackNumber,
+        discNumber = discNumber,
+        durationMs = durationMs,
+        format = format,
+        sampleRate = sampleRate,
+        bitRate = bitRate,
+        bitDepth = bitDepth,
+        hasArtwork = hasArtwork,
+        isHiRes = isHiRes,
+        dateAddedMs = dateAddedMs,
+        isExcluded = isExcluded,
+        isForceIncluded = isForceIncluded
+    ),
+    sectionHeader = sectionHeader
 )
 
 fun TrackEntity.toSummary(): TrackSummary = TrackSummary(
@@ -90,8 +125,8 @@ fun FilterRuleEntity.toDomain(): FilterRule = FilterRule(
     id = id,
     name = name,
     pattern = pattern,
-    matchType = RuleMatchType.valueOf(matchType),
-    targetField = RuleTargetField.valueOf(targetField),
+    matchType = parseRuleMatchType(matchType),
+    targetField = parseRuleTargetField(targetField),
     maxDurationSec = maxDurationSec,
     isEnabled = isEnabled,
     isPreset = isPreset
@@ -115,7 +150,7 @@ fun PlayEventEntity.toRecord(): PlayEventRecord = PlayEventRecord(
     titleSnapshot = titleSnapshot,
     albumKeySnapshot = albumKeySnapshot,
     albumNameSnapshot = albumNameSnapshot,
-    artistsSnapshot = Json.decodeFromString(stringListSerializer, artistsSnapshotJson),
+    artistsSnapshot = StringListConverter.decodeStringList(artistsSnapshotJson),
     startedAtMs = startedAtMs,
     hourOfDay = hourOfDay,
     listenedMs = listenedMs,
@@ -154,7 +189,7 @@ fun PlayEventStatsProjection.toRecord(
     albumKeySnapshot = albumKeySnapshot,
     albumNameSnapshot = albumNameSnapshot,
     artistsSnapshot = artistsCache.getOrPut(artistsSnapshotJson) {
-        Json.decodeFromString(stringListSerializer, artistsSnapshotJson)
+        StringListConverter.decodeStringList(artistsSnapshotJson)
     },
     startedAtMs = startedAtMs,
     hourOfDay = hourOfDay,
@@ -163,6 +198,12 @@ fun PlayEventStatsProjection.toRecord(
     isValidPlay = true,
     isHiRes = isHiRes
 )
+
+private fun parseRuleMatchType(value: String): RuleMatchType =
+    RuleMatchType.entries.firstOrNull { it.name == value } ?: RuleMatchType.CONTAINS_IGNORE_CASE
+
+private fun parseRuleTargetField(value: String): RuleTargetField =
+    RuleTargetField.entries.firstOrNull { it.name == value } ?: RuleTargetField.TITLE_OR_FILENAME
 
 private fun parsePlayEndReason(value: String): PlayEndReason =
     PlayEndReason.entries.firstOrNull { it.name == value } ?: PlayEndReason.UNKNOWN

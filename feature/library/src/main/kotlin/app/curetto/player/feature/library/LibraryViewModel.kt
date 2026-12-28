@@ -5,8 +5,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
-import androidx.paging.insertSeparators
-import androidx.paging.map
 import app.curetto.player.core.designsystem.text.UiText
 import app.curetto.player.core.model.AlbumSortField
 import app.curetto.player.core.model.AlbumSummary
@@ -15,6 +13,7 @@ import app.curetto.player.core.model.ArtistSummary
 import app.curetto.player.core.model.FolderSummary
 import app.curetto.player.core.model.GenreSummary
 import app.curetto.player.core.model.LibraryRepository
+import app.curetto.player.core.model.PagedTrackItem
 import app.curetto.player.core.model.PlayerGateway
 import app.curetto.player.core.model.PlaylistSortField
 import app.curetto.player.core.model.PlaylistSummary
@@ -24,7 +23,6 @@ import app.curetto.player.core.model.SortDirection
 import app.curetto.player.core.model.TrackSortField
 import app.curetto.player.core.model.TrackSummary
 import app.curetto.player.core.model.UserPreferences
-import app.curetto.player.core.model.songsSectionKeyFor
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -164,14 +162,10 @@ class LibraryViewModel @Inject constructor(
         .map { count -> count == 0 }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
-    /** Paged songs list with section headers inserted for title, artist and album sorting. */
-    val pagedTracks: Flow<PagingData<SongListItem>> = combine(
-        trimmedQuery,
-        songSortPreference
-    ) { search, sort -> search to sort }
-        .flatMapLatest { (search, sort) ->
+    /** Paged songs list with inline section headers aligned 1:1 with Room paging rows. */
+    val pagedTracks: Flow<PagingData<PagedTrackItem>> = trimmedQuery
+        .flatMapLatest { search ->
             libraryRepository.observePagedVisibleTracks(search)
-                .map { pagingData -> pagingData.toSongItems(sort.field) }
         }
         .cachedIn(viewModelScope)
 
@@ -235,8 +229,7 @@ class LibraryViewModel @Inject constructor(
             val located = runCatching {
                 libraryRepository.locateVisibleTrack(
                     fileId = playing.fileId,
-                    trackFingerprint = playing.trackFingerprint,
-                    sortField = preferences.value.trackSortField
+                    trackFingerprint = playing.trackFingerprint
                 )
             }
             if (located.isFailure) {
@@ -483,31 +476,3 @@ private fun SortDirection.toggled(): SortDirection =
     if (this == SortDirection.ASCENDING) SortDirection.DESCENDING else SortDirection.ASCENDING
 
 private data class SongSortPreference(val field: TrackSortField, val direction: SortDirection)
-
-private fun PagingData<TrackSummary>.toSongItems(
-    sortField: TrackSortField
-): PagingData<SongListItem> {
-    val linear = sortField == TrackSortField.DATE_ADDED ||
-        sortField == TrackSortField.DURATION
-    val trackItems = map<TrackSummary, SongListItem.Track> { summary ->
-        SongListItem.Track(summary)
-    }
-    return trackItems.insertSeparators<SongListItem.Track, SongListItem> { before, after ->
-        if (linear || after == null) return@insertSeparators null
-        val afterKey = after.summary.songSectionKey(sortField)
-        val beforeKey = before?.summary?.songSectionKey(sortField)
-        if (beforeKey == afterKey) {
-            null
-        } else {
-            SongListItem.Header(sectionKey = afterKey, anchorFileId = after.summary.fileId)
-        }
-    }
-}
-
-private fun TrackSummary.songSectionKey(sortField: TrackSortField): String = songsSectionKeyFor(
-    sortField = sortField,
-    sortKey = sortKey,
-    artistSortKey = artistSortKey,
-    artists = artists,
-    albumName = albumName
-)

@@ -15,6 +15,7 @@ import app.curetto.player.core.database.entity.PlaylistEntity
 import app.curetto.player.core.database.entity.PlaylistTrackEntity
 import app.curetto.player.core.database.model.TrackSummaryProjection
 import app.curetto.player.core.database.toDetail
+import app.curetto.player.core.database.toPagedTrackItem
 import app.curetto.player.core.database.toSummary
 import app.curetto.player.core.model.AlbumSortField
 import app.curetto.player.core.model.AlbumSummary
@@ -24,6 +25,7 @@ import app.curetto.player.core.model.FolderSummary
 import app.curetto.player.core.model.GenreSummary
 import app.curetto.player.core.model.LibraryRepository
 import app.curetto.player.core.model.LrcLine
+import app.curetto.player.core.model.PagedTrackItem
 import app.curetto.player.core.model.PlaylistEntry
 import app.curetto.player.core.model.PlaylistSortField
 import app.curetto.player.core.model.PlaylistSummary
@@ -34,7 +36,6 @@ import app.curetto.player.core.model.TrackDetail
 import app.curetto.player.core.model.TrackLocateResult
 import app.curetto.player.core.model.TrackSortField
 import app.curetto.player.core.model.TrackSummary
-import app.curetto.player.core.model.songsSectionKeyFor
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import java.util.Locale
@@ -79,6 +80,16 @@ class LibraryRepositoryImpl @Inject constructor(
     private val pinyinFallbackForHan: Flow<Boolean> = preferencesRepository.observePreferences()
         .map { it.pinyinFallbackForHan }
         .distinctUntilChanged()
+
+    private val trackOrderPreference: Flow<TrackOrderPreference> =
+        preferencesRepository.observePreferences()
+            .map { preferences ->
+                TrackOrderPreference(
+                    preferences.trackSortField,
+                    preferences.trackSortDirection
+                )
+            }
+            .distinctUntilChanged()
 
     private val trackSortPreference: Flow<PinyinSortPreference<TrackSortField>> =
         preferencesRepository.observePreferences()
@@ -168,9 +179,9 @@ class LibraryRepositoryImpl @Inject constructor(
         database.invalidationTracker.createFlow("tracks").map { }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    override fun observePagedVisibleTracks(query: String): Flow<PagingData<TrackSummary>> {
+    override fun observePagedVisibleTracks(query: String): Flow<PagingData<PagedTrackItem>> {
         val escapedQuery = escapeLikeQuery(query.trim())
-        return trackSortPreference.flatMapLatest { sort ->
+        return trackOrderPreference.flatMapLatest { sort ->
             Pager(
                 config = PagingConfig(
                     pageSize = PAGE_SIZE,
@@ -186,7 +197,7 @@ class LibraryRepositoryImpl @Inject constructor(
                     )
                 }
             ).flow.map { pagingData ->
-                pagingData.map { projection -> projection.toSummary() }
+                pagingData.map { row -> row.toPagedTrackItem() }
             }
         }.flowOn(Dispatchers.Default)
     }
@@ -207,41 +218,23 @@ class LibraryRepositoryImpl @Inject constructor(
     override suspend fun locateVisibleTrack(
         fileId: Long,
         trackFingerprint: String,
-        sortField: TrackSortField,
         query: String
     ): TrackLocateResult? {
         val escapedQuery = escapeLikeQuery(query.trim())
-        val sort = trackSortPreference.first()
-        // The DAO call dispatches itself; the section walk below is CPU bound.
+        val sort = trackOrderPreference.first()
         return withContext(Dispatchers.Default) {
             val rows = trackDao.getVisibleSectionRows(
                 escapedQuery = escapedQuery,
-                sortField = sortField.name,
+                sortField = sort.field.name,
                 ascending = sort.ascending
             )
-            val isLinear = sortField == TrackSortField.DATE_ADDED ||
-                sortField == TrackSortField.DURATION
-            var previousKey: String? = null
-            var itemIndex = 0
             var fingerprintMatch: TrackLocateResult? = null
-            for (row in rows) {
-                if (!isLinear) {
-                    val key = songsSectionKeyFor(
-                        sortField = sortField,
-                        sortKey = row.sortKey,
-                        artistSortKey = row.artistSortKey,
-                        artists = row.artists,
-                        albumName = row.albumName
-                    )
-                    if (key != previousKey) {
-                        itemIndex++
-                        previousKey = key
-                    }
-                }
+            for (index in rows.indices) {
+                val row = rows[index]
                 if (row.fileId == fileId) {
                     return@withContext TrackLocateResult(
                         fileId = row.fileId,
-                        itemIndex = itemIndex
+                        itemIndex = index
                     )
                 }
                 if (fingerprintMatch == null &&
@@ -250,17 +243,16 @@ class LibraryRepositoryImpl @Inject constructor(
                 ) {
                     fingerprintMatch = TrackLocateResult(
                         fileId = row.fileId,
-                        itemIndex = itemIndex
+                        itemIndex = index
                     )
                 }
-                itemIndex++
             }
             fingerprintMatch
         }
     }
 
     override suspend fun getVisibleSectionStarts(query: String): Map<String, Int> {
-        val sort = trackSortPreference.first()
+        val sort = trackOrderPreference.first()
         if (sort.field != TrackSortField.TITLE && sort.field != TrackSortField.ARTIST) {
             return emptyMap()
         }
@@ -272,23 +264,14 @@ class LibraryRepositoryImpl @Inject constructor(
                 ascending = sort.ascending
             )
             val starts = LinkedHashMap<String, Int>()
-            var previousKey: String? = null
-            var trackOffset = 0
-            var headerCount = 0
-            for (row in rows) {
-                val key = songsSectionKeyFor(
-                    sortField = sort.field,
-                    sortKey = row.sortKey,
-                    artistSortKey = row.artistSortKey,
-                    artists = row.artists,
-                    albumName = row.albumName
-                )
-                if (key != previousKey) {
-                    starts.putIfAbsent(key, trackOffset + headerCount)
-                    headerCount++
-                    previousKey = key
+            for (index in rows.indices) {
+                val row = rows[index]
+                val key = if (sort.field == TrackSortField.TITLE) {
+                    row.titleSectionKey
+                } else {
+                    row.artistSectionKey
                 }
-                trackOffset++
+                starts.putIfAbsent(key, index)
             }
             starts
         }
@@ -523,10 +506,7 @@ class LibraryRepositoryImpl @Inject constructor(
     override suspend fun renamePlaylist(playlistId: Long, newName: String) {
         val cleanedName = newName.trim()
         if (cleanedName.isEmpty()) return
-        val playlist = playlistDao.getPlaylist(playlistId) ?: return
-        playlistDao.updatePlaylist(
-            playlist.copy(name = cleanedName, updatedAtMs = System.currentTimeMillis())
-        )
+        playlistDao.renamePlaylist(playlistId, cleanedName, System.currentTimeMillis())
     }
 
     override suspend fun deletePlaylist(playlistId: Long) {
@@ -704,6 +684,11 @@ class LibraryRepositoryImpl @Inject constructor(
         private const val PREFETCH_DISTANCE = 30
         private const val INITIAL_LOAD_SIZE = 120
     }
+}
+
+private data class TrackOrderPreference(val field: TrackSortField, val direction: SortDirection) {
+    val ascending: Int
+        get() = if (direction == SortDirection.ASCENDING) 1 else 0
 }
 
 private data class PinyinSortPreference<T>(

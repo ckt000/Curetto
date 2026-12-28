@@ -35,7 +35,8 @@ fun evaluateFilterRules(rules: List<FilterRule>, text: String): List<RuleTestEva
                 val regex = FilterPatternPolicy.compileRegex(rule.pattern)
                 RuleTestEvaluation(
                     rule = rule,
-                    matched = regex != null && regex.containsMatchIn(boundedText),
+                    matched = regex != null &&
+                        FilterPatternPolicy.findWithBudget(regex, boundedText),
                     invalidPattern = rule.pattern.isNotEmpty() && regex == null
                 )
             }

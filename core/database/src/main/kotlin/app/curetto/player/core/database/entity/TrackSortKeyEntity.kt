@@ -1,6 +1,7 @@
 package app.curetto.player.core.database.entity
 
 import androidx.room3.Entity
+import androidx.room3.Index
 import androidx.room3.PrimaryKey
 
 /**
@@ -8,7 +9,10 @@ import androidx.room3.PrimaryKey
  * or re-tagging never loses the key. [semanticKey] is used only as a relink fallback when the
  * fingerprint is not found in the current library.
  */
-@Entity(tableName = "track_sort_keys")
+@Entity(
+    tableName = "track_sort_keys",
+    indices = [Index("semanticKey")]
+)
 data class TrackSortKeyEntity(
     @PrimaryKey val trackFingerprint: String,
     val semanticKey: String,

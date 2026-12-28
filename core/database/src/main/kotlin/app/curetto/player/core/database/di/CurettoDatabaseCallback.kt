@@ -5,13 +5,23 @@ import androidx.sqlite.SQLiteConnection
 import app.curetto.player.core.database.PresetFilterRules
 
 /**
- * Seeds the five preset filter rules when Room creates the database for the first time.
+ * Seeds the five preset filter rules when Room creates the database for the first time or after
+ * a destructive migration recreates the schema.
  *
- * [onCreate] runs inside the initial schema transaction after all tables exist, so these raw
- * inserts commit atomically with the schema. The count guard keeps seeding idempotent.
+ * [onCreate] and [onDestructiveMigration] run inside the schema transaction after all tables
+ * exist, so these raw inserts commit atomically with the schema. The count guard keeps seeding
+ * idempotent.
  */
 class CurettoDatabaseCallback : RoomDatabase.Callback() {
     override suspend fun onCreate(connection: SQLiteConnection) {
+        seedPresetRules(connection)
+    }
+
+    override suspend fun onDestructiveMigration(connection: SQLiteConnection) {
+        seedPresetRules(connection)
+    }
+
+    private fun seedPresetRules(connection: SQLiteConnection) {
         if (hasAnyFilterRule(connection)) return
         connection.prepare(INSERT_PRESET_RULE_SQL).use { statement ->
             PresetFilterRules.all.forEach { rule ->

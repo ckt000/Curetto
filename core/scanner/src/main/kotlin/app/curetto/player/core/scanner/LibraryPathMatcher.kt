@@ -1,5 +1,7 @@
 package app.curetto.player.core.scanner
 
+import app.curetto.player.core.model.WhitelistPathPolicy
+
 /**
  * Normalization and matching for the user-configured folder whitelist and MediaStore
  * RELATIVE_PATH values. Paths are stored as `Dir/Sub/` with forward slashes and a trailing
@@ -10,15 +12,10 @@ object LibraryPathMatcher {
     private val MULTI_SLASH = Regex("/+")
 
     /**
-     * Returns the normalized prefix (`Music/sync/`), an empty string for the root directory, or
-     * null when [raw] is blank.
+     * Returns the normalized whitelist prefix (`Music/sync/`), or null when [raw] is blank,
+     * root-only (`"/"`, `"\\"`, `"primary:"`), or contains `.` / `..` segments.
      */
-    fun normalizeDirectoryPrefix(raw: String): String? {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return null
-        val collapsed = collapse(trimmed)
-        return if (collapsed.isEmpty()) "" else "$collapsed/"
-    }
+    fun normalizeDirectoryPrefix(raw: String): String? = WhitelistPathPolicy.normalize(raw)
 
     fun normalizeRelativePath(raw: String): String {
         val collapsed = collapse(raw)
@@ -30,7 +27,7 @@ object LibraryPathMatcher {
         val path = normalizeRelativePath(relativePath)
         return whitelistPaths.any { entry ->
             val prefix = normalizeDirectoryPrefix(entry) ?: return@any false
-            prefix.isEmpty() || path.startsWith(prefix, ignoreCase = true)
+            path.startsWith(prefix, ignoreCase = true)
         }
     }
 
@@ -58,7 +55,12 @@ object LibraryPathMatcher {
     }
 
     private fun collapse(raw: String): String {
-        val replaced = raw.trim().replace('\\', '/').removePrefix("primary:")
-        return replaced.replace(MULTI_SLASH, "/").trim('/')
+        val replaced = raw.trim().replace('\\', '/')
+        val withoutPrimary = if (replaced.startsWith("primary:", ignoreCase = true)) {
+            replaced.substring("primary:".length)
+        } else {
+            replaced
+        }
+        return withoutPrimary.replace(MULTI_SLASH, "/").trim('/')
     }
 }

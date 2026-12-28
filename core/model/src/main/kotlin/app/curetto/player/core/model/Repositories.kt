@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 /** A genre name with the number of visible tracks carrying it. */
 data class GenreSummary(val name: String, val trackCount: Int)
 
-/** A visible track's identity and its LazyColumn item index, including section headers. */
+/** A visible track's identity and its 0-based 1:1 row index in the paged songs query. */
 data class TrackLocateResult(val fileId: Long, val itemIndex: Int)
 
 interface LibraryRepository {
@@ -15,14 +15,13 @@ interface LibraryRepository {
 
     fun observeVisibleTrackCount(): Flow<Int>
 
-    fun observePagedVisibleTracks(query: String = ""): Flow<PagingData<TrackSummary>>
+    fun observePagedVisibleTracks(query: String = ""): Flow<PagingData<PagedTrackItem>>
 
     suspend fun getPlayableVisibleTracks(query: String = ""): List<TrackSummary>
 
     suspend fun locateVisibleTrack(
         fileId: Long,
         trackFingerprint: String,
-        sortField: TrackSortField,
         query: String = ""
     ): TrackLocateResult?
 
@@ -170,13 +169,11 @@ interface PlayerGateway {
 }
 
 /**
- * Section label rule shared by the songs list, its fast index and the paged separator stream.
+ * Section label rule shared by the songs list, its fast index and the canonical SQL sort columns.
  *
- * This is the grouping rule shared with the repository SQL order: [sortKey] and [artistSortKey]
- * must be the stored database keys, never a dynamic pinyin fallback key. For TITLE a missing
- * stored key falls into the unresolved-kanji section (which SQL orders last); for ARTIST a
- * missing artistSortKey falls back to the first artist's local sort key, matching the SQL
- * first-artist extraction.
+ * [sortKey] and [artistSortKey] must be the stored database keys, never a dynamic pinyin fallback
+ * key. Delegates to [JapaneseSortText.canonicalTitleSortKey] and
+ * [JapaneseSortText.canonicalArtistSortKey] so Kotlin and SQLite share one source of truth.
  */
 fun songsSectionKeyFor(
     sortField: TrackSortField,
@@ -186,11 +183,14 @@ fun songsSectionKeyFor(
     albumName: String,
     albumFallback: String = ""
 ): String = when (sortField) {
-    TrackSortField.TITLE -> JapaneseSortText.sectionKey(sortKey)
-    TrackSortField.ARTIST -> JapaneseSortText.sectionKey(
-        artistSortKey?.takeIf { it.isNotBlank() }
-            ?: JapaneseSortText.localSortKey(artists.firstOrNull().orEmpty())
-    )
-    TrackSortField.ALBUM -> albumName.ifBlank { albumFallback }
+    TrackSortField.TITLE -> JapaneseSortText.canonicalTitleSortKey(
+        sortKey = sortKey,
+        title = ""
+    ).sectionKey
+    TrackSortField.ARTIST -> JapaneseSortText.canonicalArtistSortKey(
+        artistSortKey = artistSortKey,
+        firstArtist = artists.firstOrNull()
+    ).sectionKey
+    TrackSortField.ALBUM -> albumName.trim().ifBlank { albumFallback }
     TrackSortField.DATE_ADDED, TrackSortField.DURATION -> albumFallback
 }

@@ -35,6 +35,9 @@ data class TrackSummary(
     val isForceIncluded: Boolean
 )
 
+/** One paged songs row carrying its optional inline section header (1:1 with Room paging rows). */
+data class PagedTrackItem(val track: TrackSummary, val sectionHeader: String?)
+
 data class TrackDetail(
     val summary: TrackSummary,
     val sizeBytes: Long,

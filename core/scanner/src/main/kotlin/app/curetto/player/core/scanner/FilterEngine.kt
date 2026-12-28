@@ -56,7 +56,7 @@ class CompiledFilterRules internal constructor(private val entries: List<Compile
                     fields.any { it.contains(rule.pattern, ignoreCase = true) }
                 RuleMatchType.REGEX -> {
                     val compiled = regex ?: return false
-                    fields.any { compiled.containsMatchIn(it) }
+                    fields.any { FilterPatternPolicy.findWithBudget(compiled, it) }
                 }
             }
         }

@@ -10,8 +10,8 @@ import androidx.room3.PrimaryKey
         Index("trackFingerprint"),
         Index("semanticKey"),
         Index("albumKey"),
-        Index("isExcluded"),
-        Index("relativePath")
+        Index(value = ["isExcluded", "isForceIncluded"]),
+        Index("needsSortKey")
     ]
 )
 data class TrackEntity(
@@ -25,6 +25,12 @@ data class TrackEntity(
     val sortKey: String?,
     val needsSortKey: Boolean,
     val artistSortKey: String?,
+    val titleSortCategory: Int,
+    val titleOrderKey: String,
+    val titleSectionKey: String,
+    val artistSortCategory: Int,
+    val artistOrderKey: String,
+    val artistSectionKey: String,
     val albumKey: String,
     val albumName: String,
     val albumArtists: List<String>,

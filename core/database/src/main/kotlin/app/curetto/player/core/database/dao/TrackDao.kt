@@ -14,8 +14,8 @@ import app.curetto.player.core.database.model.TrackScanState
 import app.curetto.player.core.database.model.TrackSummaryProjection
 import kotlinx.coroutines.flow.Flow
 
-/** Keeps each bulk `IN (:fileIds)` delete well inside SQLite's bound-variable limit. */
-private const val DELETE_CHUNK_SIZE = 500
+/** Keeps each bulk `IN (:fileIds)` query or delete well inside SQLite's bound-variable limit. */
+private const val ID_CHUNK_SIZE = 500
 
 private const val TRACK_SUMMARY_COLUMNS =
     "fileId, trackFingerprint, semanticKey, contentUri, relativePath, fileName, " +
@@ -28,6 +28,10 @@ private const val TRACK_BRIDGE_COLUMNS =
     "trackFingerprint, semanticKey, title, artists, albumName, sortKey, fileName, " +
         "artistSortKey, isExcluded"
 
+private const val CANONICAL_SORT_COLUMNS =
+    "titleSortCategory, titleOrderKey, titleSectionKey, " +
+        "artistSortCategory, artistOrderKey, artistSectionKey"
+
 private const val VISIBLE_TRACK_FILTER = "(isExcluded = 0 OR isForceIncluded = 1)"
 
 private const val TRACK_SEARCH_FILTER =
@@ -35,104 +39,109 @@ private const val TRACK_SEARCH_FILTER =
         "OR title COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
         "OR albumName COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
         "OR fileName COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
-        "OR artists COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
-        "OR albumArtists COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\')"
+        "OR (json_valid(artists) AND EXISTS (" +
+        "SELECT 1 FROM json_each(artists) " +
+        "WHERE value COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\'" +
+        ")) " +
+        "OR (json_valid(albumArtists) AND EXISTS (" +
+        "SELECT 1 FROM json_each(albumArtists) " +
+        "WHERE value COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\'" +
+        ")))"
+
+private const val DEFAULT_TITLE_ORDER_BY =
+    " ORDER BY titleSortCategory ASC, titleOrderKey ASC, fileId ASC"
 
 /**
- * Extracts the first artist from the JSON array stored in [TrackEntity.artists] using SQLite's
- * JSON1 extension provided by `BundledSQLiteDriver`. Non-JSON values are preserved as-is.
- */
-private const val FIRST_ARTIST_SQL =
-    "CASE " +
-        "WHEN artists IS NULL OR artists = '' THEN '' " +
-        "WHEN json_valid(artists) THEN COALESCE(NULLIF(json_extract(artists, '$[0]'), ''), '') " +
-        "ELSE artists " +
-        "END"
-
-private const val TRACK_ARTIST_SORT_EXPR =
-    "COALESCE(NULLIF(artistSortKey, ''), " + FIRST_ARTIST_SQL + ", '')"
-
-private const val TITLE_FIRST_CP = "unicode(trim(COALESCE(NULLIF(sortKey, ''), '')))"
-private const val ARTIST_FIRST_CP = "unicode(trim(" + TRACK_ARTIST_SORT_EXPR + "))"
-
-private const val TITLE_SORT_CATEGORY_SQL =
-    "CASE " +
-        "WHEN $TITLE_FIRST_CP IS NULL THEN 3 " +
-        "WHEN ($TITLE_FIRST_CP BETWEEN 65 AND 90) " +
-        "OR ($TITLE_FIRST_CP BETWEEN 97 AND 122) THEN 0 " +
-        "WHEN ($TITLE_FIRST_CP BETWEEN 12353 AND 12438) " +
-        "OR ($TITLE_FIRST_CP BETWEEN 12449 AND 12534) THEN 1 " +
-        "WHEN ($TITLE_FIRST_CP BETWEEN 44032 AND 55203) " +
-        "OR ($TITLE_FIRST_CP BETWEEN 4352 AND 4607) " +
-        "OR ($TITLE_FIRST_CP BETWEEN 12592 AND 12687) THEN 2 " +
-        "WHEN ($TITLE_FIRST_CP BETWEEN 19968 AND 40959) " +
-        "OR ($TITLE_FIRST_CP BETWEEN 13312 AND 19903) " +
-        "OR ($TITLE_FIRST_CP BETWEEN 63744 AND 64255) THEN 3 " +
-        "ELSE 4 END"
-
-private const val ARTIST_SORT_CATEGORY_SQL =
-    "CASE " +
-        "WHEN $ARTIST_FIRST_CP IS NULL THEN 3 " +
-        "WHEN ($ARTIST_FIRST_CP BETWEEN 65 AND 90) " +
-        "OR ($ARTIST_FIRST_CP BETWEEN 97 AND 122) THEN 0 " +
-        "WHEN ($ARTIST_FIRST_CP BETWEEN 12353 AND 12438) " +
-        "OR ($ARTIST_FIRST_CP BETWEEN 12449 AND 12534) THEN 1 " +
-        "WHEN ($ARTIST_FIRST_CP BETWEEN 44032 AND 55203) " +
-        "OR ($ARTIST_FIRST_CP BETWEEN 4352 AND 4607) " +
-        "OR ($ARTIST_FIRST_CP BETWEEN 12592 AND 12687) THEN 2 " +
-        "WHEN ($ARTIST_FIRST_CP BETWEEN 19968 AND 40959) " +
-        "OR ($ARTIST_FIRST_CP BETWEEN 13312 AND 19903) " +
-        "OR ($ARTIST_FIRST_CP BETWEEN 63744 AND 64255) THEN 3 " +
-        "ELSE 4 END"
-
-/**
- * A single ORDER BY covers all five sort fields and both directions so the paged list, its
- * playback queue and the locate query can never disagree about ordering.
+ * Single canonical ORDER BY shared by the paged songs list, its playback queue, locate queries,
+ * and section-start queries. Uses precomputed [app.curetto.player.core.model.JapaneseSortText]
+ * canonical columns so SQLite ordering always agrees with `songsSectionKeyFor`.
  */
 private const val TRACK_SORT_ORDER_BY =
     " ORDER BY " +
         "CASE " +
-        "WHEN :sortField = 'TITLE' AND :ascending = 1 THEN " + TITLE_SORT_CATEGORY_SQL + " " +
-        "WHEN :sortField = 'ARTIST' AND :ascending = 1 THEN " + ARTIST_SORT_CATEGORY_SQL + " " +
+        "WHEN :sortField = 'TITLE' AND :ascending = 1 THEN titleSortCategory " +
+        "WHEN :sortField = 'ARTIST' AND :ascending = 1 THEN artistSortCategory " +
         "ELSE 0 END ASC, " +
         "CASE " +
-        "WHEN :sortField = 'TITLE' AND :ascending = 0 THEN " + TITLE_SORT_CATEGORY_SQL + " " +
-        "WHEN :sortField = 'ARTIST' AND :ascending = 0 THEN " + ARTIST_SORT_CATEGORY_SQL + " " +
+        "WHEN :sortField = 'TITLE' AND :ascending = 0 THEN titleSortCategory " +
+        "WHEN :sortField = 'ARTIST' AND :ascending = 0 THEN artistSortCategory " +
         "ELSE 0 END DESC, " +
-        "CASE WHEN :sortField = 'TITLE' AND :ascending = 1 " +
-        "THEN COALESCE(NULLIF(sortKey, ''), title) END COLLATE NOCASE ASC, " +
-        "CASE WHEN :sortField = 'TITLE' AND :ascending = 0 " +
-        "THEN COALESCE(NULLIF(sortKey, ''), title) END COLLATE NOCASE DESC, " +
-        "CASE WHEN :sortField = 'ARTIST' AND :ascending = 1 " +
-        "THEN " + TRACK_ARTIST_SORT_EXPR + " END COLLATE NOCASE ASC, " +
-        "CASE WHEN :sortField = 'ARTIST' AND :ascending = 0 " +
-        "THEN " + TRACK_ARTIST_SORT_EXPR + " END COLLATE NOCASE DESC, " +
+        "CASE WHEN :sortField = 'TITLE' AND :ascending = 1 THEN titleOrderKey END ASC, " +
+        "CASE WHEN :sortField = 'TITLE' AND :ascending = 0 THEN titleOrderKey END DESC, " +
+        "CASE WHEN :sortField = 'ARTIST' AND :ascending = 1 THEN artistOrderKey END ASC, " +
+        "CASE WHEN :sortField = 'ARTIST' AND :ascending = 0 THEN artistOrderKey END DESC, " +
         "CASE WHEN :sortField = 'ALBUM' AND :ascending = 1 " +
-        "THEN albumName END COLLATE NOCASE ASC, " +
+        "THEN lower(trim(albumName)) END ASC, " +
         "CASE WHEN :sortField = 'ALBUM' AND :ascending = 0 " +
-        "THEN albumName END COLLATE NOCASE DESC, " +
+        "THEN lower(trim(albumName)) END DESC, " +
+        "CASE WHEN :sortField = 'ALBUM' AND :ascending = 1 THEN albumName END ASC, " +
+        "CASE WHEN :sortField = 'ALBUM' AND :ascending = 0 THEN albumName END DESC, " +
         "CASE WHEN :sortField = 'DATE_ADDED' AND :ascending = 1 THEN dateAddedMs END ASC, " +
         "CASE WHEN :sortField = 'DATE_ADDED' AND :ascending = 0 THEN dateAddedMs END DESC, " +
         "CASE WHEN :sortField = 'DURATION' AND :ascending = 1 THEN durationMs END ASC, " +
         "CASE WHEN :sortField = 'DURATION' AND :ascending = 0 THEN durationMs END DESC, " +
-        "CASE WHEN :sortField = 'ARTIST' THEN albumName END COLLATE NOCASE ASC, " +
+        "CASE WHEN :sortField = 'ARTIST' THEN lower(trim(albumName)) END ASC, " +
+        "CASE WHEN :sortField = 'ARTIST' THEN albumName END ASC, " +
         "CASE WHEN :sortField = 'ARTIST' OR :sortField = 'ALBUM' " +
         "THEN COALESCE(discNumber, 2147483647) END ASC, " +
         "CASE WHEN :sortField = 'ARTIST' OR :sortField = 'ALBUM' " +
         "THEN COALESCE(trackNumber, 2147483647) END ASC, " +
-        "COALESCE(NULLIF(sortKey, ''), title) COLLATE NOCASE ASC, " +
+        "titleOrderKey ASC, " +
         "fileId ASC"
 
-/** Minimal row needed to derive songs section boundaries without loading full summaries. */
+private const val SECTION_GROUP_SQL =
+    "CASE " +
+        "WHEN :sortField = 'TITLE' THEN titleSectionKey " +
+        "WHEN :sortField = 'ARTIST' THEN artistSectionKey " +
+        "WHEN :sortField = 'ALBUM' THEN lower(trim(albumName)) " +
+        "ELSE NULL END"
+
+private const val SECTION_LABEL_SQL =
+    "CASE " +
+        "WHEN :sortField = 'TITLE' THEN titleSectionKey " +
+        "WHEN :sortField = 'ARTIST' THEN artistSectionKey " +
+        "WHEN :sortField = 'ALBUM' THEN trim(albumName) " +
+        "ELSE NULL END"
+
+/** Paged track row carrying the inline section header computed over the full sorted query. */
 @ColumnTypeConverters(StringListConverter::class)
-data class TrackSectionRow(
+data class TrackPagedRow(
     val fileId: Long,
     val trackFingerprint: String,
+    val semanticKey: String,
+    val contentUri: String,
+    val relativePath: String,
+    val fileName: String,
     val title: String,
     val sortKey: String?,
     val artistSortKey: String?,
+    val albumKey: String,
     val albumName: String,
-    val artists: List<String>
+    val albumArtists: List<String>,
+    val artists: List<String>,
+    val genres: List<String>,
+    val year: Int?,
+    val trackNumber: Int?,
+    val discNumber: Int?,
+    val durationMs: Long,
+    val format: String,
+    val sampleRate: Int,
+    val bitRate: Int,
+    val bitDepth: Int,
+    val hasArtwork: Boolean,
+    val isHiRes: Boolean,
+    val dateAddedMs: Long,
+    val isExcluded: Boolean,
+    val isForceIncluded: Boolean,
+    val sectionHeader: String?
+)
+
+/** Minimal row needed to derive 1:1 track indices and section starts. */
+data class TrackSectionRow(
+    val fileId: Long,
+    val trackFingerprint: String,
+    val titleSectionKey: String,
+    val artistSectionKey: String
 )
 
 /** Only the genres column, so the genre list never loads a full track projection. */
@@ -151,6 +160,12 @@ data class TrackScanRow(
     val sortKey: String?,
     val needsSortKey: Boolean,
     val artistSortKey: String?,
+    val titleSortCategory: Int,
+    val titleOrderKey: String,
+    val titleSectionKey: String,
+    val artistSortCategory: Int,
+    val artistOrderKey: String,
+    val artistSectionKey: String,
     val artists: List<String>,
     val durationMs: Long,
     val isExcluded: Boolean,
@@ -193,7 +208,7 @@ data class TrackSortKeyBridgeRow(
 @Dao
 @DaoReturnTypeConverters(PagingSourceDaoReturnTypeConverter::class)
 interface TrackDao {
-    @Query("SELECT * FROM tracks ORDER BY sortKey COLLATE NOCASE")
+    @Query("SELECT * FROM tracks" + DEFAULT_TITLE_ORDER_BY)
     suspend fun getAllEntities(): List<TrackEntity>
 
     @Query("SELECT * FROM tracks WHERE fileId = :fileId LIMIT 1")
@@ -204,9 +219,9 @@ interface TrackDao {
 
     @Query(
         "SELECT fileId, trackFingerprint, semanticKey, relativePath, fileName, title, " +
-            "sortKey, needsSortKey, artistSortKey, artists, durationMs, isExcluded, " +
-            "isForceIncluded, externalLrcUri, excludedByRuleId, dateModifiedSec, sizeBytes " +
-            "FROM tracks"
+            "sortKey, needsSortKey, artistSortKey, " + CANONICAL_SORT_COLUMNS + ", " +
+            "artists, durationMs, isExcluded, isForceIncluded, externalLrcUri, " +
+            "excludedByRuleId, dateModifiedSec, sizeBytes FROM tracks"
     )
     suspend fun getScanRows(): List<TrackScanRow>
 
@@ -229,8 +244,8 @@ interface TrackDao {
     suspend fun countMissingSortKeys(): Int
 
     @Query(
-        "SELECT COUNT(*) FROM tracks WHERE (isExcluded = 0 OR isForceIncluded = 1) " +
-            "AND (needsSortKey = 1 OR sortKey IS NULL OR sortKey = '')"
+        "SELECT COUNT(*) FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
+            " AND (needsSortKey = 1 OR sortKey IS NULL OR sortKey = '')"
     )
     suspend fun countMissingVisibleSortKeys(): Int
 
@@ -268,13 +283,10 @@ interface TrackDao {
 
     @Query(
         "SELECT " + TRACK_BRIDGE_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
-            " AND (title COLLATE NOCASE LIKE '%' || :query || '%' ESCAPE '\\' " +
-            "OR albumName COLLATE NOCASE LIKE '%' || :query || '%' ESCAPE '\\' " +
-            "OR fileName COLLATE NOCASE LIKE '%' || :query || '%' ESCAPE '\\' " +
-            "OR artists COLLATE NOCASE LIKE '%' || :query || '%' ESCAPE '\\') " +
-            "ORDER BY title COLLATE NOCASE LIMIT :limit"
+            " AND " + TRACK_SEARCH_FILTER +
+            " ORDER BY title COLLATE NOCASE, fileId ASC LIMIT :limit"
     )
-    suspend fun searchTracks(query: String, limit: Int): List<TrackSortKeyBridgeRow>
+    suspend fun searchTracks(escapedQuery: String, limit: Int): List<TrackSortKeyBridgeRow>
 
     @Upsert
     suspend fun upsert(entity: TrackEntity)
@@ -289,7 +301,7 @@ interface TrackDao {
     @Transaction
     suspend fun deleteByIds(fileIds: List<Long>) {
         if (fileIds.isEmpty()) return
-        for (chunk in fileIds.chunked(DELETE_CHUNK_SIZE)) {
+        for (chunk in fileIds.chunked(ID_CHUNK_SIZE)) {
             deleteByIdsChunk(chunk)
         }
     }
@@ -320,6 +332,9 @@ interface TrackDao {
     @Query(
         "UPDATE tracks SET externalLrcUri = :externalLrcUri, sortKey = :sortKey, " +
             "artistSortKey = :artistSortKey, needsSortKey = :needsSortKey, " +
+            "titleSortCategory = :titleSortCategory, titleOrderKey = :titleOrderKey, " +
+            "titleSectionKey = :titleSectionKey, artistSortCategory = :artistSortCategory, " +
+            "artistOrderKey = :artistOrderKey, artistSectionKey = :artistSectionKey, " +
             "isExcluded = :isExcluded, excludedByRuleId = :excludedByRuleId, " +
             "isForceIncluded = :isForceIncluded WHERE fileId = :fileId"
     )
@@ -329,6 +344,12 @@ interface TrackDao {
         sortKey: String?,
         artistSortKey: String?,
         needsSortKey: Boolean,
+        titleSortCategory: Int,
+        titleOrderKey: String,
+        titleSectionKey: String,
+        artistSortCategory: Int,
+        artistOrderKey: String,
+        artistSectionKey: String,
         isExcluded: Boolean,
         excludedByRuleId: Long?,
         isForceIncluded: Boolean
@@ -345,51 +366,76 @@ interface TrackDao {
 
     @Query(
         "SELECT " + TRACK_SUMMARY_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
-            " AND " + TRACK_SEARCH_FILTER + " ORDER BY sortKey COLLATE NOCASE"
+            " AND " + TRACK_SEARCH_FILTER + DEFAULT_TITLE_ORDER_BY
     )
     fun observeVisibleTracks(escapedQuery: String): Flow<List<TrackSummaryProjection>>
 
     @Query(
-        "SELECT fileId, trackFingerprint, semanticKey, contentUri, relativePath, fileName, " +
-            "title, sortKey, artistSortKey, albumKey, albumName, albumArtists, artists, " +
-            "genres, year, " +
-            "trackNumber, discNumber, durationMs, format, sampleRate, bitRate, bitDepth, " +
-            "hasArtwork, isHiRes, dateAddedMs, isExcluded, isForceIncluded " +
-            "FROM tracks WHERE (isExcluded = 0 OR isForceIncluded = 1) " +
-            "ORDER BY sortKey COLLATE NOCASE"
+        "SELECT " + TRACK_SUMMARY_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
+            DEFAULT_TITLE_ORDER_BY
     )
     fun observeVisibleTrackProjections(): Flow<List<TrackSummaryProjection>>
 
-    @Query(
-        "SELECT fileId, trackFingerprint, semanticKey, contentUri, relativePath, fileName, " +
-            "title, sortKey, artistSortKey, albumKey, albumName, albumArtists, artists, " +
-            "genres, year, " +
-            "trackNumber, discNumber, durationMs, format, sampleRate, bitRate, bitDepth, " +
-            "hasArtwork, isHiRes, dateAddedMs, isExcluded, isForceIncluded " +
-            "FROM tracks ORDER BY sortKey COLLATE NOCASE"
-    )
+    @Query("SELECT " + TRACK_SUMMARY_COLUMNS + " FROM tracks" + DEFAULT_TITLE_ORDER_BY)
     fun observeAllTrackProjections(): Flow<List<TrackSummaryProjection>>
 
     @Query(
-        "SELECT fileId, trackFingerprint, semanticKey, contentUri, relativePath, fileName, " +
-            "title, sortKey, artistSortKey, albumKey, albumName, albumArtists, artists, " +
-            "genres, year, " +
-            "trackNumber, discNumber, durationMs, format, sampleRate, bitRate, bitDepth, " +
-            "hasArtwork, isHiRes, dateAddedMs, isExcluded, isForceIncluded " +
-            "FROM tracks WHERE (isExcluded = 0 OR isForceIncluded = 1) " +
-            "ORDER BY sortKey COLLATE NOCASE"
+        "SELECT " + TRACK_SUMMARY_COLUMNS + " FROM tracks " +
+            "WHERE isExcluded = 1 AND isForceIncluded = 0" + DEFAULT_TITLE_ORDER_BY
     )
-    suspend fun getVisibleTracks(): List<TrackSummaryProjection>
+    fun observeExcludedTrackProjections(): Flow<List<TrackSummaryProjection>>
 
     @Query(
         "SELECT " + TRACK_SUMMARY_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
-            " AND " + TRACK_SEARCH_FILTER + TRACK_SORT_ORDER_BY
+            DEFAULT_TITLE_ORDER_BY
+    )
+    suspend fun getVisibleTracks(): List<TrackSummaryProjection>
+
+    /** Loads visible projections for [fileIds] in chunks to respect SQLite variable limits. */
+    @Transaction
+    suspend fun getVisibleTrackProjectionsByIds(fileIds: List<Long>): List<TrackSummaryProjection> {
+        if (fileIds.isEmpty()) return emptyList()
+        val distinctIds = fileIds.distinct()
+        val result = ArrayList<TrackSummaryProjection>(distinctIds.size)
+        for (chunk in distinctIds.chunked(ID_CHUNK_SIZE)) {
+            result.addAll(getVisibleTrackProjectionsByIdsChunk(chunk))
+        }
+        return result
+    }
+
+    @Query(
+        "SELECT " + TRACK_SUMMARY_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
+            " AND fileId IN (:fileIds)"
+    )
+    suspend fun getVisibleTrackProjectionsByIdsChunk(
+        fileIds: List<Long>
+    ): List<TrackSummaryProjection>
+
+    @Query(
+        "WITH filtered AS (" +
+            "SELECT " + TRACK_SUMMARY_COLUMNS + ", " + CANONICAL_SORT_COLUMNS + ", " +
+            SECTION_GROUP_SQL + " AS sectionGroup, " +
+            SECTION_LABEL_SQL + " AS sectionLabel " +
+            "FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
+            " AND " + TRACK_SEARCH_FILTER +
+            "), windowed AS (" +
+            "SELECT " + TRACK_SUMMARY_COLUMNS + ", " + CANONICAL_SORT_COLUMNS + ", " +
+            "sectionGroup, sectionLabel, " +
+            "LAG(sectionGroup) OVER (" + TRACK_SORT_ORDER_BY + ") AS prevSectionGroup " +
+            "FROM filtered" +
+            ") " +
+            "SELECT " + TRACK_SUMMARY_COLUMNS + ", " +
+            "CASE " +
+            "WHEN sectionGroup IS NULL THEN NULL " +
+            "WHEN prevSectionGroup IS NULL OR sectionGroup != prevSectionGroup THEN sectionLabel " +
+            "ELSE NULL END AS sectionHeader " +
+            "FROM windowed" + TRACK_SORT_ORDER_BY
     )
     fun pagingVisibleTracks(
         escapedQuery: String,
         sortField: String,
         ascending: Int
-    ): PagingSource<Int, TrackSummaryProjection>
+    ): PagingSource<Int, TrackPagedRow>
 
     @Query(
         "SELECT " + TRACK_SUMMARY_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
@@ -412,7 +458,7 @@ interface TrackDao {
     ): List<Long>
 
     @Query(
-        "SELECT fileId, trackFingerprint, title, sortKey, artistSortKey, albumName, artists " +
+        "SELECT fileId, trackFingerprint, titleSectionKey, artistSectionKey " +
             "FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
             " AND " + TRACK_SEARCH_FILTER + TRACK_SORT_ORDER_BY
     )
@@ -422,23 +468,12 @@ interface TrackDao {
         ascending: Int
     ): List<TrackSectionRow>
 
-    @Query(
-        "SELECT COUNT(*) FROM tracks WHERE " + VISIBLE_TRACK_FILTER
-    )
+    @Query("SELECT COUNT(*) FROM tracks WHERE " + VISIBLE_TRACK_FILTER)
     fun observeVisibleTrackCount(): Flow<Int>
 
-    @Query(
-        "SELECT genres FROM tracks WHERE " + VISIBLE_TRACK_FILTER
-    )
+    @Query("SELECT genres FROM tracks WHERE " + VISIBLE_TRACK_FILTER)
     fun observeVisibleGenres(): Flow<List<TrackGenresRow>>
 
-    @Query(
-        "SELECT fileId, trackFingerprint, semanticKey, contentUri, relativePath, fileName, " +
-            "title, sortKey, artistSortKey, albumKey, albumName, albumArtists, artists, " +
-            "genres, year, " +
-            "trackNumber, discNumber, durationMs, format, sampleRate, bitRate, bitDepth, " +
-            "hasArtwork, isHiRes, dateAddedMs, isExcluded, isForceIncluded " +
-            "FROM tracks ORDER BY sortKey COLLATE NOCASE"
-    )
+    @Query("SELECT " + TRACK_SUMMARY_COLUMNS + " FROM tracks" + DEFAULT_TITLE_ORDER_BY)
     suspend fun getAllTrackProjections(): List<TrackSummaryProjection>
 }

@@ -31,8 +31,8 @@ object SortKeyGenerator {
     }
 
     fun generate(title: String, titleSort: String?, storedTitleSortKey: String? = null): String? {
-        JapaneseSortText.normalizeKey(storedTitleSortKey)?.let { return it }
-        JapaneseSortText.normalizeKey(titleSort)?.let { return it }
+        JapaneseSortText.normalizeReadingKey(storedTitleSortKey)?.let { return it }
+        JapaneseSortText.normalizeReadingKey(titleSort)?.let { return it }
         return JapaneseSortText.localSortKey(title)
     }
 
@@ -41,8 +41,8 @@ object SortKeyGenerator {
         artistSort: String?,
         storedArtistSortKey: String? = null
     ): String? {
-        JapaneseSortText.normalizeKey(storedArtistSortKey)?.let { return it }
-        JapaneseSortText.normalizeKey(artistSort)?.let { return it }
+        JapaneseSortText.normalizeReadingKey(storedArtistSortKey)?.let { return it }
+        JapaneseSortText.normalizeReadingKey(artistSort)?.let { return it }
         return JapaneseSortText.localSortKey(artist)
     }
 
@@ -62,6 +62,7 @@ object SortKeyGenerator {
     fun effectiveSortKey(trackSortKey: String?, title: String, pinyinFallback: Boolean): String? {
         if (trackSortKey != null) return trackSortKey
         if (!pinyinFallback) return null
+        if (!JapaneseSortText.containsKanji(title)) return null
         val transliterated = runCatching {
             hanLatinTransliterator.get()?.transliterate(title)
         }.getOrNull()
@@ -74,7 +75,11 @@ object SortKeyGenerator {
         val leftCategory = JapaneseSortText.sortCategory(left)
         val rightCategory = JapaneseSortText.sortCategory(right)
         if (leftCategory != rightCategory) return leftCategory.compareTo(rightCategory)
-        if (left.isNullOrBlank() || right.isNullOrBlank()) return 0
+        val leftBlank = left.isNullOrBlank()
+        val rightBlank = right.isNullOrBlank()
+        if (leftBlank && rightBlank) return 0
+        if (leftBlank) return 1
+        if (rightBlank) return -1
         return compareText(left, right)
     }
 

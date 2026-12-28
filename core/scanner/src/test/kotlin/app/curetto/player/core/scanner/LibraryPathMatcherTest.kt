@@ -11,7 +11,10 @@ class LibraryPathMatcherTest {
     fun normalizesDirectoryPrefixes() {
         assertNull(LibraryPathMatcher.normalizeDirectoryPrefix("   "))
         assertNull(LibraryPathMatcher.normalizeDirectoryPrefix(""))
-        assertEquals("", LibraryPathMatcher.normalizeDirectoryPrefix("/"))
+        assertNull(LibraryPathMatcher.normalizeDirectoryPrefix("/"))
+        assertNull(LibraryPathMatcher.normalizeDirectoryPrefix("\\"))
+        assertNull(LibraryPathMatcher.normalizeDirectoryPrefix("primary:"))
+        assertNull(LibraryPathMatcher.normalizeDirectoryPrefix("Music/../sync"))
         assertEquals("Music/sync/", LibraryPathMatcher.normalizeDirectoryPrefix("Music/sync"))
         assertEquals(
             "Music/sync/",
@@ -41,8 +44,9 @@ class LibraryPathMatcherTest {
     @Test
     fun matchesRootNestedAndCaseInsensitivePaths() {
         assertFalse(LibraryPathMatcher.matches("Music/sync/", emptyList()))
-        assertTrue(LibraryPathMatcher.matches("", listOf("/")))
-        assertTrue(LibraryPathMatcher.matches("Music/sync/", listOf("/")))
+        assertFalse(LibraryPathMatcher.matches("", listOf("/")))
+        assertFalse(LibraryPathMatcher.matches("Music/sync/", listOf("/")))
+        assertFalse(LibraryPathMatcher.matches("Music/sync/", listOf("primary:")))
         assertTrue(LibraryPathMatcher.matches("Music/sync/", listOf("Music/sync")))
         assertTrue(
             LibraryPathMatcher.matches(

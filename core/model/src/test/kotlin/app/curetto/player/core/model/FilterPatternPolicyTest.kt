@@ -28,11 +28,25 @@ class FilterPatternPolicyTest {
     }
 
     @Test
-    fun nestedQuantifiersAreRejectedWithPolicyError() {
-        listOf("(a+)+", "(a*)+", "(ab+){2}").forEach { pattern ->
+    fun nestedQuantifiersAndBacktrackingBypassesAreRejected() {
+        listOf(
+            "(a+)+",
+            "(a*)+",
+            "(ab+){2}",
+            "(a|a)+",
+            "(a?)+",
+            "(a?a)+",
+            ".*.*.*",
+            ".*.*.*.*!$",
+            "\\Q[\\E(a+)+$",
+            "(?x)(a+) +$",
+            "(a)\\1+",
+            "(?<g>a)\\k<g>"
+        ).forEach { pattern ->
             assertTrue(pattern, FilterPatternPolicy.hasNestedQuantifier(pattern))
-            assertNull(FilterPatternPolicy.compileRegex(pattern))
+            assertNull(pattern, FilterPatternPolicy.compileRegex(pattern))
             assertEquals(
+                pattern,
                 RulePatternError.NESTED_QUANTIFIER,
                 FilterPatternPolicy.regexError(pattern)
             )
@@ -45,20 +59,30 @@ class FilterPatternPolicyTest {
 
     @Test
     fun nonNestedEscapedAndQuestionMarkPatternsAreAllowed() {
-        listOf("a+", "[a+]+", "\\(", "\\(a+\\)+", "(a)?").forEach { pattern ->
+        listOf(
+            "a+",
+            "[a+]+",
+            "\\(",
+            "\\(a+\\)+",
+            "(a)?",
+            "off vocal|オフボーカル",
+            "tv mix|tv size",
+            "\\Q(a+)+\\E",
+            "[^]]+"
+        ).forEach { pattern ->
             assertFalse(pattern, FilterPatternPolicy.hasNestedQuantifier(pattern))
             assertNotNull(pattern, FilterPatternPolicy.compileRegex(pattern))
-            assertNull(FilterPatternPolicy.regexError(pattern))
+            assertNull(pattern, FilterPatternPolicy.regexError(pattern))
         }
         assertEquals(true, FilterPatternPolicy.compileRegex("\\(")?.matches("("))
     }
 
     @Test
-    fun unbalancedGroupIsReportedAsSyntaxNotNestedQuantifier() {
-        listOf("(a+", "[unclosed", "a)").forEach { pattern ->
+    fun unbalancedGroupAndLeadingBracketClassAreReportedAsSyntax() {
+        listOf("(a+", "[unclosed", "[]+", "a)").forEach { pattern ->
             assertFalse(pattern, FilterPatternPolicy.hasNestedQuantifier(pattern))
-            assertNull(FilterPatternPolicy.compileRegex(pattern))
-            assertEquals(RulePatternError.SYNTAX, FilterPatternPolicy.regexError(pattern))
+            assertNull(pattern, FilterPatternPolicy.compileRegex(pattern))
+            assertEquals(pattern, RulePatternError.SYNTAX, FilterPatternPolicy.regexError(pattern))
         }
     }
 
@@ -75,5 +99,33 @@ class FilterPatternPolicyTest {
         assertNotNull(regex)
         assertTrue(regex?.containsMatchIn("Track (ABC)") == true)
         assertFalse(regex?.containsMatchIn("Track") == true)
+    }
+
+    @Test
+    fun findAndMatchWithBudgetEnforceStepCapAndCancellation() {
+        val regex = Regex(".*.*b")
+        assertTrue(FilterPatternPolicy.findWithBudget(regex, "aaab", maxSteps = 500))
+        assertFalse(
+            FilterPatternPolicy.findWithBudget(regex, "a".repeat(200), maxSteps = 200)
+        )
+        assertTrue(FilterPatternPolicy.matchWithBudget(Regex("abc"), "abc", maxSteps = 100))
+
+        var checks = 0
+        var cancelled = false
+        try {
+            FilterPatternPolicy.findWithBudget(
+                regex = Regex("a+b"),
+                input = "a".repeat(3_000),
+                maxSteps = 10_000,
+                checkCancellation = {
+                    checks++
+                    throw IllegalStateException("cancelled")
+                }
+            )
+        } catch (expected: IllegalStateException) {
+            cancelled = true
+        }
+        assertTrue(cancelled)
+        assertTrue(checks > 0)
     }
 }

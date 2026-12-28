@@ -1,6 +1,7 @@
 package app.curetto.player.feature.library
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -30,6 +31,7 @@ import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
 import app.curetto.player.core.designsystem.theme.LocalMiniPlayerPadding
+import app.curetto.player.core.model.PagedTrackItem
 import app.curetto.player.core.model.TrackSortField
 import app.curetto.player.core.model.TrackSummary
 import app.curetto.player.feature.library.components.DraggableFastIndexBar
@@ -38,15 +40,16 @@ import app.curetto.player.feature.library.components.TrackRow
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.withTimeoutOrNull
 
 // Right-hand slot reserved for the fast index touch target so it never overlaps row actions:
 // 4.dp outer end margin + 48.dp rail touch width (FastIndexBar RAIL_TOUCH_WIDTH).
 private val FAST_INDEX_TOUCH_GUTTER = 52.dp
+private const val LOCATE_TIMEOUT_MS = 5_000L
 
 @Composable
 internal fun SongsTab(
-    pagingItems: LazyPagingItems<SongListItem>,
+    pagingItems: LazyPagingItems<PagedTrackItem>,
     sectionStarts: Map<String, Int>,
     query: String,
     currentPlayingFileId: Long?,
@@ -90,37 +93,44 @@ internal fun SongsTab(
     LaunchedEffect(locateRequest, pagingItems.loadState.refresh, pagingItems.itemCount) {
         val request = locateRequest ?: return@LaunchedEffect
         if (pagingItems.loadState.refresh !is LoadState.NotLoading) return@LaunchedEffect
-        val targetIndex = request.itemIndex
-        if (targetIndex !in 0 until pagingItems.itemCount) return@LaunchedEffect
+        val count = pagingItems.itemCount
+        if (count == 0) {
+            onLocateConsumed(request.token)
+            return@LaunchedEffect
+        }
+        val targetIndex = request.itemIndex.coerceIn(0, count - 1)
 
-        suspend fun scrollToTarget() {
-            if (abs(listState.firstVisibleItemIndex - targetIndex) > 30) {
-                listState.scrollToItem(targetIndex, scrollOffset = -120)
+        suspend fun scrollTo(index: Int) {
+            if (abs(listState.firstVisibleItemIndex - index) > 30) {
+                listState.scrollToItem(index, scrollOffset = -120)
             } else {
-                listState.animateScrollToItem(targetIndex, scrollOffset = -120)
+                listState.animateScrollToItem(index, scrollOffset = -120)
             }
         }
 
-        snapshotFlow {
-            if (targetIndex !in 0 until pagingItems.itemCount) {
-                null
-            } else {
-                pagingItems.peek(targetIndex)
-            }
+        if (pagingItems.peek(targetIndex) == null) {
+            scrollTo(targetIndex)
         }
-            .onEach { row ->
-                when {
-                    targetIndex !in 0 until pagingItems.itemCount -> Unit
-                    row == null -> scrollToTarget()
-                    row is SongListItem.Track && row.summary.fileId == request.fileId ->
-                        scrollToTarget()
+        val settledRow = withTimeoutOrNull(LOCATE_TIMEOUT_MS) {
+            snapshotFlow {
+                if (targetIndex !in 0 until pagingItems.itemCount) {
+                    null
+                } else {
+                    pagingItems.peek(targetIndex)
                 }
+            }.first { row -> row != null }
+        }
+        val matchedIndex = if (settledRow?.track?.fileId == request.fileId) {
+            targetIndex
+        } else {
+            (0 until pagingItems.itemCount).firstOrNull { index ->
+                pagingItems.peek(index)?.track?.fileId == request.fileId
             }
-            .first { row ->
-                row is SongListItem.Track && row.summary.fileId == request.fileId
-            }
-
-        highlightedFileId = request.fileId
+        }
+        if (matchedIndex != null) {
+            scrollTo(matchedIndex)
+            highlightedFileId = request.fileId
+        }
         onLocateConsumed(request.token)
     }
 
@@ -149,27 +159,24 @@ internal fun SongsTab(
         ) {
             items(
                 count = pagingItems.itemCount,
-                key = pagingItems.itemKey { item ->
-                    when (item) {
-                        is SongListItem.Header -> "header_${item.anchorFileId}"
-                        is SongListItem.Track -> item.summary.fileId
-                    }
-                },
+                key = pagingItems.itemKey { item -> item.track.fileId },
                 contentType = pagingItems.itemContentType { item ->
-                    when (item) {
-                        is SongListItem.Header -> "header"
-                        is SongListItem.Track -> "track"
-                    }
+                    if (item.sectionHeader != null) "track_with_header" else "track"
                 }
             ) { index ->
-                when (val item = pagingItems[index]) {
-                    null -> SongPlaceholderRow()
-                    is SongListItem.Header -> SectionTitle(
-                        text = item.sectionKey.ifBlank { albumFallback },
-                        compactHeight = isCompactHeight
-                    )
-                    is SongListItem.Track -> {
-                        val track = item.summary
+                val item = pagingItems[index]
+                if (item == null) {
+                    SongPlaceholderRow()
+                } else {
+                    val track = item.track
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        val header = item.sectionHeader
+                        if (header != null) {
+                            SectionTitle(
+                                text = header.ifBlank { albumFallback },
+                                compactHeight = isCompactHeight
+                            )
+                        }
                         SongTrackRow(
                             track = track,
                             onClick = { onPlay(track) },

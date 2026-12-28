@@ -70,7 +70,50 @@ class SortKeyGeneratorTest {
         assertTrue(SortKeyGenerator.compareSortKeys("banana", "あいう") < 0)
         assertTrue(SortKeyGenerator.compareSortKeys("あいう", null) < 0)
         assertTrue(SortKeyGenerator.compareSortKeys(null, "123") < 0)
-        assertEquals(0, SortKeyGenerator.compareSortKeys(null, ""))
+        assertTrue(SortKeyGenerator.compareSortKeys(null, "") < 0)
+        assertTrue(SortKeyGenerator.compareSortKeys("漢字", null) < 0)
+        assertTrue(SortKeyGenerator.compareSortKeys(null, "漢字") > 0)
+        assertEquals(0, SortKeyGenerator.compareSortKeys("", "   "))
+        assertEquals(0, SortKeyGenerator.compareSortKeys(null, null))
+    }
+
+    @Test
+    fun compareSortKeysSatisfiesStrictWeakOrderAcrossKanjiAndBlankKeys() {
+        val keys = listOf(
+            null,
+            "",
+            "   ",
+            "漢字",
+            "亜",
+            "apple",
+            "banana",
+            "ア",
+            "ガ",
+            "キ",
+            "사랑",
+            "123"
+        )
+        // Build >= 40 elements so TimSort exercises merge and transitivity invariants.
+        val expanded = buildList {
+            repeat(4) { addAll(keys) }
+        }
+        val sorted = expanded.sortedWith(SortKeyGenerator::compareSortKeys)
+        assertEquals(expanded.size, sorted.size)
+        for (a in keys) {
+            assertEquals(0, SortKeyGenerator.compareSortKeys(a, a))
+            for (b in keys) {
+                val ab = SortKeyGenerator.compareSortKeys(a, b)
+                val ba = SortKeyGenerator.compareSortKeys(b, a)
+                assertEquals(Integer.signum(ab), -Integer.signum(ba))
+                for (c in keys) {
+                    val bc = SortKeyGenerator.compareSortKeys(b, c)
+                    val ac = SortKeyGenerator.compareSortKeys(a, c)
+                    if (ab == 0 && bc == 0) assertEquals(0, ac)
+                    if (ab < 0 && bc <= 0) assertTrue(ac < 0)
+                    if (ab <= 0 && bc < 0) assertTrue(ac < 0)
+                }
+            }
+        }
     }
 
     @Test
@@ -80,6 +123,19 @@ class SortKeyGeneratorTest {
             SortKeyGenerator.effectiveSortKey("bridge-key", "夜に駆ける", true)
         )
         assertNull(SortKeyGenerator.effectiveSortKey(null, "夜に駆ける", false))
+        assertNull(SortKeyGenerator.effectiveSortKey(null, "あいうえお", true))
+    }
+
+    @Test
+    fun generateFoldsExplicitHiraganaSortKeyToKatakana() {
+        assertEquals(
+            "ヨルニカケル",
+            SortKeyGenerator.generate("夜に駆ける", null, "よるにかける")
+        )
+        assertEquals(
+            "ヨネヅケンシ",
+            SortKeyGenerator.generateArtist("米津玄師", "よねづけんし")
+        )
     }
 
     @Test

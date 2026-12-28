@@ -4,15 +4,26 @@ import java.text.Normalizer
 import java.util.Locale
 
 /**
- * Pure-Kotlin Japanese sort-key helpers shared by the scanner and UI layers.
+ * Canonical SQL-orderable sort components derived from one shared set of rules so SQLite
+ * `ORDER BY`, fast-index sections, and in-memory Kotlin comparators never diverge.
+ */
+data class CanonicalSortKey(
+    val category: Int,
+    val orderKey: String,
+    val sectionKey: String
+)
+
+/**
+ * Pure-Kotlin Japanese sort-key helpers shared by the scanner, database, and UI layers.
  *
  * Kanji titles cannot be read without a dictionary or an external AI reading, so they return a
  * null local sort key and fall into the fallback section. Hiragana-only titles are converted to
  * full-width katakana with a direct code-point offset (no transliteration or pinyin guessing).
+ * Katakana dakuten/handakuten and precomposed Hangul syllables are preserved in local keys.
  */
 object JapaneseSortText {
     private val WHITESPACE = Regex("\\s+")
-    private val COMBINING_MARKS = Regex("\\p{M}+")
+    private const val SECONDARY_SEPARATOR = '\u0001'
 
     const val SECTION_KANJI = "漢"
     const val SECTION_HANGUL = "한"
@@ -38,6 +49,28 @@ object JapaneseSortText {
 
     fun containsHiragana(text: String): Boolean = text.any { it in '\u3041'..'\u3096' }
 
+    fun containsKatakana(text: String): Boolean {
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            if (codePoint in 0x30A1..0x30FA || codePoint in 0xFF66..0xFF9F) {
+                return true
+            }
+            index += Character.charCount(codePoint)
+        }
+        return false
+    }
+
+    fun containsHangul(text: String): Boolean {
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            if (isHangul(codePoint)) return true
+            index += Character.charCount(codePoint)
+        }
+        return false
+    }
+
     fun hiraganaToKatakana(text: String): String = buildString(text.length) {
         for (char in text) {
             append(if (char in '\u3041'..'\u3096') (char.code + 0x60).toChar() else char)
@@ -48,8 +81,10 @@ object JapaneseSortText {
     fun localSortKey(title: String): String? {
         if (title.isEmpty()) return ""
         if (containsKanji(title)) return null
-        if (containsHiragana(title)) return normalizeKey(hiraganaToKatakana(title))
-        return normalizeLatin(title)
+        val nfkc = Normalizer.normalize(title, Normalizer.Form.NFKC)
+        val kanaFolded = if (containsHiragana(nfkc)) hiraganaToKatakana(nfkc) else nfkc
+        val normalized = stripLatinCombiningMarks(kanaFolded)
+        return normalizeKey(normalized).orEmpty()
     }
 
     /** Normalizes an explicit sort key while preserving kana and voiced-sound marks. */
@@ -60,36 +95,44 @@ object JapaneseSortText {
     }
 
     /**
-     * Normalizes an explicit AI/manual reading key and folds hiragana readings to full-width
-     * katakana so kana sort keys share one canonical form.
+     * Normalizes an explicit AI/manual reading key: NFKC-folds full-width ASCII letters/digits
+     * and half-width katakana, folds hiragana readings to full-width katakana, collapses
+     * whitespace, and lowercases Latin letters.
      */
     fun normalizeReadingKey(value: String?): String? {
-        val normalized = normalizeKey(value) ?: return null
-        if (!containsHiragana(normalized)) return normalized
-        return normalizeKey(hiraganaToKatakana(normalized))
-    }
-
-    /** Case-folded, accent-stripped normalization for Latin-only local keys. */
-    fun normalizeLatin(value: String): String {
-        if (value.isEmpty()) return ""
-        val decomposed = Normalizer.normalize(value, Normalizer.Form.NFKD)
-        val withoutMarks = decomposed.replace(COMBINING_MARKS, "")
-        return withoutMarks.lowercase(Locale.ROOT).replace(WHITESPACE, " ").trim()
+        val trimmed = value?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val nfkc = Normalizer.normalize(trimmed, Normalizer.Form.NFKC)
+        val kanaFolded = if (containsHiragana(nfkc)) hiraganaToKatakana(nfkc) else nfkc
+        return WHITESPACE.replace(kanaFolded, " ").lowercase(Locale.ROOT).trim().ifEmpty { null }
     }
 
     /**
-     * Final ordering rank: A-Z, kana (voiced marks folded into their base row), unresolved
-     * kanji fallback, then digits/symbols.
+     * Case-folded normalization that folds full-width ASCII/half-width katakana via NFKC and strips
+     * combining diacritics from Latin characters only, leaving katakana dakuten/handakuten and
+     * precomposed Hangul syllables intact.
+     */
+    fun normalizeLatin(value: String): String {
+        if (value.isEmpty()) return ""
+        val nfkc = Normalizer.normalize(value, Normalizer.Form.NFKC)
+        val withoutLatinMarks = stripLatinCombiningMarks(nfkc)
+        return withoutLatinMarks.lowercase(Locale.ROOT).replace(WHITESPACE, " ").trim()
+    }
+
+    /**
+     * Final ordering rank: A-Z, kana (voiced marks folded into their base row), Hangul,
+     * unresolved kanji fallback (`null` or Han-leading), then digits/symbols and empty non-null
+     * keys.
      */
     fun sortCategory(sortKey: String?): Int {
         if (sortKey == null) return CATEGORY_KANJI
         val trimmed = sortKey.trim()
-        if (trimmed.isEmpty()) return CATEGORY_KANJI
-        val first = leadingCodePoint(trimmed) ?: return CATEGORY_KANJI
+        if (trimmed.isEmpty()) return CATEGORY_OTHER
+        val first = leadingCodePoint(trimmed) ?: return CATEGORY_OTHER
         val upper = Character.toUpperCase(first)
         if (upper in 'A'.code..'Z'.code) return CATEGORY_LATIN
         val kana = toKatakanaCodePoint(first)
-        if (kana in 0x30A1..0x30F6) return CATEGORY_KANA
+        if (kana in 0x30A1..0x30FA) return CATEGORY_KANA
         if (isHangul(first)) return CATEGORY_HANGUL
         if (Character.UnicodeScript.of(first) == Character.UnicodeScript.HAN) {
             return CATEGORY_KANJI
@@ -97,16 +140,16 @@ object JapaneseSortText {
         return CATEGORY_OTHER
     }
 
-    /** Section label used by the alphabet index: A-Z, あ/か/さ/..., 漢 or #. */
+    /** Section label used by the alphabet index: A-Z, あ/か/さ/..., 한, 漢 or #. */
     fun sectionKey(sortKey: String?): String {
         if (sortKey == null) return SECTION_KANJI
         val trimmed = sortKey.trim()
-        if (trimmed.isEmpty()) return SECTION_KANJI
-        val first = leadingCodePoint(trimmed) ?: return SECTION_KANJI
+        if (trimmed.isEmpty()) return SECTION_OTHER
+        val first = leadingCodePoint(trimmed) ?: return SECTION_OTHER
         val upper = Character.toUpperCase(first)
         if (upper in 'A'.code..'Z'.code) return upper.toChar().toString()
         val kana = toKatakanaCodePoint(first)
-        if (kana in 0x30A1..0x30F6) return kanaSection(kana.toChar())
+        if (kana in 0x30A1..0x30FA) return kanaSection(kana.toChar())
         if (isHangul(first)) return SECTION_HANGUL
         if (Character.UnicodeScript.of(first) == Character.UnicodeScript.HAN) {
             return SECTION_KANJI
@@ -114,11 +157,137 @@ object JapaneseSortText {
         return SECTION_OTHER
     }
 
+    /** Canonical SQL sort components for a track title given its stored [sortKey]. */
+    fun canonicalTitleSortKey(sortKey: String?, title: String): CanonicalSortKey =
+        buildCanonicalSortKey(effectiveKey = sortKey, orderFallback = title)
+
+    /**
+     * Canonical SQL sort components for a track's primary artist. Uses [artistSortKey] when
+     * present; otherwise derives the local key from [firstArtist] so mixed-script kanji artists
+     * classify as [CATEGORY_KANJI] / [SECTION_KANJI] and missing artists classify as
+     * [CATEGORY_OTHER] / [SECTION_OTHER].
+     */
+    fun canonicalArtistSortKey(artistSortKey: String?, firstArtist: String?): CanonicalSortKey {
+        val artist = firstArtist.orEmpty()
+        val effectiveKey = artistSortKey?.takeIf { it.isNotBlank() }
+            ?: if (artist.isBlank()) "" else localSortKey(artist)
+        return buildCanonicalSortKey(effectiveKey = effectiveKey, orderFallback = artist)
+    }
+
+    /**
+     * Builds a BINARY-comparable SQLite sort string with primary weights (Latin accents stripped,
+     * kana voiced/semi-voiced/small forms folded to their base row, hiragana folded to full-width
+     * katakana, NFKC applied) followed by a secondary separator and normalized raw text.
+     */
+    fun buildOrderKey(text: String): String {
+        if (text.isBlank()) return ""
+        val nfkc = Normalizer.normalize(text.trim(), Normalizer.Form.NFKC)
+        val kanaFolded = if (containsHiragana(nfkc)) hiraganaToKatakana(nfkc) else nfkc
+        val rawLower = WHITESPACE.replace(kanaFolded, " ").lowercase(Locale.ROOT).trim()
+        if (rawLower.isEmpty()) return ""
+        val primary = buildString(rawLower.length) {
+            var lastWasLatin = false
+            var index = 0
+            while (index < rawLower.length) {
+                val codePoint = rawLower.codePointAt(index)
+                val charCount = Character.charCount(codePoint)
+                if (isCombiningMark(codePoint)) {
+                    if (!lastWasLatin && codePoint != 0x3099 && codePoint != 0x309A) {
+                        appendCodePoint(codePoint)
+                    }
+                    index += charCount
+                    continue
+                }
+                if (Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.LATIN) {
+                    lastWasLatin = true
+                    appendWithoutMarks(
+                        Normalizer.normalize(
+                            String(Character.toChars(codePoint)),
+                            Normalizer.Form.NFKD
+                        )
+                    )
+                } else {
+                    lastWasLatin = false
+                    if (codePoint in 0x30A1..0x30FA) {
+                        append(baseKatakana(codePoint.toChar()))
+                    } else {
+                        appendCodePoint(codePoint)
+                    }
+                }
+                index += charCount
+            }
+        }
+        return "$primary$SECONDARY_SEPARATOR$rawLower"
+    }
+
+    private fun buildCanonicalSortKey(
+        effectiveKey: String?,
+        orderFallback: String
+    ): CanonicalSortKey {
+        val category = sortCategory(effectiveKey)
+        val section = sectionKey(effectiveKey)
+        val orderSource = effectiveKey?.takeIf { it.isNotBlank() } ?: orderFallback
+        return CanonicalSortKey(
+            category = category,
+            orderKey = buildOrderKey(orderSource),
+            sectionKey = section
+        )
+    }
+
+    private fun stripLatinCombiningMarks(value: String): String = buildString(value.length) {
+        var lastWasLatin = false
+        var index = 0
+        while (index < value.length) {
+            val codePoint = value.codePointAt(index)
+            val charCount = Character.charCount(codePoint)
+            if (isCombiningMark(codePoint)) {
+                if (!lastWasLatin) {
+                    appendCodePoint(codePoint)
+                }
+                index += charCount
+                continue
+            }
+            if (Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.LATIN) {
+                lastWasLatin = true
+                appendWithoutMarks(
+                    Normalizer.normalize(
+                        String(Character.toChars(codePoint)),
+                        Normalizer.Form.NFKD
+                    )
+                )
+            } else {
+                lastWasLatin = false
+                appendCodePoint(codePoint)
+            }
+            index += charCount
+        }
+    }
+
+    private fun StringBuilder.appendWithoutMarks(text: String) {
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            if (!isCombiningMark(codePoint)) {
+                appendCodePoint(codePoint)
+            }
+            index += Character.charCount(codePoint)
+        }
+    }
+
+    private fun isCombiningMark(codePoint: Int): Boolean {
+        val type = Character.getType(codePoint)
+        return type == Character.NON_SPACING_MARK.toInt() ||
+            type == Character.COMBINING_SPACING_MARK.toInt() ||
+            type == Character.ENCLOSING_MARK.toInt()
+    }
+
     private fun isHangul(codePoint: Int): Boolean {
         val block = Character.UnicodeBlock.of(codePoint)
         return block == Character.UnicodeBlock.HANGUL_SYLLABLES ||
             block == Character.UnicodeBlock.HANGUL_JAMO ||
-            block == Character.UnicodeBlock.HANGUL_COMPATIBILITY_JAMO
+            block == Character.UnicodeBlock.HANGUL_COMPATIBILITY_JAMO ||
+            block == Character.UnicodeBlock.HANGUL_JAMO_EXTENDED_A ||
+            block == Character.UnicodeBlock.HANGUL_JAMO_EXTENDED_B
     }
 
     private fun leadingCodePoint(text: String): Int? {
@@ -130,8 +299,10 @@ object JapaneseSortText {
     private fun toKatakanaCodePoint(codePoint: Int): Int =
         if (codePoint in 0x3041..0x3096) codePoint + 0x60 else codePoint
 
-    private fun kanaSection(kana: Char): String {
-        val base = when (kana) {
+    private fun baseKatakana(kana: Char): Char {
+        val decomposed = Normalizer.normalize(kana.toString(), Normalizer.Form.NFKD)
+        val unvoiced = decomposed.firstOrNull() ?: kana
+        return when (unvoiced) {
             'ァ' -> 'ア'
             'ィ' -> 'イ'
             'ゥ' -> 'ウ'
@@ -144,21 +315,21 @@ object JapaneseSortText {
             'ヮ' -> 'ワ'
             'ヵ' -> 'カ'
             'ヶ' -> 'ケ'
-            'ヴ' -> 'ウ'
-            else -> kana
+            else -> unvoiced
         }
-        return when (base) {
-            in "アイウエオ" -> "あ"
-            in "カキクケコ" -> "か"
-            in "サシスセソ" -> "さ"
-            in "タチツテト" -> "た"
-            in "ナニヌネノ" -> "な"
-            in "ハヒフヘホ" -> "は"
-            in "マミムメモ" -> "ま"
-            in "ヤユヨ" -> "や"
-            in "ラリルレロ" -> "ら"
-            in "ワヲン" -> "わ"
-            else -> SECTION_OTHER
-        }
+    }
+
+    private fun kanaSection(kana: Char): String = when (baseKatakana(kana)) {
+        in "アイウエオ" -> "あ"
+        in "カキクケコ" -> "か"
+        in "サシスセソ" -> "さ"
+        in "タチツテト" -> "た"
+        in "ナニヌネノ" -> "な"
+        in "ハヒフヘホ" -> "は"
+        in "マミムメモ" -> "ま"
+        in "ヤユヨ" -> "や"
+        in "ラリルレロ" -> "ら"
+        in "ワヰヱヲン" -> "わ"
+        else -> SECTION_OTHER
     }
 }

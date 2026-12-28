@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.curetto.player.core.model.JapaneseSortText
 import app.curetto.player.feature.library.R
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 private val RAIL_WIDTH = 24.dp
@@ -95,12 +97,18 @@ internal fun DraggableFastIndexBar(
     val railWidthPx = with(density) { RAIL_WIDTH.roundToPx() }
     val bubbleGapPx = with(density) { BUBBLE_GAP.roundToPx() }
     val bubbleSizePx = with(density) { BUBBLE_SIZE.roundToPx() }
+    val currentSections by rememberUpdatedState(sections)
+    val currentSectionStarts by rememberUpdatedState(sectionStarts)
+    val currentRows by rememberUpdatedState(rows)
+    val currentRailHeightPx by rememberUpdatedState(railHeightPx)
+    var scrollJob by remember(listState) { mutableStateOf<Job?>(null) }
     // Accessibility actions cannot go through the gesture detector, so each row also jumps through
     // the same section lookup the drag uses.
-    val scrollToSection: (Int) -> Unit = remember(listState, sections, sectionStarts) {
+    val scrollToSection: (Int) -> Unit = remember(listState) {
         { sectionIndex: Int ->
-            val target = sectionStarts[sections.getOrNull(sectionIndex)] ?: 0
-            scope.launch { listState.scrollToItem(target) }
+            val target = currentSectionStarts[currentSections.getOrNull(sectionIndex)] ?: 0
+            scrollJob?.cancel()
+            scrollJob = scope.launch { listState.scrollToItem(target) }
         }
     }
 
@@ -139,25 +147,37 @@ internal fun DraggableFastIndexBar(
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
                 .width(RAIL_TOUCH_WIDTH)
-                .pointerInput(sections, sectionStarts, rows, railHeightPx) {
-                    if (railHeightPx <= 0) return@pointerInput
+                .pointerInput(listState) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        if (currentRailHeightPx <= 0 ||
+                            currentRows.isEmpty() ||
+                            currentSections.isEmpty()
+                        ) {
+                            return@awaitEachGesture
+                        }
                         down.consume()
                         fun selectAt(y: Float) {
-                            val row = ((y / railHeightPx) * rows.size).toInt()
-                                .coerceIn(0, rows.lastIndex)
-                            val sectionIndex = rows[row].sectionIndex
+                            val heightPx = currentRailHeightPx
+                            val activeRows = currentRows
+                            val activeSections = currentSections
+                            if (heightPx <= 0 || activeRows.isEmpty() || activeSections.isEmpty()) {
+                                return
+                            }
+                            val row = ((y / heightPx) * activeRows.size).toInt()
+                                .coerceIn(0, activeRows.lastIndex)
+                            val sectionIndex = activeRows[row].sectionIndex
+                            val label = activeSections.getOrNull(sectionIndex) ?: return
                             activeRow = row
                             if (sectionIndex != lastScrolledSection) {
                                 lastScrolledSection = sectionIndex
                                 haptics.performHapticFeedback(
                                     HapticFeedbackType.TextHandleMove
                                 )
-                                scope.launch {
-                                    listState.scrollToItem(
-                                        sectionStarts[sections[sectionIndex]] ?: 0
-                                    )
+                                val target = currentSectionStarts[label] ?: 0
+                                scrollJob?.cancel()
+                                scrollJob = scope.launch {
+                                    listState.scrollToItem(target)
                                 }
                             }
                         }

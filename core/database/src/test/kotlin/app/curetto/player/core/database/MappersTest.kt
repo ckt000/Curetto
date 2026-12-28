@@ -210,6 +210,12 @@ class MappersTest {
             sortKey = "entity title",
             needsSortKey = true,
             artistSortKey = "artist",
+            titleSortCategory = 0,
+            titleOrderKey = "entity title\u0001entity title",
+            titleSectionKey = "E",
+            artistSortCategory = 0,
+            artistOrderKey = "artist\u0001artist",
+            artistSectionKey = "A",
             albumKey = "album-key",
             albumName = "Entity Album",
             albumArtists = listOf("Album Artist"),
@@ -272,5 +278,23 @@ class MappersTest {
         assertEquals("content://lrc/99", detail.externalLrcUri)
         assertEquals(5L, detail.excludedByRuleId)
         assertEquals(LyricsInfo(), detail.lyricsInfo)
+    }
+
+    @Test
+    fun malformedFilterRuleEnumsAndJsonListsFallBackSafely() {
+        val rule = app.curetto.player.core.database.entity.FilterRuleEntity(
+            id = 1L,
+            name = "Legacy",
+            pattern = "foo",
+            matchType = "UNKNOWN_MATCH",
+            targetField = "UNKNOWN_FIELD",
+            maxDurationSec = null,
+            isEnabled = true,
+            isPreset = false
+        ).toDomain()
+
+        assertEquals(RuleMatchType.CONTAINS_IGNORE_CASE, rule.matchType)
+        assertEquals(RuleTargetField.TITLE_OR_FILENAME, rule.targetField)
+        assertEquals(emptyList<String>(), StringListConverter.toList("{not json"))
     }
 }

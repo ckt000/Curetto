@@ -30,6 +30,9 @@ interface PlaylistDao {
     @Update
     suspend fun updatePlaylist(playlist: PlaylistEntity)
 
+    @Query("UPDATE playlists SET name = :name, updatedAtMs = :updatedAtMs WHERE id = :id")
+    suspend fun renamePlaylist(id: Long, name: String, updatedAtMs: Long): Int
+
     @Query("DELETE FROM playlists WHERE id = :id")
     suspend fun deletePlaylist(id: Long)
 
@@ -46,7 +49,7 @@ interface PlaylistDao {
     )
     suspend fun getEntries(playlistId: Long): List<PlaylistTrackEntity>
 
-    @Query("SELECT * FROM playlist_tracks")
+    @Query("SELECT * FROM playlist_tracks ORDER BY playlistId ASC, position ASC")
     suspend fun getAllEntries(): List<PlaylistTrackEntity>
 
     /**

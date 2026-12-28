@@ -37,7 +37,7 @@ object CurettoDatabaseModule {
             .setDriver(BundledSQLiteDriver())
             .addCallback(CurettoDatabaseCallback())
             .addMigrations(*CURETTO_MIGRATIONS)
-            .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = false)
+            .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
             .build()
 
     @Provides

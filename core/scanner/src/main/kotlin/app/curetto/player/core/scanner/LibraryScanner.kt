@@ -136,8 +136,10 @@ class LibraryScanner @Inject constructor(
                             existing.trackFingerprint,
                             existing.semanticKey
                         )
-                        val storedTitleKey = JapaneseSortText.normalizeKey(stored?.titleSortKey)
-                        val storedArtistKey = JapaneseSortText.normalizeKey(stored?.artistSortKey)
+                        val storedTitleKey =
+                            JapaneseSortText.normalizeReadingKey(stored?.titleSortKey)
+                        val storedArtistKey =
+                            JapaneseSortText.normalizeReadingKey(stored?.artistSortKey)
                         val newSortKey = storedTitleKey ?: existing.sortKey
                         val newArtistSortKey = storedArtistKey ?: existing.artistSortKey
                         val newNeedsSortKey = if (storedTitleKey != null) {
@@ -145,6 +147,14 @@ class LibraryScanner @Inject constructor(
                         } else {
                             existing.needsSortKey
                         }
+                        val titleCanonical = JapaneseSortText.canonicalTitleSortKey(
+                            sortKey = newSortKey,
+                            title = existing.title
+                        )
+                        val artistCanonical = JapaneseSortText.canonicalArtistSortKey(
+                            artistSortKey = newArtistSortKey,
+                            firstArtist = existing.artists.firstOrNull()
+                        )
                         val matched = compiledRules.firstMatch(existing.toFilterTrack())
                         val isExcluded = matched != null
                         val excludedByRuleId = matched?.id
@@ -152,6 +162,12 @@ class LibraryScanner @Inject constructor(
                         if (newSortKey != existing.sortKey ||
                             newArtistSortKey != existing.artistSortKey ||
                             newNeedsSortKey != existing.needsSortKey ||
+                            titleCanonical.category != existing.titleSortCategory ||
+                            titleCanonical.orderKey != existing.titleOrderKey ||
+                            titleCanonical.sectionKey != existing.titleSectionKey ||
+                            artistCanonical.category != existing.artistSortCategory ||
+                            artistCanonical.orderKey != existing.artistOrderKey ||
+                            artistCanonical.sectionKey != existing.artistSectionKey ||
                             lrcUri != existing.externalLrcUri ||
                             isExcluded != existing.isExcluded ||
                             excludedByRuleId != existing.excludedByRuleId ||
@@ -164,6 +180,12 @@ class LibraryScanner @Inject constructor(
                                     sortKey = newSortKey,
                                     artistSortKey = newArtistSortKey,
                                     needsSortKey = newNeedsSortKey,
+                                    titleSortCategory = titleCanonical.category,
+                                    titleOrderKey = titleCanonical.orderKey,
+                                    titleSectionKey = titleCanonical.sectionKey,
+                                    artistSortCategory = artistCanonical.category,
+                                    artistOrderKey = artistCanonical.orderKey,
+                                    artistSectionKey = artistCanonical.sectionKey,
                                     isExcluded = isExcluded,
                                     excludedByRuleId = excludedByRuleId,
                                     isForceIncluded = isForceIncluded
@@ -190,6 +212,12 @@ class LibraryScanner @Inject constructor(
                         sortKey = update.sortKey,
                         artistSortKey = update.artistSortKey,
                         needsSortKey = update.needsSortKey,
+                        titleSortCategory = update.titleSortCategory,
+                        titleOrderKey = update.titleOrderKey,
+                        titleSectionKey = update.titleSectionKey,
+                        artistSortCategory = update.artistSortCategory,
+                        artistOrderKey = update.artistOrderKey,
+                        artistSectionKey = update.artistSectionKey,
                         isExcluded = update.isExcluded,
                         excludedByRuleId = update.excludedByRuleId,
                         isForceIncluded = update.isForceIncluded
@@ -373,6 +401,14 @@ class LibraryScanner @Inject constructor(
         val artistSortKey = artists.firstOrNull()?.let { artist ->
             SortKeyGenerator.generateArtist(artist, artistSort, stored?.artistSortKey)
         }?.takeIf { it.isNotBlank() }
+        val titleCanonical = JapaneseSortText.canonicalTitleSortKey(
+            sortKey = sortKey,
+            title = title
+        )
+        val artistCanonical = JapaneseSortText.canonicalArtistSortKey(
+            artistSortKey = artistSortKey,
+            firstArtist = artists.firstOrNull()
+        )
         val albumKey = AlbumKeyNormalizer.albumKey(album, albumArtists, row.relativePath)
         val dateAddedMs = when {
             row.dateAddedSec > 0L -> row.dateAddedSec * 1000L
@@ -390,6 +426,12 @@ class LibraryScanner @Inject constructor(
             sortKey = sortKey,
             needsSortKey = sortKey == null,
             artistSortKey = artistSortKey,
+            titleSortCategory = titleCanonical.category,
+            titleOrderKey = titleCanonical.orderKey,
+            titleSectionKey = titleCanonical.sectionKey,
+            artistSortCategory = artistCanonical.category,
+            artistOrderKey = artistCanonical.orderKey,
+            artistSectionKey = artistCanonical.sectionKey,
             albumKey = albumKey,
             albumName = album,
             albumArtists = albumArtists,
@@ -522,6 +564,12 @@ private data class PendingUnchangedUpdate(
     val sortKey: String?,
     val artistSortKey: String?,
     val needsSortKey: Boolean,
+    val titleSortCategory: Int,
+    val titleOrderKey: String,
+    val titleSectionKey: String,
+    val artistSortCategory: Int,
+    val artistOrderKey: String,
+    val artistSectionKey: String,
     val isExcluded: Boolean,
     val excludedByRuleId: Long?,
     val isForceIncluded: Boolean
