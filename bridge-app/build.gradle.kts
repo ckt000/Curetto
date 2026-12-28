@@ -81,8 +81,9 @@ android {
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
-                // Personal sideload builds fall back to the shared debug keystore so the
-                // signature-protected provider keeps working between both APKs.
+                // Personal sideload builds fall back to AGP's default debug keystore
+                // (~/.android/debug.keystore), shared with :app so the signature-protected
+                // provider keeps working between both APKs.
                 signingConfigs.getByName("debug")
             }
             proguardFiles(

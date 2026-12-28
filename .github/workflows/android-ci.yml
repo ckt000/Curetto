@@ -57,7 +57,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${APK_SIGN_KEYSTORE_BASE64:-}" ]; then
-            echo "::warning title=Release signing::APK_SIGN_KEYSTORE_BASE64 is not configured; release APKs will use the shared debug keystore."
+            echo "::warning title=Release signing::APK_SIGN_KEYSTORE_BASE64 is not configured; release APKs will use the default debug keystore."
             exit 0
           fi
           for name in APK_SIGN_KEYSTORE_PASSWORD APK_SIGN_KEY_ALIAS APK_SIGN_KEY_PASSWORD; do

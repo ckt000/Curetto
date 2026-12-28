@@ -43,11 +43,10 @@ same variables, so a configured release keystore signs both APKs with one certif
 signature-protected sort-key provider and add-on control provider stay accessible.
 `APK_SIGN_KEYSTORE_BASE64` is consumed by CI only: the workflow base64-decodes it to
 `$RUNNER_TEMP/curetto-release.jks` and exports the `*_KEYSTORE_PATH` and `CURETTO_*` variables
-above. Without a configured release keystore the fallback is not shared: `:app` uses a
-`debugConfig` pointing at `$rootDir/debug.keystore` (gitignored and absent from a clean clone)
-while `:bridge-app` uses AGP's default debug config (`~/.android/debug.keystore`), so the two
-APKs are not guaranteed to carry the same certificate and the provider signature check will
-reject the add-on.
+above. Without a configured release keystore, both `:app` and `:bridge-app` fall back to
+AGP's default `debug` signing config (`~/.android/debug.keystore`, created automatically by
+AGP on demand), so fallback builds share the same certificate and the signature-protected
+providers stay accessible. Release publishing builds must still configure a release keystore.
 
 ## Modules
 

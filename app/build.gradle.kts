@@ -65,12 +65,6 @@ android {
     }
 
     signingConfigs {
-        create("debugConfig") {
-            storeFile = file("$rootDir/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-        }
         if (hasReleaseSigning) {
             create("release") {
                 storeFile = releaseKeystoreFile
@@ -82,18 +76,16 @@ android {
     }
 
     buildTypes {
-        debug {
-            signingConfig = signingConfigs.getByName("debugConfig")
-        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {
-                // Personal sideload builds share the debug keystore with :bridge-app so the
-                // signature-protected sort-key provider stays accessible.
-                signingConfigs.getByName("debugConfig")
+                // Personal sideload builds fall back to AGP's default debug keystore
+                // (~/.android/debug.keystore), shared with :bridge-app so the
+                // signature-protected provider stays accessible.
+                signingConfigs.getByName("debug")
             }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
