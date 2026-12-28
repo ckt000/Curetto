@@ -1,5 +1,9 @@
 package app.curetto.player.feature.player
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -33,6 +37,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -40,6 +51,20 @@ import app.curetto.player.core.designsystem.R as DesignR
 import app.curetto.player.core.designsystem.component.fixedLineHeightSlot
 import app.curetto.player.core.designsystem.format.formatDurationMs
 import app.curetto.player.core.model.PlayOrderMode
+
+/**
+ * Playback position is polled every 500 ms. Interpolating the drawn fraction over the same window
+ * turns those steps into continuous motion.
+ */
+internal const val POSITION_INTERPOLATION_MS = 500
+
+/**
+ * Content-box height below which the wide Now Playing layout and the lyrics page switch to their
+ * compact form. No window-size-class breakpoint matches it: the nearest,
+ * [androidx.window.core.layout.WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND], is 480dp, and the
+ * content box is already reduced by the safe-drawing insets, so the two are not the same quantity.
+ */
+internal val COMPACT_LANDSCAPE_MAX_HEIGHT = 520.dp
 
 @Composable
 internal fun PlaybackProgressSection(
@@ -50,17 +75,20 @@ internal fun PlaybackProgressSection(
     onDragUpdate: (Float?) -> Unit,
     onSeekToFraction: (Float) -> Unit,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    animateFraction: Boolean = true
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(modifier = modifier.fillMaxWidth()) {
         PlaybackScrubber(
             durationMs = durationMs,
+            shownPositionMs = shownPositionMs,
             shownFraction = shownFraction,
             isPlaying = isPlaying,
             onDragUpdate = onDragUpdate,
             onSeekToFraction = onSeekToFraction,
-            compact = compact
+            compact = compact,
+            animateFraction = animateFraction
         )
         val labelStyle = MaterialTheme.typography.labelMedium
         Row(
@@ -88,23 +116,67 @@ internal fun PlaybackProgressSection(
 @Composable
 private fun PlaybackScrubber(
     durationMs: Long,
+    shownPositionMs: Long,
     shownFraction: Float,
     isPlaying: Boolean,
     onDragUpdate: (Float?) -> Unit,
     onSeekToFraction: (Float) -> Unit,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    animateFraction: Boolean = true
 ) {
     val scheme = MaterialTheme.colorScheme
     var barWidthPx by remember { mutableIntStateOf(0) }
     val fractionAt: (Float) -> Float = { x ->
         if (barWidthPx > 0) (x / barWidthPx.toFloat()).coerceIn(0f, 1f) else 0f
     }
+    // A dragged or held fraction must follow the finger exactly; only the polled position is
+    // interpolated. The specs are remembered so their identity stays stable across recompositions.
+    val interpolationSpec = remember {
+        tween<Float>(durationMillis = POSITION_INTERPOLATION_MS, easing = LinearEasing)
+    }
+    val holdSpec = remember { snap<Float>() }
+    val drawnFraction by animateFloatAsState(
+        targetValue = shownFraction,
+        animationSpec = if (animateFraction) interpolationSpec else holdSpec,
+        label = "playbackFraction"
+    )
+    // Read in composition so the semantics node is rebuilt with the current position; the drawn
+    // fraction is only used for the bar itself.
+    val accessibleFraction = shownFraction.coerceIn(0f, 1f)
+    val scrubberDescription = stringResource(R.string.scrubber_description)
+    val scrubberState = stringResource(
+        R.string.scrubber_state,
+        formatDurationMs(shownPositionMs),
+        formatDurationMs(durationMs)
+    )
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(if (compact) 36.dp else 48.dp)
             .onSizeChanged { barWidthPx = it.width }
+            // The wavy indicator publishes its own progress node; clearing it leaves a single
+            // slider node that TalkBack and D-pad users can read and move.
+            .clearAndSetSemantics {
+                role = Role.Slider
+                contentDescription = scrubberDescription
+                stateDescription = scrubberState
+                progressBarRangeInfo = ProgressBarRangeInfo(
+                    current = accessibleFraction,
+                    range = 0f..1f,
+                    steps = 0
+                )
+                // Goes through the same seek path as a tap so the bar holds the requested
+                // fraction until the polled position converges.
+                setProgress { value ->
+                    if (durationMs > 0L) {
+                        onSeekToFraction(value.coerceIn(0f, 1f))
+                        true
+                    } else {
+                        false
+                    }
+                }
+            }
             .pointerInput(durationMs) {
                 var currentFraction: Float? = null
                 detectHorizontalDragGestures(
@@ -121,8 +193,10 @@ private fun PlaybackScrubber(
                     onDragEnd = {
                         val fraction = currentFraction
                         currentFraction = null
-                        onDragUpdate(null)
+                        // Seek first: the caller holds the fraction until the position converges,
+                        // so releasing the drag afterwards cannot snap the bar back.
                         if (fraction != null && durationMs > 0L) onSeekToFraction(fraction)
+                        onDragUpdate(null)
                     },
                     onDragCancel = {
                         currentFraction = null
@@ -138,7 +212,7 @@ private fun PlaybackScrubber(
         contentAlignment = Alignment.Center
     ) {
         LinearWavyProgressIndicator(
-            progress = { shownFraction },
+            progress = { drawnFraction },
             modifier = Modifier.fillMaxWidth(),
             color = scheme.primary,
             trackColor = scheme.surfaceVariant,

@@ -32,6 +32,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.window.core.layout.WindowSizeClass
 import app.curetto.player.core.designsystem.R as DesignR
 import app.curetto.player.core.designsystem.component.HiResBadge
 import app.curetto.player.core.designsystem.component.MarqueeText
@@ -70,14 +72,24 @@ import app.curetto.player.core.designsystem.format.formatDurationMs
 import app.curetto.player.core.designsystem.image.CurettoArtwork
 import app.curetto.player.core.model.LrcLine
 import app.curetto.player.core.model.PlaybackState
+import app.curetto.player.core.model.PlayOrderMode
 import app.curetto.player.core.model.RepeatMode
+import app.curetto.player.core.model.SleepTimerState
 import app.curetto.player.core.model.TrackDetail
 import app.curetto.player.core.model.TrackSummary
+import kotlin.math.abs
+import kotlinx.coroutines.delay
 
 private val WIDE_ARTWORK_MAX_SIZE = 360.dp
 private val PORTRAIT_ARTWORK_MIN_SIZE = 160.dp
 private val PORTRAIT_ARTWORK_MAX_SIZE = 312.dp
 private val SECONDARY_ACTIONS_ROW_HEIGHT = 48.dp
+
+/** How close the polled position must be to a seek target before the held fraction is released. */
+private const val SEEK_CONVERGE_TOLERANCE_MS = 750L
+
+/** Longest time a seeked fraction is held while waiting for the position to catch up. */
+private const val SEEK_HOLD_TIMEOUT_MS = 1_000L
 
 /**
  * Height shared by every track's metadata spec row. It reserves room for the taller of the Hi-Res
@@ -162,6 +174,22 @@ fun NowPlayingScreen(
     val state by viewModel.playbackState.collectAsStateWithLifecycle()
     val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
     val trackDetail by viewModel.trackDetail.collectAsStateWithLifecycle()
+    // Bound references are re-created on every evaluation; caching them keeps the callbacks the
+    // content receives stable, so a position tick does not invalidate the player subtree.
+    val onOpenTrackDetail: () -> Unit = remember(viewModel) { viewModel::openTrackDetail }
+    val onDismissTrackDetail: () -> Unit = remember(viewModel) { viewModel::dismissTrackDetail }
+    val onTogglePlayPause: () -> Unit = remember(viewModel) { viewModel::togglePlayPause }
+    val onSeek: (Long) -> Unit = remember(viewModel) { viewModel::seekTo }
+    val onSkipNext: () -> Unit = remember(viewModel) { viewModel::skipNext }
+    val onSkipPrevious: () -> Unit = remember(viewModel) { viewModel::skipPrevious }
+    val onCyclePlayOrderMode: () -> Unit = remember(viewModel) { viewModel::cyclePlayOrderMode }
+    val onCycleRepeatMode: () -> Unit = remember(viewModel) { viewModel::cycleRepeatMode }
+    val onSkipToQueueIndex: (Int) -> Unit = remember(viewModel) { viewModel::skipToQueueIndex }
+    val onRemoveFromQueue: (Int) -> Unit = remember(viewModel) { viewModel::removeFromQueue }
+    val onSetSleepMinutes: (Int) -> Unit = remember(viewModel) { viewModel::setSleepTimerMinutes }
+    val onSleepAfterCurrentTrack: () -> Unit =
+        remember(viewModel) { viewModel::setSleepAfterCurrentTrack }
+    val onCancelSleepTimer: () -> Unit = remember(viewModel) { viewModel::cancelSleepTimer }
     LaunchedEffect(isPresented) {
         if (!isPresented) viewModel.dismissTrackDetail()
     }
@@ -171,19 +199,19 @@ fun NowPlayingScreen(
         isPresented = isPresented,
         onCollapse = onCollapse,
         trackDetail = trackDetail,
-        onOpenTrackDetail = viewModel::openTrackDetail,
-        onDismissTrackDetail = viewModel::dismissTrackDetail,
-        onTogglePlayPause = viewModel::togglePlayPause,
-        onSeek = viewModel::seekTo,
-        onSkipNext = viewModel::skipNext,
-        onSkipPrevious = viewModel::skipPrevious,
-        onCyclePlayOrderMode = viewModel::cyclePlayOrderMode,
-        onCycleRepeatMode = viewModel::cycleRepeatMode,
-        onSkipToQueueIndex = viewModel::skipToQueueIndex,
-        onRemoveFromQueue = viewModel::removeFromQueue,
-        onSetSleepMinutes = viewModel::setSleepTimerMinutes,
-        onSleepAfterCurrentTrack = viewModel::setSleepAfterCurrentTrack,
-        onCancelSleepTimer = viewModel::cancelSleepTimer,
+        onOpenTrackDetail = onOpenTrackDetail,
+        onDismissTrackDetail = onDismissTrackDetail,
+        onTogglePlayPause = onTogglePlayPause,
+        onSeek = onSeek,
+        onSkipNext = onSkipNext,
+        onSkipPrevious = onSkipPrevious,
+        onCyclePlayOrderMode = onCyclePlayOrderMode,
+        onCycleRepeatMode = onCycleRepeatMode,
+        onSkipToQueueIndex = onSkipToQueueIndex,
+        onRemoveFromQueue = onRemoveFromQueue,
+        onSetSleepMinutes = onSetSleepMinutes,
+        onSleepAfterCurrentTrack = onSleepAfterCurrentTrack,
+        onCancelSleepTimer = onCancelSleepTimer,
         modifier = modifier
     )
 }
@@ -214,6 +242,7 @@ private fun NowPlayingContent(
     var showSleepTimer by rememberSaveable { mutableStateOf(false) }
     var isLyricsExpanded by rememberSaveable { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
+    val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
     val scrollState = rememberScrollState()
     val backgroundBrush = Brush.verticalGradient(
         colors = listOf(
@@ -229,22 +258,60 @@ private fun NowPlayingContent(
     } else {
         0L
     }
-    var dragFraction by remember(track?.fileId) { mutableStateOf<Float?>(null) }
+    // Kept in unkeyed state objects so the callbacks below stay valid across recompositions; the
+    // values are cleared when the track changes.
+    val dragFractionState = remember { mutableStateOf<Float?>(null) }
+    val pendingSeekState = remember { mutableStateOf<Float?>(null) }
+    val dragFraction = dragFractionState.value
+    val pendingFraction = pendingSeekState.value
+    LaunchedEffect(track?.fileId) {
+        dragFractionState.value = null
+        pendingSeekState.value = null
+    }
     val baseFraction = if (durationMs > 0L) {
         positionMs.toFloat() / durationMs.toFloat()
     } else {
         0f
     }
-    val shownFraction = dragFraction ?: baseFraction
-    val shownPositionMs = if (dragFraction != null && durationMs > 0L) {
-        (shownFraction * durationMs).toLong()
+    // While a seek is in flight the polled position still reports the old one, so the dragged
+    // fraction stays on screen until the position converges (or the hold times out).
+    val heldFraction = dragFraction ?: pendingFraction
+    val shownFraction = heldFraction ?: baseFraction
+    val shownPositionMs = if (heldFraction != null && durationMs > 0L) {
+        (heldFraction * durationMs).toLong()
     } else {
         positionMs
     }
-    val onDragUpdate: (Float?) -> Unit = { dragFraction = it }
-    val onSeekToFraction: (Float) -> Unit = { fraction ->
-        if (durationMs > 0L) onSeek((fraction * durationMs).toLong())
+    val onDragUpdate: (Float?) -> Unit = remember {
+        { fraction: Float? -> dragFractionState.value = fraction }
     }
+    val onSeekToFraction: (Float) -> Unit = remember(onSeek, durationMs) {
+        { fraction: Float ->
+            if (durationMs > 0L) {
+                pendingSeekState.value = fraction
+                onSeek((fraction * durationMs).toLong())
+            }
+        }
+    }
+    LaunchedEffect(pendingFraction, positionMs, durationMs) {
+        val pending = pendingFraction ?: return@LaunchedEffect
+        val targetMs = (pending * durationMs).toLong()
+        if (abs(positionMs - targetMs) <= SEEK_CONVERGE_TOLERANCE_MS) {
+            pendingSeekState.value = null
+        }
+    }
+    LaunchedEffect(pendingFraction) {
+        if (pendingFraction == null) return@LaunchedEffect
+        delay(SEEK_HOLD_TIMEOUT_MS)
+        pendingSeekState.value = null
+    }
+    val animateFraction = heldFraction == null
+    val onCollapseLyrics: () -> Unit = remember { { isLyricsExpanded = false } }
+    val onExpandLyrics: () -> Unit = remember { { isLyricsExpanded = true } }
+    val onOpenQueue: () -> Unit = remember { { showQueue = true } }
+    val onOpenSleepTimer: () -> Unit = remember { { showSleepTimer = true } }
+    val onDismissQueue: () -> Unit = remember { { showQueue = false } }
+    val onDismissSleepTimer: () -> Unit = remember { { showSleepTimer = false } }
     val collapseDrag = rememberCollapseDragState(
         enabled = track != null && !isLyricsExpanded,
         isPresented = isPresented,
@@ -282,13 +349,15 @@ private fun NowPlayingContent(
         ) { showLyrics ->
             if (showLyrics && track != null) {
                 ExpandedLyricsContent(
-                    state = state,
                     track = track,
                     lyrics = lyrics,
                     durationMs = durationMs,
                     shownPositionMs = shownPositionMs,
                     shownFraction = shownFraction,
-                    onCollapseLyrics = { isLyricsExpanded = false },
+                    isPlaying = state.isPlaying,
+                    playOrderMode = state.playOrderMode,
+                    animateFraction = animateFraction,
+                    onCollapseLyrics = onCollapseLyrics,
                     onTogglePlayPause = onTogglePlayPause,
                     onSeek = onSeek,
                     onDragUpdate = onDragUpdate,
@@ -296,27 +365,39 @@ private fun NowPlayingContent(
                     onSkipNext = onSkipNext,
                     onSkipPrevious = onSkipPrevious,
                     onCyclePlayOrderMode = onCyclePlayOrderMode,
-                    onOpenQueue = { showQueue = true }
+                    onOpenQueue = onOpenQueue
                 )
             } else {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val isWideLayout = maxWidth >= 600.dp && track != null
-                    val isCompactLandscape = isWideLayout && maxHeight < 520.dp
+                    // The width decision comes from the window size class the rest of the app
+                    // already uses; the compact-landscape check stays on the content box because
+                    // no window-size-class breakpoint matches it (see
+                    // COMPACT_LANDSCAPE_MAX_HEIGHT).
+                    val isWideLayout = windowSizeClass.isWidthAtLeastBreakpoint(
+                        WindowSizeClass.WIDTH_DP_MEDIUM_LOWER_BOUND
+                    ) && track != null
+                    val isCompactLandscape =
+                        isWideLayout && maxHeight < COMPACT_LANDSCAPE_MAX_HEIGHT
                     if (isWideLayout) {
                         LaunchedEffect(Unit) {
                             scrollState.scrollTo(0)
                         }
                         ExpandedNowPlayingLayout(
-                            state = state,
                             track = track,
                             lyrics = lyrics,
                             durationMs = durationMs,
                             shownPositionMs = shownPositionMs,
                             shownFraction = shownFraction,
+                            animateFraction = animateFraction,
+                            isPlaying = state.isPlaying,
+                            playOrderMode = state.playOrderMode,
+                            repeatMode = state.repeatMode,
+                            queueSize = state.queue.size,
+                            sleepTimer = state.sleepTimer,
                             compact = isCompactLandscape,
                             collapseDrag = collapseDrag,
                             onCollapse = onCollapse,
-                            onExpandLyrics = { isLyricsExpanded = true },
+                            onExpandLyrics = onExpandLyrics,
                             onOpenTrackDetail = onOpenTrackDetail,
                             onTogglePlayPause = onTogglePlayPause,
                             onDragUpdate = onDragUpdate,
@@ -325,8 +406,8 @@ private fun NowPlayingContent(
                             onSkipPrevious = onSkipPrevious,
                             onCyclePlayOrderMode = onCyclePlayOrderMode,
                             onCycleRepeatMode = onCycleRepeatMode,
-                            onOpenQueue = { showQueue = true },
-                            onOpenSleepTimer = { showSleepTimer = true }
+                            onOpenQueue = onOpenQueue,
+                            onOpenSleepTimer = onOpenSleepTimer
                         )
                     } else {
                         val fixedChromeHeight = portraitFixedChromeHeight()
@@ -352,7 +433,7 @@ private fun NowPlayingContent(
                                 hasTrack = track != null,
                                 topBarModifier = collapseDrag.topBarModifier,
                                 onCollapse = onCollapse,
-                                onExpandLyrics = { isLyricsExpanded = true },
+                                onExpandLyrics = onExpandLyrics,
                                 onOpenTrackDetail = onOpenTrackDetail
                             )
 
@@ -384,7 +465,8 @@ private fun NowPlayingContent(
                                         modifier = Modifier
                                             .size(artworkSize)
                                             .then(collapseDrag.artworkModifier),
-                                        shape = RoundedCornerShape(28.dp)
+                                        shape = RoundedCornerShape(28.dp),
+                                        trackScoped = true
                                     )
                                 }
                             } else {
@@ -406,20 +488,26 @@ private fun NowPlayingContent(
                                         modifier = Modifier
                                             .size(artworkSize)
                                             .then(collapseDrag.artworkModifier),
-                                        shape = RoundedCornerShape(28.dp)
+                                        shape = RoundedCornerShape(28.dp),
+                                        trackScoped = true
                                     )
                                 }
                             }
                             Spacer(modifier = Modifier.height(14.dp))
                             TrackMetadataAndControls(
-                                state = state,
                                 track = track,
                                 lyrics = lyrics,
                                 durationMs = durationMs,
                                 shownPositionMs = shownPositionMs,
                                 shownFraction = shownFraction,
+                                animateFraction = animateFraction,
+                                isPlaying = state.isPlaying,
+                                playOrderMode = state.playOrderMode,
+                                repeatMode = state.repeatMode,
+                                queueSize = state.queue.size,
+                                sleepTimer = state.sleepTimer,
                                 onOpenTrackDetail = onOpenTrackDetail,
-                                onExpandLyrics = { isLyricsExpanded = true },
+                                onExpandLyrics = onExpandLyrics,
                                 onDragUpdate = onDragUpdate,
                                 onSeekToFraction = onSeekToFraction,
                                 onTogglePlayPause = onTogglePlayPause,
@@ -427,8 +515,8 @@ private fun NowPlayingContent(
                                 onSkipPrevious = onSkipPrevious,
                                 onCyclePlayOrderMode = onCyclePlayOrderMode,
                                 onCycleRepeatMode = onCycleRepeatMode,
-                                onOpenQueue = { showQueue = true },
-                                onOpenSleepTimer = { showSleepTimer = true }
+                                onOpenQueue = onOpenQueue,
+                                onOpenSleepTimer = onOpenSleepTimer
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                         }
@@ -443,7 +531,7 @@ private fun NowPlayingContent(
             queue = state.queue,
             currentIndex = state.currentIndex,
             playOrderMode = state.playOrderMode,
-            onDismiss = { showQueue = false },
+            onDismiss = onDismissQueue,
             onSelect = { index ->
                 showQueue = false
                 onSkipToQueueIndex(index)
@@ -454,7 +542,7 @@ private fun NowPlayingContent(
     if (showSleepTimer) {
         SleepTimerDialog(
             sleepTimer = state.sleepTimer,
-            onDismiss = { showSleepTimer = false },
+            onDismiss = onDismissSleepTimer,
             onSetMinutes = { minutes ->
                 showSleepTimer = false
                 onSetSleepMinutes(minutes)
@@ -607,12 +695,17 @@ private fun NowPlayingTopBar(
 
 @Composable
 private fun ExpandedNowPlayingLayout(
-    state: PlaybackState,
     track: TrackSummary,
     lyrics: List<LrcLine>,
     durationMs: Long,
     shownPositionMs: Long,
     shownFraction: Float,
+    animateFraction: Boolean,
+    isPlaying: Boolean,
+    playOrderMode: PlayOrderMode,
+    repeatMode: RepeatMode,
+    queueSize: Int,
+    sleepTimer: SleepTimerState,
     compact: Boolean,
     collapseDrag: CollapseDragState,
     onCollapse: () -> Unit,
@@ -640,8 +733,8 @@ private fun ExpandedNowPlayingLayout(
             onExpandLyrics = onExpandLyrics,
             onOpenTrackDetail = onOpenTrackDetail,
             showSecondaryActions = compact,
-            queueCount = state.queue.size,
-            sleepTimerActive = state.sleepTimer.isActive,
+            queueCount = queueSize,
+            sleepTimerActive = sleepTimer.isActive,
             onOpenQueue = onOpenQueue,
             onOpenSleepTimer = onOpenSleepTimer
         )
@@ -671,7 +764,8 @@ private fun ExpandedNowPlayingLayout(
                     modifier = Modifier
                         .size(artworkSize)
                         .then(collapseDrag.artworkModifier),
-                    shape = RoundedCornerShape(28.dp)
+                    shape = RoundedCornerShape(28.dp),
+                    trackScoped = true
                 )
             }
             Column(
@@ -683,12 +777,17 @@ private fun ExpandedNowPlayingLayout(
                 verticalArrangement = if (compact) Arrangement.Center else Arrangement.Top
             ) {
                 TrackMetadataAndControls(
-                    state = state,
                     track = track,
                     lyrics = lyrics,
                     durationMs = durationMs,
                     shownPositionMs = shownPositionMs,
                     shownFraction = shownFraction,
+                    animateFraction = animateFraction,
+                    isPlaying = isPlaying,
+                    playOrderMode = playOrderMode,
+                    repeatMode = repeatMode,
+                    queueSize = queueSize,
+                    sleepTimer = sleepTimer,
                     onOpenTrackDetail = onOpenTrackDetail,
                     onExpandLyrics = onExpandLyrics,
                     onDragUpdate = onDragUpdate,
@@ -710,12 +809,17 @@ private fun ExpandedNowPlayingLayout(
 
 @Composable
 private fun TrackMetadataAndControls(
-    state: PlaybackState,
     track: TrackSummary,
     lyrics: List<LrcLine>,
     durationMs: Long,
     shownPositionMs: Long,
     shownFraction: Float,
+    animateFraction: Boolean,
+    isPlaying: Boolean,
+    playOrderMode: PlayOrderMode,
+    repeatMode: RepeatMode,
+    queueSize: Int,
+    sleepTimer: SleepTimerState,
     onOpenTrackDetail: () -> Unit,
     onExpandLyrics: () -> Unit,
     onDragUpdate: (Float?) -> Unit,
@@ -802,10 +906,11 @@ private fun TrackMetadataAndControls(
         durationMs = durationMs,
         shownPositionMs = shownPositionMs,
         shownFraction = shownFraction,
-        isPlaying = state.isPlaying,
+        isPlaying = isPlaying,
         onDragUpdate = onDragUpdate,
         onSeekToFraction = onSeekToFraction,
-        compact = compact
+        compact = compact,
+        animateFraction = animateFraction
     )
 
     Row(
@@ -816,7 +921,7 @@ private fun TrackMetadataAndControls(
         verticalAlignment = Alignment.CenterVertically
     ) {
         PlayOrderButton(
-            mode = state.playOrderMode,
+            mode = playOrderMode,
             onClick = onCyclePlayOrderMode
         )
         IconButton(
@@ -830,7 +935,7 @@ private fun TrackMetadataAndControls(
             )
         }
         PlayPauseButton(
-            isPlaying = state.isPlaying,
+            isPlaying = isPlaying,
             onClick = onTogglePlayPause,
             size = if (compact) 56.dp else 72.dp,
             iconSize = if (compact) 30.dp else 36.dp,
@@ -852,18 +957,18 @@ private fun TrackMetadataAndControls(
         ) {
             Icon(
                 painter = painterResource(
-                    if (state.repeatMode == RepeatMode.ONE) {
+                    if (repeatMode == RepeatMode.ONE) {
                         DesignR.drawable.ic_repeat_one
                     } else {
                         DesignR.drawable.ic_repeat
                     }
                 ),
-                contentDescription = when (state.repeatMode) {
+                contentDescription = when (repeatMode) {
                     RepeatMode.OFF -> stringResource(R.string.repeat_enable_all)
                     RepeatMode.ALL -> stringResource(R.string.repeat_switch_to_one)
                     RepeatMode.ONE -> stringResource(R.string.repeat_disable)
                 },
-                tint = if (state.repeatMode == RepeatMode.OFF) {
+                tint = if (repeatMode == RepeatMode.OFF) {
                     scheme.onSurfaceVariant
                 } else {
                     scheme.primary
@@ -918,7 +1023,7 @@ private fun TrackMetadataAndControls(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = stringResource(R.string.queue_title, state.queue.size),
+                    text = stringResource(R.string.queue_title, queueSize),
                     style = typography.labelLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -938,11 +1043,11 @@ private fun TrackMetadataAndControls(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = when {
-                        state.sleepTimer.stopAfterCurrentTrack ->
+                        sleepTimer.stopAfterCurrentTrack ->
                             stringResource(R.string.sleep_timer_stop_after_track)
-                        state.sleepTimer.isActive -> stringResource(
+                        sleepTimer.isActive -> stringResource(
                             R.string.sleep_timer_remaining,
-                            formatDurationMs(state.sleepTimer.remainingMs)
+                            formatDurationMs(sleepTimer.remainingMs)
                         )
                         else -> stringResource(R.string.sleep_timer_title)
                     },

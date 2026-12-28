@@ -62,4 +62,6 @@
     <string name="track_detail_copied">已复制到剪贴板</string>
     <string name="track_detail_tap_to_copy">点击复制</string>
     <string name="track_detail_fingerprint_copied">已复制音频指纹</string>
+    <string name="scrubber_description">播放进度</string>
+    <string name="scrubber_state">%1$s / %2$s</string>
 </resources>

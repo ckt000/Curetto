@@ -62,4 +62,6 @@
     <string name="track_detail_copied">Copied to clipboard</string>
     <string name="track_detail_tap_to_copy">Tap to copy</string>
     <string name="track_detail_fingerprint_copied">Fingerprint copied</string>
+    <string name="scrubber_description">Playback position</string>
+    <string name="scrubber_state">%1$s of %2$s</string>
 </resources>

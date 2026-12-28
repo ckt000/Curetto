@@ -1,5 +1,8 @@
 package app.curetto.player.feature.player
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,55 +19,36 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
 import app.curetto.player.core.designsystem.R as DesignR
 import app.curetto.player.core.designsystem.component.MarqueeText
 import app.curetto.player.core.designsystem.format.formatArtistsLocalized
 import app.curetto.player.core.designsystem.image.CurettoArtwork
 import app.curetto.player.core.model.PlaybackState
-import app.curetto.player.core.model.PlayerGateway
-import dagger.hilt.android.lifecycle.HiltViewModel
-import javax.inject.Inject
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
-
-@HiltViewModel
-class MiniPlayerViewModel @Inject constructor(private val playerGateway: PlayerGateway) :
-    ViewModel() {
-
-    val playbackState: StateFlow<PlaybackState> = playerGateway.playbackState
-
-    fun togglePlayPause() {
-        viewModelScope.launch { playerGateway.togglePlayPause() }
-    }
-
-    fun skipNext() {
-        viewModelScope.launch { playerGateway.skipNext() }
-    }
-}
 
 /**
  * Floating pill mini player. Renders nothing while no track is loaded; tapping the pill calls
  * [onExpand] (the app opens the NowPlaying overlay). Covers, text and the progress bar stay inside
  * a single clickable Surface.
+ *
+ * [state] and the transport callbacks are hoisted by the app shell, which already observes the
+ * playback flow; the pill no longer collects it a second time.
  */
 @Composable
 fun MiniPlayer(
+    state: PlaybackState,
     onExpand: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onSkipNext: () -> Unit,
     modifier: Modifier = Modifier,
     compactHeight: Boolean = false
 ) {
-    val viewModel: MiniPlayerViewModel = hiltViewModel()
-    val state by viewModel.playbackState.collectAsStateWithLifecycle()
     val track = state.currentTrack ?: return
     val durationMs = state.durationMs.takeIf { it > 0L } ?: track.durationMs
     val progress = if (durationMs > 0L) {
@@ -72,6 +56,15 @@ fun MiniPlayer(
     } else {
         0f
     }
+    // The position is polled every 500 ms; interpolating hides those steps.
+    val interpolationSpec = remember {
+        tween<Float>(durationMillis = POSITION_INTERPOLATION_MS, easing = LinearEasing)
+    }
+    val drawnProgress by animateFloatAsState(
+        targetValue = progress,
+        animationSpec = interpolationSpec,
+        label = "miniPlayerProgress"
+    )
     val cornerRadius = if (compactHeight) 22.dp else 28.dp
     val artworkSize = if (compactHeight) 36.dp else 44.dp
     val controlIconSize = if (compactHeight) 24.dp else 28.dp
@@ -113,7 +106,8 @@ fun MiniPlayer(
                     albumKey = track.albumKey,
                     contentDescription = track.title,
                     modifier = Modifier.size(artworkSize),
-                    shape = RoundedCornerShape(artworkSize / 2)
+                    shape = RoundedCornerShape(artworkSize / 2),
+                    trackScoped = true
                 )
                 Column(
                     modifier = Modifier
@@ -130,7 +124,7 @@ fun MiniPlayer(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                IconButton(onClick = { viewModel.togglePlayPause() }) {
+                IconButton(onClick = onTogglePlayPause) {
                     Icon(
                         painter = painterResource(
                             if (state.isPlaying) {
@@ -147,7 +141,7 @@ fun MiniPlayer(
                         modifier = Modifier.size(controlIconSize)
                     )
                 }
-                IconButton(onClick = { viewModel.skipNext() }) {
+                IconButton(onClick = onSkipNext) {
                     Icon(
                         painter = painterResource(DesignR.drawable.ic_skip_next),
                         contentDescription = stringResource(R.string.action_next),
@@ -156,7 +150,7 @@ fun MiniPlayer(
                 }
             }
             LinearProgressIndicator(
-                progress = { progress },
+                progress = { drawnProgress },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = if (compactHeight) 14.dp else 18.dp)

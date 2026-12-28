@@ -38,26 +38,30 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.curetto.player.core.designsystem.R as DesignR
+import app.curetto.player.core.designsystem.component.LyricTimeline
 import app.curetto.player.core.designsystem.component.MarqueeText
 import app.curetto.player.core.designsystem.format.formatArtistsLocalized
 import app.curetto.player.core.model.LrcLine
-import app.curetto.player.core.model.PlaybackState
+import app.curetto.player.core.model.PlayOrderMode
 import app.curetto.player.core.model.TrackSummary
 import kotlinx.coroutines.delay
 
 /**
  * Full-bleed lyrics page shown on top of the player. It owns a `LazyColumn` so it must never be
- * placed inside a vertically scrolling container. Auto-scroll pauses while the user drags the list
- * and for a short grace period after the drag ends.
+ * placed inside a vertically scrolling container. Auto-scroll pauses while the user scrolls the
+ * list (drag or fling) and for a short grace period afterwards; a position the user parked with
+ * the active line still in view is not overwritten.
  */
 @Composable
 internal fun ExpandedLyricsContent(
-    state: PlaybackState,
     track: TrackSummary,
     lyrics: List<LrcLine>,
     durationMs: Long,
     shownPositionMs: Long,
     shownFraction: Float,
+    animateFraction: Boolean,
+    isPlaying: Boolean,
+    playOrderMode: PlayOrderMode,
     onCollapseLyrics: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
@@ -69,8 +73,11 @@ internal fun ExpandedLyricsContent(
     onOpenQueue: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val onLineClick: (LrcLine) -> Unit = remember(onSeek) {
+        { line: LrcLine -> onSeek(line.startTimeMs) }
+    }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val compact = maxHeight < 520.dp
+        val compact = maxHeight < COMPACT_LANDSCAPE_MAX_HEIGHT
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -113,7 +120,7 @@ internal fun ExpandedLyricsContent(
             FullLyricsPane(
                 lines = lyrics,
                 currentTimeMs = shownPositionMs,
-                onLineClick = { line -> onSeek(line.startTimeMs) },
+                onLineClick = onLineClick,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
@@ -122,10 +129,11 @@ internal fun ExpandedLyricsContent(
                 durationMs = durationMs,
                 shownPositionMs = shownPositionMs,
                 shownFraction = shownFraction,
-                isPlaying = state.isPlaying,
+                isPlaying = isPlaying,
                 onDragUpdate = onDragUpdate,
                 onSeekToFraction = onSeekToFraction,
-                compact = compact
+                compact = compact,
+                animateFraction = animateFraction
             )
             Row(
                 modifier = Modifier
@@ -135,7 +143,7 @@ internal fun ExpandedLyricsContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 PlayOrderButton(
-                    mode = state.playOrderMode,
+                    mode = playOrderMode,
                     onClick = onCyclePlayOrderMode
                 )
                 IconButton(onClick = onSkipPrevious) {
@@ -145,7 +153,7 @@ internal fun ExpandedLyricsContent(
                     )
                 }
                 PlayPauseButton(
-                    isPlaying = state.isPlaying,
+                    isPlaying = isPlaying,
                     onClick = onTogglePlayPause,
                     size = if (compact) 48.dp else 56.dp,
                     iconSize = if (compact) 26.dp else 30.dp
@@ -190,39 +198,56 @@ private fun FullLyricsPane(
         return
     }
     val isTimed = remember(lines) { lines.any { it.startTimeMs > 0L } }
-    val activeIndex = remember(lines, currentTimeMs, isTimed) {
+    val timeline = remember(lines) { LyricTimeline(lines) }
+    val activeIndex = remember(timeline, currentTimeMs, isTimed) {
         if (!isTimed) {
             -1
         } else {
-            lines.indexOfLast { it.startTimeMs <= currentTimeMs }.coerceAtLeast(0)
+            timeline.indexAtOrBefore(currentTimeMs).coerceAtLeast(0)
         }
     }
     val listState = rememberLazyListState()
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
+    val isScrollInProgress = listState.isScrollInProgress
     var autoScrollPaused by remember { mutableStateOf(false) }
-    LaunchedEffect(isDragged) {
-        if (isDragged) {
+    var preserveUserPosition by remember { mutableStateOf(false) }
+    var programmaticScroll by remember { mutableStateOf(false) }
+    LaunchedEffect(isDragged, isScrollInProgress, programmaticScroll) {
+        val userScrolling = isDragged || (isScrollInProgress && !programmaticScroll)
+        if (userScrolling) {
             autoScrollPaused = true
-        } else if (autoScrollPaused) {
+            preserveUserPosition = true
+        } else if (!isScrollInProgress && autoScrollPaused) {
             delay(3_000L)
             autoScrollPaused = false
         }
     }
     LaunchedEffect(activeIndex, autoScrollPaused, isTimed) {
         if (!isTimed || activeIndex < 0 || autoScrollPaused) return@LaunchedEffect
-        val viewportHeight = listState.layoutInfo.viewportSize.height
-        val activeItem = listState.layoutInfo.visibleItemsInfo.firstOrNull {
-            it.index == activeIndex
+        val layoutInfo = listState.layoutInfo
+        val viewportHeight = layoutInfo.viewportSize.height
+        val activeItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIndex }
+        if (preserveUserPosition && activeItem != null && viewportHeight > 0 &&
+            activeItem.offset >= layoutInfo.viewportStartOffset &&
+            activeItem.offset + activeItem.size <= layoutInfo.viewportEndOffset
+        ) {
+            return@LaunchedEffect
         }
         val itemHeight = activeItem?.size
-            ?: listState.layoutInfo.visibleItemsInfo.firstOrNull()?.size
+            ?: layoutInfo.visibleItemsInfo.firstOrNull()?.size
             ?: 0
         val centerOffset = if (viewportHeight > 0) {
             -(viewportHeight / 2 - itemHeight / 2)
         } else {
             0
         }
-        listState.animateScrollToItem(index = activeIndex, scrollOffset = centerOffset)
+        programmaticScroll = true
+        try {
+            listState.animateScrollToItem(index = activeIndex, scrollOffset = centerOffset)
+        } finally {
+            programmaticScroll = false
+            preserveUserPosition = false
+        }
     }
     LazyColumn(
         state = listState,
@@ -234,11 +259,12 @@ private fun FullLyricsPane(
             items = lines,
             key = { index, line -> "${line.startTimeMs}_$index" }
         ) { index, line ->
+            val onClick = remember(line, onLineClick) { { onLineClick(line) } }
             FullLyricLine(
                 line = line,
                 isActive = isTimed && index == activeIndex,
                 isTimed = isTimed,
-                onClick = { onLineClick(line) }
+                onClick = onClick
             )
         }
     }
