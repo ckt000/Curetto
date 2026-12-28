@@ -104,7 +104,7 @@ class AddonsControlProvider : ContentProvider() {
                 val handler = AddonRegistry.find(addonId(extras)) ?: return null
                 val actionId = extras?.getString(AddonContract.EXTRA_ACTION_ID)
                 if (actionId.isNullOrBlank()) return null
-                val input = extras?.getString(AddonContract.EXTRA_INPUT)
+                val input = extras.getString(AddonContract.EXTRA_INPUT)
                 val response = handler.performAction(
                     appContext,
                     actionId,

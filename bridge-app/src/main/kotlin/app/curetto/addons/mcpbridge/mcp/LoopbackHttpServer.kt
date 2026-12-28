@@ -83,7 +83,9 @@ class LoopbackHttpServer(
                 socket.reuseAddress = true
                 socket.bind(InetSocketAddress(LOOPBACK_BIND_ADDRESS, port), 50)
             } catch (e: IOException) {
-                runCatching { socket.close() }
+                try {
+                    socket.close()
+                } catch (_: Throwable) { }
                 throw e
             }
             serverSocket = socket
@@ -101,15 +103,25 @@ class LoopbackHttpServer(
         synchronized(lifecycleLock) {
             if (!running) return
             running = false
-            runCatching { serverSocket?.close() }
+            try {
+                serverSocket?.close()
+            } catch (_: Throwable) { }
             val thread = acceptThread
             acceptThread = null
             thread?.interrupt()
-            openSockets.forEach { socket -> runCatching { socket.close() } }
+            openSockets.forEach { socket ->
+                try {
+                    socket.close()
+                } catch (_: Throwable) { }
+            }
             openSockets.clear()
             workers.shutdownNow()
-            runCatching { thread?.join(STOP_TIMEOUT_MS) }
-            runCatching { workers.awaitTermination(STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
+            try {
+                thread?.join(STOP_TIMEOUT_MS)
+            } catch (_: Throwable) { }
+            try {
+                workers.awaitTermination(STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            } catch (_: Throwable) { }
         }
     }
 
@@ -149,17 +161,19 @@ class LoopbackHttpServer(
     }
 
     private fun rejectBusy(client: Socket) {
-        runCatching {
+        try {
             client.getOutputStream().let { output ->
                 writeResponse(output, 503, errorJson("server_busy"))
             }
-        }
+        } catch (_: Throwable) { }
         closeClient(client)
     }
 
     private fun closeClient(client: Socket) {
         openSockets.remove(client)
-        runCatching { client.close() }
+        try {
+            client.close()
+        } catch (_: Throwable) { }
     }
 
     private fun handleConnection(client: Socket) {
@@ -207,9 +221,9 @@ class LoopbackHttpServer(
                 else -> writeResponse(output, 404, errorJson("not_found"))
             }
         } catch (e: HeaderTooLargeException) {
-            runCatching {
+            try {
                 writeResponse(client.getOutputStream(), 431, errorJson("headers_too_large"))
-            }
+            } catch (_: Throwable) { }
         } catch (e: IOException) {
             // Client disconnected, timed out, or exceeded the header-phase deadline.
         } finally {
