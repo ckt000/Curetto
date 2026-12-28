@@ -40,7 +40,9 @@
     <string name="track_detail_audio_spec">音频规格</string>
     <string name="track_detail_sample_rate">采样率</string>
     <string name="track_detail_bit_depth">位深</string>
-    <string name="track_detail_bit_depth_value">%1$d bit</string>
+    <plurals name="track_detail_bit_depth_value">
+        <item quantity="other">%1$d bit</item>
+    </plurals>
     <string name="track_detail_bitrate">码率</string>
     <string name="track_detail_bitrate_value">%1$d kbps</string>
     <string name="track_detail_file_size">文件大小</string>

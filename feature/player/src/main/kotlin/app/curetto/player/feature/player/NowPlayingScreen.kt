@@ -431,7 +431,7 @@ private fun NowPlayingContent(
                         ) {
                             NowPlayingTopBar(
                                 hasTrack = track != null,
-                                topBarModifier = collapseDrag.topBarModifier,
+                                modifier = collapseDrag.topBarModifier,
                                 onCollapse = onCollapse,
                                 onExpandLyrics = onExpandLyrics,
                                 onOpenTrackDetail = onOpenTrackDetail
@@ -566,7 +566,7 @@ private fun NowPlayingContent(
 @Composable
 private fun NowPlayingTopBar(
     hasTrack: Boolean,
-    topBarModifier: Modifier,
+    modifier: Modifier,
     onCollapse: () -> Unit,
     onExpandLyrics: () -> Unit,
     onOpenTrackDetail: () -> Unit,
@@ -589,7 +589,7 @@ private fun NowPlayingTopBar(
             .fillMaxWidth()
             .height(topBarHeight)
             .padding(top = 4.dp)
-            .then(topBarModifier)
+            .then(modifier)
     ) {
         val leftActionWidth = 48.dp
         val rightActionWidth = if (showSecondaryActions) 192.dp else 96.dp
@@ -728,7 +728,7 @@ private fun ExpandedNowPlayingLayout(
     ) {
         NowPlayingTopBar(
             hasTrack = true,
-            topBarModifier = collapseDrag.topBarModifier,
+            modifier = collapseDrag.topBarModifier,
             onCollapse = onCollapse,
             onExpandLyrics = onExpandLyrics,
             onOpenTrackDetail = onOpenTrackDetail,
