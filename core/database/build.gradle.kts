@@ -4,13 +4,6 @@ plugins {
     alias(libs.plugins.room3)
 }
 
-android {
-    sourceSets {
-        // MigrationTestHelper reads the exported schema from the instrumentation assets.
-        getByName("androidTest").assets.srcDir("$projectDir/schemas")
-    }
-}
-
 dependencies {
     // DAOs, entities and mappers are public API of this module, so their Room/Paging types
     // must be available to dependent modules (scanner, stats and the Hilt graph).
