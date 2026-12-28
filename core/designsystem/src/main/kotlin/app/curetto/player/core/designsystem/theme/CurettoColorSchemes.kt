@@ -13,7 +13,7 @@ import com.materialkolor.scheme.SchemeVibrant
 /** Fallback Curetto seed used before any artwork is loaded. */
 val CurettoDefaultSeedArgb: Int = 0xFF6750A4.toInt()
 
-/** Material 3 Expressive fallback scheme (no artwork / no dynamic color available). */
+/** Material 3 Expressive fallback scheme used when no artwork seed is available. */
 fun defaultColorScheme(darkTheme: Boolean): ColorScheme =
     if (darkTheme) darkColorScheme() else expressiveLightColorScheme()
 

@@ -58,8 +58,8 @@ private val CurettoMotionScheme: MotionScheme = object : MotionScheme {
  *
  * @param artwork current cover artwork; in [ArtworkColorMode.VIBRANT_FIRST] its 112px thumbnail is
  * sampled and turned into a vibrant seed scheme. Pass null to use the fallback scheme.
- * @param artworkColorMode VIBRANT_FIRST derives colors from [artwork]; SYSTEM_DYNAMIC follows the
- * wallpaper on Android 12+ and falls back to the default scheme below that.
+ * @param artworkColorMode VIBRANT_FIRST derives colors from [artwork]; SYSTEM_DYNAMIC uses the
+ * system's dynamic wallpaper colors.
  * @param seedColor optional explicit seed that overrides cover extraction in VIBRANT_FIRST mode.
  */
 @Composable
