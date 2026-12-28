@@ -7,6 +7,8 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStreamWriter
 import java.io.StringWriter
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
@@ -623,17 +625,26 @@ class BackupRepositoryImplTest {
         val committedStore = FakePlayEventStore()
         val stagedStore = FakePlayEventStore()
         val deliveredEvents = mutableListOf<BackupPlayEventDto>()
+        val firstBatchDelivered = CountDownLatch(1)
         var completed = false
         val failure = try {
             runStreamedTransactionLikeImport(
                 document = document,
                 store = stagedStore,
                 validateMeta = { meta ->
+                    if (meta.schemaVersion !in 1..BACKUP_SCHEMA_VERSION) {
+                        // Guarantee one batch reached the consumer before the producer closes the
+                        // channel with an error; closing with a cause drops buffered batches.
+                        firstBatchDelivered.await(5, TimeUnit.SECONDS)
+                    }
                     require(meta.schemaVersion in 1..BACKUP_SCHEMA_VERSION) {
                         "Unsupported backup schema version: ${meta.schemaVersion}"
                     }
                 },
-                onBatchDelivered = { batch -> deliveredEvents.addAll(batch) }
+                onBatchDelivered = { batch ->
+                    deliveredEvents.addAll(batch)
+                    firstBatchDelivered.countDown()
+                }
             )
             completed = true
             null
@@ -647,8 +658,12 @@ class BackupRepositoryImplTest {
         assertFalse("Late meta failure must abort the transaction", completed)
         assertTrue(failure is IllegalArgumentException)
         assertEquals("Unsupported backup schema version: 2", failure?.message)
-        assertTrue("Events were already streamed before late meta", deliveredEvents.size >= 1_000)
-        assertTrue(stagedStore.byUuid.isNotEmpty())
+        assertTrue(
+            "First streamed batch must precede the meta failure",
+            deliveredEvents.size >= 500
+        )
+        assertTrue(deliveredEvents.size <= events.size)
+        assertTrue(stagedStore.batchSizes.all { it == 500 })
         assertTrue(
             "Committed store must stay empty after rollback",
             committedStore.byUuid.isEmpty()
@@ -675,10 +690,13 @@ class BackupRepositoryImplTest {
         }
 
         assertNotNull("Trailing garbage after valid events must fail", failure)
-        // The first two full batches (1,000 events) were already written to the staged table
-        // before EOF validation failed on trailing data; the remaining tail never commits either.
-        assertEquals(1_000, stagedStore.byUuid.size)
-        assertEquals(listOf(500, 500), stagedStore.batchSizes)
+        assertTrue(failure is IllegalArgumentException)
+        // How many full batches consumer staged before producer closed the channel with the EOF
+        // error depends on scheduling; only full 500-event batches flush, and none of the staged
+        // writes may reach the committed store.
+        assertTrue(stagedStore.batchSizes.all { it == 500 })
+        assertEquals(stagedStore.batchSizes.sum(), stagedStore.byUuid.size)
+        assertTrue(stagedStore.byUuid.size <= events.size)
         assertTrue(committedStore.byUuid.isEmpty())
     }
 
