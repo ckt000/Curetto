@@ -154,22 +154,19 @@ class LibraryScanner @Inject constructor(
                             JapaneseSortText.normalizeReadingKey(stored?.titleSortKey)
                         val storedArtistKey =
                             JapaneseSortText.normalizeReadingKey(stored?.artistSortKey)
-                        val lostStoredTitle = storedTitleKey == null &&
-                            (
-                                existing.trackFingerprint in previousStoredTitleKeys ||
-                                    (
-                                        existing.semanticKey.isNotBlank() &&
-                                            existing.semanticKey in previousStoredTitleSemanticKeys
-                                        )
-                                )
-                        val lostStoredArtist = storedArtistKey == null &&
-                            (
-                                existing.trackFingerprint in previousStoredArtistKeys ||
-                                    (
-                                        existing.semanticKey.isNotBlank() &&
-                                            existing.semanticKey in previousStoredArtistSemanticKeys
-                                        )
-                                )
+                        val semanticKey = existing.semanticKey
+                        val hadTitleBySemantic = semanticKey.isNotBlank() &&
+                            semanticKey in previousStoredTitleSemanticKeys
+                        val hadArtistBySemantic = semanticKey.isNotBlank() &&
+                            semanticKey in previousStoredArtistSemanticKeys
+                        val hadStoredTitle =
+                            existing.trackFingerprint in previousStoredTitleKeys ||
+                                hadTitleBySemantic
+                        val hadStoredArtist =
+                            existing.trackFingerprint in previousStoredArtistKeys ||
+                                hadArtistBySemantic
+                        val lostStoredTitle = storedTitleKey == null && hadStoredTitle
+                        val lostStoredArtist = storedArtistKey == null && hadStoredArtist
                         val newSortKey: String?
                         val newArtistSortKey: String?
                         if (lostStoredTitle || lostStoredArtist) {

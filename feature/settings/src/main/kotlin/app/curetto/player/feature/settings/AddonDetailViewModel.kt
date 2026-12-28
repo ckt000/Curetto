@@ -54,11 +54,11 @@ class AddonDetailViewModel @AssistedInject constructor(
     private val _remainingMs = MutableStateFlow<Long?>(null)
     val remainingMs: StateFlow<Long?> = _remainingMs.asStateFlow()
 
-    private val _actionInFlight = MutableStateFlow(false)
-    private val _startingService = MutableStateFlow(false)
+    private val actionInFlight = MutableStateFlow(false)
+    private val startingService = MutableStateFlow(false)
     val isActionInFlight: StateFlow<Boolean> = combine(
-        _actionInFlight,
-        _startingService
+        actionInFlight,
+        startingService
     ) { acting, starting -> acting || starting }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
@@ -149,10 +149,10 @@ class AddonDetailViewModel @AssistedInject constructor(
     }
 
     fun performAction(actionId: String, input: String? = null) {
-        if (_actionInFlight.value || _startingService.value) return
+        if (actionInFlight.value || startingService.value) return
         val currentAddon = _addon.value ?: return
         val previousRunning = _status.value?.isRunning == true
-        _actionInFlight.value = true
+        actionInFlight.value = true
         statusEpoch += 1L
         viewModelScope.launch {
             try {
@@ -199,7 +199,7 @@ class AddonDetailViewModel @AssistedInject constructor(
                         )
                     }
             } finally {
-                _actionInFlight.value = false
+                actionInFlight.value = false
             }
         }
     }
@@ -222,7 +222,7 @@ class AddonDetailViewModel @AssistedInject constructor(
             }
             return
         }
-        _startingService.value = true
+        startingService.value = true
         statusEpoch += 1L
         startServiceJob = viewModelScope.launch {
             try {
@@ -244,7 +244,7 @@ class AddonDetailViewModel @AssistedInject constructor(
                     }
                 }
             } finally {
-                _startingService.value = false
+                startingService.value = false
             }
         }
     }
