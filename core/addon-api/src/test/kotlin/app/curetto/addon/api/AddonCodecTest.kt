@@ -351,6 +351,79 @@ class AddonCodecTest {
         assertNull(AddonCodec.decodeSingleValueInput("""{"value":null}"""))
     }
 
+    @Test
+    fun launchPermissionActivityWithStartServiceClassRoundTrips() {
+        val effect = LaunchAddonPermissionActivity(
+            activityClassName = "app.curetto.addons.runtime.AddonPermissionActivity",
+            requestLocalNetwork = true,
+            startServiceClassName = "app.curetto.addons.mcpbridge.service.BridgeMcpService"
+        )
+        val encodedEffect = AddonCodec.encode<AddonEffect>(effect)
+        val jsonObject = Json.parseToJsonElement(encodedEffect).jsonObject
+        assertEquals("launch_permission_activity", jsonObject["type"]?.jsonPrimitive?.content)
+        assertEquals(
+            "app.curetto.addons.mcpbridge.service.BridgeMcpService",
+            jsonObject["startServiceClassName"]?.jsonPrimitive?.content
+        )
+        assertEquals(effect, AddonCodec.decode<AddonEffect>(encodedEffect))
+        assertEquals(
+            effect,
+            AddonCodec.decode<LaunchAddonPermissionActivity>(AddonCodec.encode(effect))
+        )
+
+        val response = AddonActionResponse(success = true, effects = listOf(effect))
+        assertEquals(
+            response,
+            AddonCodec.decode<AddonActionResponse>(AddonCodec.encode(response))
+        )
+    }
+
+    @Test
+    fun launchPermissionActivityWithoutStartServiceClassDefaultsToNull() {
+        val legacyJson = """
+            {
+              "type": "launch_permission_activity",
+              "activityClassName": "app.curetto.addon.PermissionActivity",
+              "requestLocalNetwork": true
+            }
+        """.trimIndent()
+        val decoded = AddonCodec.decode<AddonEffect>(legacyJson)
+        assertEquals(
+            LaunchAddonPermissionActivity(
+                activityClassName = "app.curetto.addon.PermissionActivity",
+                requestLocalNetwork = true
+            ),
+            decoded
+        )
+        assertNull((decoded as LaunchAddonPermissionActivity).startServiceClassName)
+
+        val defaultNullEffect = LaunchAddonPermissionActivity(
+            activityClassName = "app.curetto.addon.PermissionActivity",
+            startServiceClassName = null
+        )
+        val redecoded = AddonCodec.decode<AddonEffect>(
+            AddonCodec.encode<AddonEffect>(defaultNullEffect)
+        )
+        assertEquals(defaultNullEffect, redecoded)
+        assertNull((redecoded as LaunchAddonPermissionActivity).startServiceClassName)
+
+        // New field alongside unknown future keys has no side effects on other fields.
+        val mixedPeerJson = """
+            {
+              "type": "launch_permission_activity",
+              "activityClassName": "app.curetto.addon.PermissionActivity",
+              "requestLocalNetwork": true,
+              "startServiceClassName": "app.curetto.addon.SampleService",
+              "futureKey": 42
+            }
+        """.trimIndent()
+        val mixedDecoded = AddonCodec.decode<AddonEffect>(mixedPeerJson)
+            as LaunchAddonPermissionActivity
+        assertEquals("app.curetto.addon.SampleService", mixedDecoded.startServiceClassName)
+        assertEquals("app.curetto.addon.PermissionActivity", mixedDecoded.activityClassName)
+        assertTrue(mixedDecoded.requestLocalNetwork)
+    }
+
     private fun assertEffectType(effect: AddonEffect, expectedType: String) {
         val encoded = AddonCodec.encode(effect)
         val element = Json.parseToJsonElement(encoded).jsonObject

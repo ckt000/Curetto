@@ -152,6 +152,10 @@ private fun permissionActivityIntent(
         effect.requestIgnoreBatteryOptimizations
     )
     putExtra(AddonContract.EXTRA_REQUEST_LOCAL_NETWORK, effect.requestLocalNetwork)
+    val startServiceClassName = effect.startServiceClassName
+    if (startServiceClassName != null) {
+        putExtra(AddonContract.EXTRA_START_SERVICE_CLASS, startServiceClassName)
+    }
     val locales = resources.configuration.locales
     if (!locales.isEmpty) {
         val localeTag = locales[0].toLanguageTag()

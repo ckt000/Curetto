@@ -32,4 +32,11 @@ object AddonContract {
      * this constant simply omit the extra; the add-on must therefore still prompt for it.
      */
     const val EXTRA_REQUEST_LOCAL_NETWORK = "requestLocalNetwork"
+
+    /**
+     * Optional service class name forwarded to the add-on's permission activity so that it can
+     * start that service after the required runtime permissions have been granted. The permission
+     * activity must still verify the live permission state and enforce its own class allowlist.
+     */
+    const val EXTRA_START_SERVICE_CLASS = "startServiceClassName"
 }

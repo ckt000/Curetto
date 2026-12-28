@@ -104,7 +104,9 @@ data object OpenNotificationSettings : AddonEffect
  * Starts the add-on's transparent permission activity. The host forwards the corresponding
  * flags as [AddonContract.EXTRA_REQUEST_NOTIFICATIONS],
  * [AddonContract.EXTRA_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS] and
- * [AddonContract.EXTRA_REQUEST_LOCAL_NETWORK].
+ * [AddonContract.EXTRA_REQUEST_LOCAL_NETWORK]. When [startServiceClassName] is non-null, the host
+ * also forwards it as [AddonContract.EXTRA_START_SERVICE_CLASS] so the permission activity can
+ * start that service once the required permissions are granted.
  */
 @Serializable
 @SerialName("launch_permission_activity")
@@ -112,7 +114,8 @@ data class LaunchAddonPermissionActivity(
     val activityClassName: String,
     val requestNotifications: Boolean = false,
     val requestIgnoreBatteryOptimizations: Boolean = false,
-    val requestLocalNetwork: Boolean = false
+    val requestLocalNetwork: Boolean = false,
+    val startServiceClassName: String? = null
 ) : AddonEffect
 
 /** Shows a host message; [isError] selects the error presentation. */
