@@ -15,19 +15,25 @@ import coil3.request.Options
  * [AudioArtwork.albumKey] is blank, the entry falls back to a `curetto_uri:` key.
  */
 class AlbumArtKeyer : Keyer<AudioArtwork> {
-    override fun key(data: AudioArtwork, options: Options): String? {
-        val albumKey = data.albumKey.trim()
-        val contentUri = data.contentUri?.trim().orEmpty()
-        val fallbackUri = data.fallbackContentUri?.trim().orEmpty()
-        if (data.trackScoped) {
-            if (albumKey.isEmpty() && contentUri.isEmpty() && fallbackUri.isEmpty()) return null
-            return "curetto_track:$albumKey|$contentUri|$fallbackUri"
-        }
-        if (albumKey.isNotEmpty()) return "curetto_album:$albumKey"
-        val uri = contentUri.ifEmpty { fallbackUri }
-        return uri.takeIf { it.isNotEmpty() }?.let { "curetto_uri:$it" }
-    }
+    override fun key(data: AudioArtwork, options: Options): String? = albumArtCacheKey(data)
 }
+
+internal fun albumArtCacheKey(data: AudioArtwork): String? {
+    val albumKey = data.albumKey.trim()
+    val contentUri = data.contentUri?.trim().orEmpty()
+    val fallbackUri = data.fallbackContentUri?.trim().orEmpty()
+    if (data.trackScoped) {
+        if (albumKey.isEmpty() && contentUri.isEmpty() && fallbackUri.isEmpty()) return null
+        return "curetto_track:${escapeKeyPart(albumKey)}|${escapeKeyPart(contentUri)}|" +
+            escapeKeyPart(fallbackUri)
+    }
+    if (albumKey.isNotEmpty()) return "curetto_album:$albumKey"
+    if (contentUri.isEmpty() && fallbackUri.isEmpty()) return null
+    return "curetto_uri:${escapeKeyPart(contentUri)}|${escapeKeyPart(fallbackUri)}"
+}
+
+private fun escapeKeyPart(value: String): String =
+    value.replace("\\", "\\\\").replace("|", "\\|")
 
 /**
  * Explicit Coil memory-cache key for 112x112 seed-color sampling. Lives in its own namespace and

@@ -1,8 +1,6 @@
 package app.curetto.player.feature.player
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,13 +16,12 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.curetto.player.core.designsystem.R as DesignR
 import app.curetto.player.core.designsystem.component.MarqueeText
@@ -56,14 +53,12 @@ fun MiniPlayer(
     } else {
         0f
     }
-    // The position is polled every 500 ms; interpolating hides those steps.
-    val interpolationSpec = remember {
-        tween<Float>(durationMillis = POSITION_INTERPOLATION_MS, easing = LinearEasing)
-    }
-    val drawnProgress by animateFloatAsState(
-        targetValue = progress,
-        animationSpec = interpolationSpec,
-        label = "miniPlayerProgress"
+    // The position is polled every 500 ms; interpolating forward steps hides them without
+    // rewinding backwards on track switches, seeks, or paused updates.
+    val drawnProgress = rememberSmoothPlaybackFraction(
+        trackFileId = track.fileId,
+        fraction = progress,
+        isPlaying = state.isPlaying
     )
     val cornerRadius = if (compactHeight) 22.dp else 28.dp
     val artworkSize = if (compactHeight) 36.dp else 44.dp
@@ -77,7 +72,6 @@ fun MiniPlayer(
     }
 
     Surface(
-        onClick = onExpand,
         modifier = modifier
             .then(surfaceWidthModifier)
             .fillMaxWidth()
@@ -91,7 +85,13 @@ fun MiniPlayer(
         tonalElevation = 3.dp,
         shadowElevation = 6.dp
     ) {
-        Column {
+        Column(
+            modifier = Modifier.clickable(
+                role = Role.Button,
+                onClickLabel = stringResource(R.string.now_playing_open),
+                onClick = onExpand
+            )
+        ) {
             Row(
                 modifier = Modifier.padding(
                     start = if (compactHeight) 8.dp else 10.dp,
@@ -104,7 +104,7 @@ fun MiniPlayer(
                 CurettoArtwork(
                     contentUri = track.contentUri,
                     albumKey = track.albumKey,
-                    contentDescription = track.title,
+                    contentDescription = null,
                     modifier = Modifier.size(artworkSize),
                     shape = RoundedCornerShape(artworkSize / 2),
                     trackScoped = true

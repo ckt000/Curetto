@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -104,7 +105,7 @@ private fun specRowHeight(
     val innerVerticalPadding = if (compact) 2.dp else 4.dp
     val badgeHeight = with(density) { labelSmallStyle.lineHeight.toDp() } + 4.dp
     val specTextHeight = with(density) { labelMediumStyle.lineHeight.toDp() }
-    return maxOf(badgeHeight, specTextHeight) + innerVerticalPadding * 2
+    return maxOf(48.dp, maxOf(badgeHeight, specTextHeight) + innerVerticalPadding * 2)
 }
 
 /**
@@ -168,7 +169,9 @@ private fun portraitFixedChromeHeight(): Dp {
 fun NowPlayingScreen(
     onCollapse: () -> Unit,
     modifier: Modifier = Modifier,
-    isPresented: Boolean = true
+    isPresented: Boolean = true,
+    isLyricsExpanded: Boolean? = null,
+    onLyricsExpandedChange: ((Boolean) -> Unit)? = null
 ) {
     val viewModel: NowPlayingViewModel = hiltViewModel()
     val state by viewModel.playbackState.collectAsStateWithLifecycle()
@@ -197,6 +200,8 @@ fun NowPlayingScreen(
         state = state,
         lyrics = lyrics,
         isPresented = isPresented,
+        externalIsLyricsExpanded = isLyricsExpanded,
+        onLyricsExpandedChange = onLyricsExpandedChange,
         onCollapse = onCollapse,
         trackDetail = trackDetail,
         onOpenTrackDetail = onOpenTrackDetail,
@@ -221,6 +226,8 @@ private fun NowPlayingContent(
     state: PlaybackState,
     lyrics: List<LrcLine>,
     isPresented: Boolean,
+    externalIsLyricsExpanded: Boolean?,
+    onLyricsExpandedChange: ((Boolean) -> Unit)?,
     trackDetail: TrackDetail?,
     onCollapse: () -> Unit,
     onOpenTrackDetail: () -> Unit,
@@ -240,18 +247,39 @@ private fun NowPlayingContent(
 ) {
     var showQueue by rememberSaveable { mutableStateOf(false) }
     var showSleepTimer by rememberSaveable { mutableStateOf(false) }
-    var isLyricsExpanded by rememberSaveable { mutableStateOf(false) }
+    var localLyricsExpanded by rememberSaveable { mutableStateOf(false) }
+    val isLyricsExpanded = externalIsLyricsExpanded ?: localLyricsExpanded
+    val setLyricsExpanded: (Boolean) -> Unit = remember(onLyricsExpandedChange) {
+        { expanded: Boolean ->
+            if (onLyricsExpandedChange != null) {
+                onLyricsExpandedChange(expanded)
+            } else {
+                localLyricsExpanded = expanded
+            }
+        }
+    }
     val scheme = MaterialTheme.colorScheme
     val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
     val scrollState = rememberScrollState()
-    val backgroundBrush = Brush.verticalGradient(
-        colors = listOf(
-            scheme.primary.copy(alpha = 0.55f),
-            scheme.surface,
-            scheme.surfaceContainerLowest
-        )
-    )
+    val topTint = scheme.primaryContainer.copy(alpha = 0.45f)
+    val surfaceColor = scheme.surface
+    val lowestColor = scheme.surfaceContainerLowest
+    val backgroundBrush = remember(topTint, surfaceColor, lowestColor) {
+        Brush.verticalGradient(colors = listOf(topTint, surfaceColor, lowestColor))
+    }
     val track = state.currentTrack
+    LaunchedEffect(isPresented) {
+        if (!isPresented) {
+            showQueue = false
+            showSleepTimer = false
+            setLyricsExpanded(false)
+        }
+    }
+    LaunchedEffect(track == null) {
+        if (track == null && isLyricsExpanded) {
+            setLyricsExpanded(false)
+        }
+    }
     val durationMs = state.durationMs.takeIf { it > 0L } ?: track?.durationMs ?: 0L
     val positionMs = if (durationMs > 0L) {
         state.positionMs.coerceIn(0L, durationMs)
@@ -293,6 +321,19 @@ private fun NowPlayingContent(
             }
         }
     }
+    val onSeekToPosition: (Long) -> Unit = remember(onSeek, durationMs) {
+        { targetMs: Long ->
+            val clamped = if (durationMs > 0L) {
+                targetMs.coerceIn(0L, durationMs)
+            } else {
+                targetMs.coerceAtLeast(0L)
+            }
+            if (durationMs > 0L) {
+                pendingSeekState.value = (clamped.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+            }
+            onSeek(clamped)
+        }
+    }
     LaunchedEffect(pendingFraction, positionMs, durationMs) {
         val pending = pendingFraction ?: return@LaunchedEffect
         val targetMs = (pending * durationMs).toLong()
@@ -306,8 +347,8 @@ private fun NowPlayingContent(
         pendingSeekState.value = null
     }
     val animateFraction = heldFraction == null
-    val onCollapseLyrics: () -> Unit = remember { { isLyricsExpanded = false } }
-    val onExpandLyrics: () -> Unit = remember { { isLyricsExpanded = true } }
+    val onCollapseLyrics: () -> Unit = remember(setLyricsExpanded) { { setLyricsExpanded(false) } }
+    val onExpandLyrics: () -> Unit = remember(setLyricsExpanded) { { setLyricsExpanded(true) } }
     val onOpenQueue: () -> Unit = remember { { showQueue = true } }
     val onOpenSleepTimer: () -> Unit = remember { { showSleepTimer = true } }
     val onDismissQueue: () -> Unit = remember { { showQueue = false } }
@@ -359,7 +400,7 @@ private fun NowPlayingContent(
                     animateFraction = animateFraction,
                     onCollapseLyrics = onCollapseLyrics,
                     onTogglePlayPause = onTogglePlayPause,
-                    onSeek = onSeek,
+                    onSeekToPosition = onSeekToPosition,
                     onDragUpdate = onDragUpdate,
                     onSeekToFraction = onSeekToFraction,
                     onSkipNext = onSkipNext,
@@ -461,7 +502,7 @@ private fun NowPlayingContent(
                                     CurettoArtwork(
                                         contentUri = track.contentUri,
                                         albumKey = track.albumKey,
-                                        contentDescription = track.title,
+                                        contentDescription = null,
                                         modifier = Modifier
                                             .size(artworkSize)
                                             .then(collapseDrag.artworkModifier),
@@ -484,7 +525,7 @@ private fun NowPlayingContent(
                                     CurettoArtwork(
                                         contentUri = track.contentUri,
                                         albumKey = track.albumKey,
-                                        contentDescription = track.title,
+                                        contentDescription = null,
                                         modifier = Modifier
                                             .size(artworkSize)
                                             .then(collapseDrag.artworkModifier),
@@ -532,10 +573,7 @@ private fun NowPlayingContent(
             currentIndex = state.currentIndex,
             playOrderMode = state.playOrderMode,
             onDismiss = onDismissQueue,
-            onSelect = { index ->
-                showQueue = false
-                onSkipToQueueIndex(index)
-            },
+            onSelect = onSkipToQueueIndex,
             onRemove = onRemoveFromQueue
         )
     }
@@ -572,10 +610,11 @@ private fun NowPlayingTopBar(
     onOpenTrackDetail: () -> Unit,
     showSecondaryActions: Boolean = false,
     queueCount: Int = 0,
-    sleepTimerActive: Boolean = false,
+    sleepTimer: SleepTimerState = SleepTimerState(),
     onOpenQueue: () -> Unit = {},
     onOpenSleepTimer: () -> Unit = {}
 ) {
+    val scheme = MaterialTheme.colorScheme
     val titleText = stringResource(R.string.now_playing_title)
     val titleStyle = MaterialTheme.typography.titleMedium
     val titleMeasurer = rememberTextMeasurer()
@@ -624,12 +663,14 @@ private fun NowPlayingTopBar(
         ) {
             Icon(
                 painter = painterResource(DesignR.drawable.ic_keyboard_arrow_down),
-                contentDescription = stringResource(R.string.player_collapse)
+                contentDescription = stringResource(R.string.player_collapse),
+                tint = scheme.onSurface
             )
         }
         Text(
             text = titleText,
             style = titleStyle,
+            color = scheme.onSurface,
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -651,7 +692,8 @@ private fun NowPlayingTopBar(
                 ) {
                     Icon(
                         painter = painterResource(DesignR.drawable.ic_queue_music),
-                        contentDescription = stringResource(R.string.queue_title, queueCount)
+                        contentDescription = stringResource(R.string.queue_title, queueCount),
+                        tint = scheme.onSurface
                     )
                 }
                 IconButton(
@@ -660,9 +702,17 @@ private fun NowPlayingTopBar(
                 ) {
                     Icon(
                         painter = painterResource(DesignR.drawable.ic_timer),
-                        contentDescription = stringResource(R.string.sleep_timer_title),
-                        tint = if (sleepTimerActive) {
-                            MaterialTheme.colorScheme.primary
+                        contentDescription = when {
+                            sleepTimer.stopAfterCurrentTrack ->
+                                stringResource(R.string.sleep_timer_stop_after_track)
+                            sleepTimer.isActive -> stringResource(
+                                R.string.sleep_timer_remaining,
+                                formatDurationMs(sleepTimer.remainingMs)
+                            )
+                            else -> stringResource(R.string.sleep_timer_title)
+                        },
+                        tint = if (sleepTimer.isActive) {
+                            scheme.primary
                         } else {
                             LocalContentColor.current
                         }
@@ -676,7 +726,8 @@ private fun NowPlayingTopBar(
             ) {
                 Icon(
                     painter = painterResource(DesignR.drawable.ic_info_outlined),
-                    contentDescription = stringResource(R.string.track_detail_title)
+                    contentDescription = stringResource(R.string.track_detail_title),
+                    tint = scheme.onSurface
                 )
             }
             IconButton(
@@ -686,7 +737,8 @@ private fun NowPlayingTopBar(
             ) {
                 Icon(
                     painter = painterResource(DesignR.drawable.ic_lyrics),
-                    contentDescription = stringResource(R.string.lyrics_expand)
+                    contentDescription = stringResource(R.string.lyrics_expand),
+                    tint = scheme.onSurface
                 )
             }
         }
@@ -734,7 +786,7 @@ private fun ExpandedNowPlayingLayout(
             onOpenTrackDetail = onOpenTrackDetail,
             showSecondaryActions = compact,
             queueCount = queueSize,
-            sleepTimerActive = sleepTimer.isActive,
+            sleepTimer = sleepTimer,
             onOpenQueue = onOpenQueue,
             onOpenSleepTimer = onOpenSleepTimer
         )
@@ -760,7 +812,7 @@ private fun ExpandedNowPlayingLayout(
                 CurettoArtwork(
                     contentUri = track.contentUri,
                     albumKey = track.albumKey,
-                    contentDescription = track.title,
+                    contentDescription = null,
                     modifier = Modifier
                         .size(artworkSize)
                         .then(collapseDrag.artworkModifier),
@@ -873,8 +925,12 @@ private fun TrackMetadataAndControls(
         if (track.isHiRes || audioSpec.isNotEmpty()) {
             Row(
                 modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onOpenTrackDetail)
+                    .clickable(
+                        onClickLabel = stringResource(R.string.track_detail_title),
+                        onClick = onOpenTrackDetail
+                    )
                     .padding(
                         horizontal = if (compact) 6.dp else 8.dp,
                         vertical = if (compact) 2.dp else 4.dp
@@ -903,13 +959,13 @@ private fun TrackMetadataAndControls(
 
     Spacer(modifier = Modifier.height(if (compact) 4.dp else 10.dp))
     PlaybackProgressSection(
+        trackFileId = track.fileId,
         durationMs = durationMs,
         shownPositionMs = shownPositionMs,
         shownFraction = shownFraction,
         isPlaying = isPlaying,
         onDragUpdate = onDragUpdate,
         onSeekToFraction = onSeekToFraction,
-        compact = compact,
         animateFraction = animateFraction
     )
 

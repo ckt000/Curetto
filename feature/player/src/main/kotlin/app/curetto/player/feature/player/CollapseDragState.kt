@@ -9,7 +9,6 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +19,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -38,13 +39,8 @@ internal class CollapseDragState(
     val modifier: Modifier,
     val hostModifier: Modifier,
     val topBarModifier: Modifier,
-    val artworkModifier: Modifier,
-    private val isCollapsingState: State<Boolean>
-) {
-    // Exposed as state so the draw-time offset check reacts without recomposing the screen.
-    val isCollapsing: Boolean
-        get() = isCollapsingState.value
-}
+    val artworkModifier: Modifier
+)
 
 /**
  * Resolves drag handles in the coordinate space of the fixed host. The stored [LayoutCoordinates]
@@ -118,7 +114,8 @@ internal fun rememberCollapseDragState(
     val modifier = if (!enabled) {
         Modifier
     } else {
-        Modifier.pointerInput(collapseThreshold, flingThreshold, touchSlop) {
+        Modifier.pointerInput(scrollState, collapseThreshold, flingThreshold, touchSlop) {
+            val velocityTracker = VelocityTracker()
             coroutineScope {
                 awaitEachGesture {
                     val down = awaitFirstDown(
@@ -128,26 +125,32 @@ internal fun rememberCollapseDragState(
                     if (!currentIsPresented || isCollapsing || !bounds.contains(down.position)) {
                         return@awaitEachGesture
                     }
+                    velocityTracker.resetTracking()
+                    velocityTracker.addPosition(down.uptimeMillis, down.position)
                     var dragging = false
+                    var releasedNormally = false
                     var lastY = down.position.y
-                    var lastTime = down.uptimeMillis
                     var dragOffset = 0f
-                    var velocityY = 0f
 
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) {
-                            if (change.uptimeMillis - lastTime > 100L) velocityY = 0f
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
+                            releasedNormally = !change.isConsumed
                             break
                         }
                         val dy = change.position.y - lastY
-                        val dt = change.uptimeMillis - lastTime
                         if (!dragging) {
                             if (change.isConsumed) break
                             val totalDy = change.position.y - down.position.y
-                            if (totalDy < -touchSlop) break
-                            if (totalDy > touchSlop) {
+                            val totalDx = change.position.x - down.position.x
+                            if (totalDy < -touchSlop ||
+                                (abs(totalDx) > touchSlop && abs(totalDx) >= totalDy)
+                            ) {
+                                break
+                            }
+                            if (totalDy > touchSlop && totalDy > abs(totalDx)) {
                                 if (scrollState.value > 0) break
                                 dragging = true
                                 dragOffset = offset.value
@@ -156,24 +159,23 @@ internal fun rememberCollapseDragState(
                         if (dragging) {
                             change.consume()
                             dragOffset = (dragOffset + dy).coerceAtLeast(0f)
+                            velocityTracker.addPosition(change.uptimeMillis, change.position)
                             launch(start = CoroutineStart.UNDISPATCHED) {
                                 offset.snapTo(dragOffset)
                             }
-                            if (dt > 0L) {
-                                val instantVelocity = dy * 1000f / dt
-                                velocityY = if (velocityY == 0f) {
-                                    instantVelocity
-                                } else {
-                                    velocityY * 0.6f + instantVelocity * 0.4f
-                                }
-                            }
                         }
                         lastY = change.position.y
-                        lastTime = change.uptimeMillis
                     }
 
                     if (dragging) {
-                        if (dragOffset >= collapseThreshold || velocityY >= flingThreshold) {
+                        val velocityY = if (releasedNormally) {
+                            velocityTracker.calculateVelocity().y
+                        } else {
+                            0f
+                        }
+                        if (releasedNormally &&
+                            (dragOffset >= collapseThreshold || velocityY >= flingThreshold)
+                        ) {
                             isCollapsing = true
                             currentOnCollapse()
                         } else {
@@ -197,7 +199,6 @@ internal fun rememberCollapseDragState(
         modifier = modifier,
         hostModifier = bounds.hostModifier,
         topBarModifier = bounds.topBarModifier,
-        artworkModifier = bounds.artworkModifier,
-        isCollapsingState = isCollapsingState
+        artworkModifier = bounds.artworkModifier
     )
 }

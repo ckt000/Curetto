@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import app.curetto.player.core.designsystem.image.CurettoImageLoader
+import app.curetto.player.core.model.SafTreeUriProvider
 import app.curetto.player.core.scanner.ScanBootstrap
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
@@ -16,6 +17,8 @@ class CurettoApplication :
 
     @Inject lateinit var scanBootstrap: ScanBootstrap
 
+    @Inject lateinit var safTreeUriProvider: SafTreeUriProvider
+
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
@@ -24,7 +27,7 @@ class CurettoApplication :
     override fun onCreate() {
         super.onCreate()
         // Coil must be configured before the first image request is issued.
-        CurettoImageLoader.install(this)
+        CurettoImageLoader.install(this, safTreeUriProvider)
         scanBootstrap.start()
     }
 }

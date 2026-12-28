@@ -13,6 +13,7 @@ class AudioFormattingTest {
         assertEquals("1:01:01", formatDurationMs(3_661_000L))
         assertEquals("1:05", formatDurationMs(-65_000L))
         assertEquals("1:01:01", formatDurationMs(-3_661_000L))
+        assertEquals(formatDurationMs(Long.MAX_VALUE), formatDurationMs(Long.MIN_VALUE))
     }
 
     @Test
@@ -65,6 +66,18 @@ class AudioFormattingTest {
         val withoutArtists = track(artists = emptyList(), albumArtists = emptyList())
         assertEquals("Unknown", formatArtists(withoutArtists, "Unknown"))
         assertEquals("Fallback Artist", formatArtists(withoutArtists, "Fallback Artist"))
+
+        val withBlankEntries = track(
+            artists = listOf("  ", " Artist A ", "", "Artist B  "),
+            albumArtists = listOf("Album Artist")
+        )
+        assertEquals("Artist A / Artist B", formatArtists(withBlankEntries, "Unknown"))
+
+        val onlyBlankArtists = track(
+            artists = listOf(" ", ""),
+            albumArtists = listOf("  ", " Album Artist ")
+        )
+        assertEquals("Album Artist", formatArtists(onlyBlankArtists, "Unknown"))
     }
 
     private fun track(

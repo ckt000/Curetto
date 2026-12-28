@@ -28,7 +28,9 @@ fun HiResBadge(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            modifier = Modifier
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+                .fixedLineHeightSlot(MaterialTheme.typography.labelSmall)
         )
     }
 }

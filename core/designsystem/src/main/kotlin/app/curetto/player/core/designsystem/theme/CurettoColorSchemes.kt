@@ -21,11 +21,15 @@ fun defaultColorScheme(darkTheme: Boolean): ColorScheme =
  * Builds a full Material 3 [ColorScheme] from a single ARGB seed via material-color-utilities.
  * Vibrant palettes give cover art a saturated, readable theme in the VIBRANT_FIRST color mode.
  */
-fun seedColorScheme(seedArgb: Int, darkTheme: Boolean): ColorScheme {
+fun seedColorScheme(
+    seedArgb: Int,
+    darkTheme: Boolean,
+    contrastLevel: Double = 0.0
+): ColorScheme {
     val dynamicScheme = SchemeVibrant(
         sourceColorHctList = listOf(Hct.fromInt(seedArgb)),
         isDark = darkTheme,
-        contrastLevel = 0.0
+        contrastLevel = contrastLevel.coerceIn(-1.0, 1.0)
     )
     val colors = MaterialDynamicColors()
     fun DynamicColor.resolve(): Color = Color(getArgb(dynamicScheme))

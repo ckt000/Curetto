@@ -9,6 +9,7 @@ import app.curetto.player.core.model.PlayerGateway
 import app.curetto.player.core.model.TrackDetail
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,8 +18,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -36,26 +37,19 @@ class NowPlayingViewModel @Inject constructor(
     private val currentFileId = playerGateway.playbackState.map { it.currentTrack?.fileId }
         .distinctUntilChanged()
 
-    init {
-        viewModelScope.launch {
-            currentFileId.collect { fileId ->
-                openTrackDetailJob?.cancel()
-                val detail = _trackDetail.value
-                if (detail != null && detail.summary.fileId != fileId) {
-                    _trackDetail.value = null
-                }
-            }
-        }
-    }
-
     @OptIn(ExperimentalCoroutinesApi::class)
     val lyrics: StateFlow<List<LrcLine>> = currentFileId
-        .mapLatest { fileId ->
-            if (fileId == null) {
-                emptyList()
-            } else {
-                runCatching { libraryRepository.getTrackLyrics(fileId) }
-                    .getOrDefault(emptyList())
+        .transformLatest { fileId ->
+            emit(emptyList())
+            if (fileId != null) {
+                val loaded = try {
+                    libraryRepository.getTrackLyrics(fileId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                emit(loaded)
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -69,8 +63,13 @@ class NowPlayingViewModel @Inject constructor(
         val track = playbackState.value.currentTrack ?: return
         openTrackDetailJob?.cancel()
         openTrackDetailJob = viewModelScope.launch {
-            val detail = runCatching { libraryRepository.getTrackDetail(track.fileId) }
-                .getOrNull()
+            val detail = try {
+                libraryRepository.getTrackDetail(track.fileId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
                 ?: TrackDetail(
                     summary = track,
                     sizeBytes = 0L,
@@ -87,7 +86,14 @@ class NowPlayingViewModel @Inject constructor(
 
     fun dismissTrackDetail() {
         openTrackDetailJob?.cancel()
+        openTrackDetailJob = null
         _trackDetail.value = null
+    }
+
+    override fun onCleared() {
+        openTrackDetailJob?.cancel()
+        openTrackDetailJob = null
+        super.onCleared()
     }
 
     fun togglePlayPause() {

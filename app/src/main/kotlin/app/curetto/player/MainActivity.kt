@@ -26,8 +26,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         openNowPlayingToken = savedInstanceState?.getLong(KEY_OPEN_NOW_PLAYING_TOKEN, 0L) ?: 0L
         openAddonToken = savedInstanceState?.getLong(KEY_OPEN_ADDON_TOKEN, 0L) ?: 0L
-        consumeOpenNowPlayingIntent(intent)
-        consumeOpenAddonIntent(intent)
+        if (savedInstanceState == null &&
+            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+        ) {
+            consumeOpenNowPlayingIntent(intent)
+            consumeOpenAddonIntent(intent)
+        }
 
         setContent {
             CurettoNavRoot(

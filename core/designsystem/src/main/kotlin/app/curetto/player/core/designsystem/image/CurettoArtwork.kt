@@ -6,6 +6,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -16,6 +20,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import app.curetto.player.core.designsystem.R
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 
 /**
  * Album artwork backed by [AudioArtworkFetcher] (embedded PICTURE/APIC blocks).
@@ -67,18 +72,21 @@ fun CurettoArtwork(
     error: Painter? = null,
     clipToBounds: Boolean = true
 ) {
+    var isLoaded by remember(model) { mutableStateOf(false) }
     Box(
         modifier = modifier
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_music_note),
-            contentDescription = if (model.isUsable) null else contentDescription,
-            modifier = Modifier.fillMaxSize(0.35f),
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-        )
+        if (!model.isUsable || !isLoaded) {
+            Icon(
+                painter = painterResource(R.drawable.ic_music_note),
+                contentDescription = if (model.isUsable) null else contentDescription,
+                modifier = Modifier.fillMaxSize(0.35f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+            )
+        }
         if (model.isUsable) {
             AsyncImage(
                 model = model,
@@ -88,7 +96,8 @@ fun CurettoArtwork(
                 error = error,
                 alignment = alignment,
                 contentScale = contentScale,
-                clipToBounds = clipToBounds
+                clipToBounds = clipToBounds,
+                onState = { state -> isLoaded = state is AsyncImagePainter.State.Success }
             )
         }
     }

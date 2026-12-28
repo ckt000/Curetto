@@ -24,15 +24,21 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -41,11 +47,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.curetto.player.core.designsystem.R as DesignR
 import app.curetto.player.core.designsystem.component.fixedLineHeightSlot
@@ -66,8 +73,43 @@ internal const val POSITION_INTERPOLATION_MS = 500
  */
 internal val COMPACT_LANDSCAPE_MAX_HEIGHT = 520.dp
 
+/**
+ * Smoothly interpolates forward playback ticks for the active track while snapping immediately on
+ * track switches, backward jumps, paused seeks, and user drags so bars never rewind backwards.
+ */
+@Composable
+internal fun rememberSmoothPlaybackFraction(
+    trackFileId: Long?,
+    fraction: Float,
+    isPlaying: Boolean,
+    allowAnimation: Boolean = true
+): Float {
+    val target = fraction.coerceIn(0f, 1f)
+    val lastTrackId = remember { mutableStateOf(trackFileId) }
+    val lastTarget = remember { mutableFloatStateOf(target) }
+    val shouldAnimate = allowAnimation &&
+        isPlaying &&
+        lastTrackId.value == trackFileId &&
+        target >= lastTarget.floatValue
+    SideEffect {
+        lastTrackId.value = trackFileId
+        lastTarget.floatValue = target
+    }
+    val interpolationSpec = remember {
+        tween<Float>(durationMillis = POSITION_INTERPOLATION_MS, easing = LinearEasing)
+    }
+    val holdSpec = remember { snap<Float>() }
+    val drawn by animateFloatAsState(
+        targetValue = target,
+        animationSpec = if (shouldAnimate) interpolationSpec else holdSpec,
+        label = "playbackFraction"
+    )
+    return drawn
+}
+
 @Composable
 internal fun PlaybackProgressSection(
+    trackFileId: Long?,
     durationMs: Long,
     shownPositionMs: Long,
     shownFraction: Float,
@@ -75,19 +117,18 @@ internal fun PlaybackProgressSection(
     onDragUpdate: (Float?) -> Unit,
     onSeekToFraction: (Float) -> Unit,
     modifier: Modifier = Modifier,
-    compact: Boolean = false,
     animateFraction: Boolean = true
 ) {
     val scheme = MaterialTheme.colorScheme
     Column(modifier = modifier.fillMaxWidth()) {
         PlaybackScrubber(
+            trackFileId = trackFileId,
             durationMs = durationMs,
             shownPositionMs = shownPositionMs,
             shownFraction = shownFraction,
             isPlaying = isPlaying,
             onDragUpdate = onDragUpdate,
             onSeekToFraction = onSeekToFraction,
-            compact = compact,
             animateFraction = animateFraction
         )
         val labelStyle = MaterialTheme.typography.labelMedium
@@ -115,6 +156,7 @@ internal fun PlaybackProgressSection(
 
 @Composable
 private fun PlaybackScrubber(
+    trackFileId: Long?,
     durationMs: Long,
     shownPositionMs: Long,
     shownFraction: Float,
@@ -122,24 +164,33 @@ private fun PlaybackScrubber(
     onDragUpdate: (Float?) -> Unit,
     onSeekToFraction: (Float) -> Unit,
     modifier: Modifier = Modifier,
-    compact: Boolean = false,
     animateFraction: Boolean = true
 ) {
     val scheme = MaterialTheme.colorScheme
     var barWidthPx by remember { mutableIntStateOf(0) }
+    val currentBarWidthPx by rememberUpdatedState(barWidthPx)
+    val currentDurationMs by rememberUpdatedState(durationMs)
+    val currentOnDragUpdate by rememberUpdatedState(onDragUpdate)
+    val currentOnSeekToFraction by rememberUpdatedState(onSeekToFraction)
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val currentIsRtl by rememberUpdatedState(isRtl)
     val fractionAt: (Float) -> Float = { x ->
-        if (barWidthPx > 0) (x / barWidthPx.toFloat()).coerceIn(0f, 1f) else 0f
+        val width = currentBarWidthPx
+        if (width > 0) {
+            val raw = (x / width.toFloat()).coerceIn(0f, 1f)
+            if (currentIsRtl) 1f - raw else raw
+        } else {
+            0f
+        }
     }
-    // A dragged or held fraction must follow the finger exactly; only the polled position is
-    // interpolated. The specs are remembered so their identity stays stable across recompositions.
-    val interpolationSpec = remember {
-        tween<Float>(durationMillis = POSITION_INTERPOLATION_MS, easing = LinearEasing)
+    DisposableEffect(Unit) {
+        onDispose { currentOnDragUpdate(null) }
     }
-    val holdSpec = remember { snap<Float>() }
-    val drawnFraction by animateFloatAsState(
-        targetValue = shownFraction,
-        animationSpec = if (animateFraction) interpolationSpec else holdSpec,
-        label = "playbackFraction"
+    val drawnFraction = rememberSmoothPlaybackFraction(
+        trackFileId = trackFileId,
+        fraction = shownFraction,
+        isPlaying = isPlaying,
+        allowAnimation = animateFraction
     )
     // Read in composition so the semantics node is rebuilt with the current position; the drawn
     // fraction is only used for the bar itself.
@@ -153,7 +204,7 @@ private fun PlaybackScrubber(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(if (compact) 36.dp else 48.dp)
+            .height(48.dp)
             .onSizeChanged { barWidthPx = it.width }
             // The wavy indicator publishes its own progress node; clearing it leaves a single
             // slider node that TalkBack and D-pad users can read and move.
@@ -168,44 +219,63 @@ private fun PlaybackScrubber(
                 // Goes through the same seek path as a tap so the bar holds the requested
                 // fraction until the polled position converges.
                 setProgress { value ->
-                    if (durationMs > 0L) {
-                        onSeekToFraction(value.coerceIn(0f, 1f))
+                    if (currentDurationMs > 0L) {
+                        currentOnSeekToFraction(value.coerceIn(0f, 1f))
                         true
                     } else {
                         false
                     }
                 }
             }
-            .pointerInput(durationMs) {
+            .pointerInput(Unit) {
                 var currentFraction: Float? = null
-                detectHorizontalDragGestures(
-                    onDragStart = { offset ->
-                        val fraction = fractionAt(offset.x)
-                        currentFraction = fraction
-                        onDragUpdate(fraction)
-                    },
-                    onHorizontalDrag = { change, _ ->
-                        val fraction = fractionAt(change.position.x)
-                        currentFraction = fraction
-                        onDragUpdate(fraction)
-                    },
-                    onDragEnd = {
-                        val fraction = currentFraction
+                try {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            if (currentDurationMs <= 0L) return@detectHorizontalDragGestures
+                            val fraction = fractionAt(offset.x)
+                            currentFraction = fraction
+                            currentOnDragUpdate(fraction)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            if (currentDurationMs <= 0L) {
+                                if (currentFraction != null) {
+                                    currentFraction = null
+                                    currentOnDragUpdate(null)
+                                }
+                                return@detectHorizontalDragGestures
+                            }
+                            val fraction = fractionAt(change.position.x)
+                            currentFraction = fraction
+                            currentOnDragUpdate(fraction)
+                        },
+                        onDragEnd = {
+                            val fraction = currentFraction
+                            currentFraction = null
+                            // Seek first: the caller holds the fraction until the position
+                            // converges, so releasing the drag afterwards cannot snap the bar back.
+                            if (fraction != null && currentDurationMs > 0L) {
+                                currentOnSeekToFraction(fraction)
+                            }
+                            currentOnDragUpdate(null)
+                        },
+                        onDragCancel = {
+                            currentFraction = null
+                            currentOnDragUpdate(null)
+                        }
+                    )
+                } finally {
+                    if (currentFraction != null) {
                         currentFraction = null
-                        // Seek first: the caller holds the fraction until the position converges,
-                        // so releasing the drag afterwards cannot snap the bar back.
-                        if (fraction != null && durationMs > 0L) onSeekToFraction(fraction)
-                        onDragUpdate(null)
-                    },
-                    onDragCancel = {
-                        currentFraction = null
-                        onDragUpdate(null)
+                        currentOnDragUpdate(null)
                     }
-                )
+                }
             }
-            .pointerInput(durationMs) {
+            .pointerInput(Unit) {
                 detectTapGestures { offset ->
-                    if (durationMs > 0L) onSeekToFraction(fractionAt(offset.x))
+                    if (currentDurationMs > 0L) {
+                        currentOnSeekToFraction(fractionAt(offset.x))
+                    }
                 }
             },
         contentAlignment = Alignment.Center
@@ -233,14 +303,15 @@ internal fun PlayOrderButton(
         PlayOrderMode.SHUFFLE -> DesignR.drawable.ic_shuffle_on
         PlayOrderMode.SMART_PICK -> DesignR.drawable.ic_auto_awesome
     }
-    val description = when (mode) {
+    val modeLabel = stringResource(mode.displayLabelRes())
+    val actionDescription = when (mode) {
         PlayOrderMode.SEQUENTIAL -> stringResource(R.string.order_desc_sequential)
         PlayOrderMode.SHUFFLE -> stringResource(R.string.order_desc_shuffle)
         PlayOrderMode.SMART_PICK -> stringResource(R.string.order_desc_smart)
     }
     val badge = when (mode) {
         PlayOrderMode.SEQUENTIAL -> null
-        PlayOrderMode.SHUFFLE, PlayOrderMode.SMART_PICK -> stringResource(mode.displayLabelRes())
+        PlayOrderMode.SHUFFLE, PlayOrderMode.SMART_PICK -> modeLabel
     }
     val tint = if (mode == PlayOrderMode.SEQUENTIAL) {
         scheme.onSurfaceVariant
@@ -253,20 +324,25 @@ internal fun PlayOrderButton(
             .clip(CircleShape)
             .clickable(
                 role = Role.Button,
-                onClickLabel = description,
+                onClickLabel = actionDescription,
                 onClick = onClick
             )
+            .semantics {
+                contentDescription = modeLabel
+            }
             .testTag("player_order_button"),
         contentAlignment = Alignment.Center
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 4.dp),
+            modifier = Modifier
+                .clearAndSetSemantics {}
+                .padding(horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             Icon(
                 painter = painterResource(iconRes),
-                contentDescription = description,
+                contentDescription = null,
                 tint = tint,
                 modifier = Modifier.size(if (badge != null) 22.dp else 24.dp)
             )

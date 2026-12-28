@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.text.format.Formatter
-import android.widget.Toast
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +21,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -37,8 +38,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -84,6 +88,7 @@ internal fun QueueBottomSheet(
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
     )
     val scope = rememberCoroutineScope()
+    var closing by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
@@ -148,15 +153,16 @@ internal fun QueueBottomSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable {
-                                // Hide first so the sheet animates out instead of vanishing.
+                            .clickable(enabled = !closing) {
+                                closing = true
+                                // Select before hiding so queue mutations mid-animation cannot
+                                // redirect this tap to a stale index.
+                                onSelect(index)
                                 scope.launch {
                                     try {
                                         sheetState.hide()
                                     } finally {
-                                        // onSelect is non-suspending, so a sheet dismiss mid-hide
-                                        // still delivers it.
-                                        onSelect(index)
+                                        onDismiss()
                                     }
                                 }
                             }
@@ -208,7 +214,10 @@ internal fun QueueBottomSheet(
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        IconButton(onClick = { onRemove(index) }) {
+                        IconButton(
+                            onClick = { onRemove(index) },
+                            enabled = !closing
+                        ) {
                             Icon(
                                 painter = painterResource(DesignR.drawable.ic_close),
                                 contentDescription = stringResource(R.string.queue_remove)
@@ -239,13 +248,10 @@ internal fun TrackDetailBottomSheet(detail: TrackDetail, onDismiss: () -> Unit) 
     val semanticKeyLabel = stringResource(R.string.track_detail_semantic_key)
     val notSet = stringResource(R.string.track_detail_not_set)
     val tapToCopy = stringResource(R.string.track_detail_tap_to_copy)
-    val copied = stringResource(R.string.track_detail_copied)
-    val fingerprintCopied = stringResource(R.string.track_detail_fingerprint_copied)
 
-    fun copyValue(label: String, value: String, message: String) {
+    fun copyValue(label: String, value: String) {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         clipboard?.setPrimaryClip(ClipData.newPlainText(label, value))
-        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
     }
 
     val sortKey = track.sortKey?.takeIf { it.isNotBlank() }
@@ -288,7 +294,8 @@ internal fun TrackDetailBottomSheet(detail: TrackDetail, onDismiss: () -> Unit) 
         track.bitDepth
     )
     val bitRateLabel = stringResource(R.string.track_detail_bitrate)
-    val bitRateValue = stringResource(R.string.track_detail_bitrate_value, track.bitRate / 1000)
+    val kbps = bitrateKbps(track.bitRate)
+    val bitRateValue = stringResource(R.string.track_detail_bitrate_value, kbps)
     val fileSizeLabel = stringResource(R.string.track_detail_file_size)
     val pathLabel = stringResource(R.string.track_detail_path)
     val lyricsSourceLabel = stringResource(R.string.track_detail_lyrics_source)
@@ -314,9 +321,7 @@ internal fun TrackDetailBottomSheet(detail: TrackDetail, onDismiss: () -> Unit) 
         semanticKeyLabel,
         fingerprintLabel,
         notSet,
-        tapToCopy,
-        copied,
-        fingerprintCopied
+        tapToCopy
     )
     val rows = remember(detail, context, labels) {
         buildList {
@@ -351,7 +356,7 @@ internal fun TrackDetailBottomSheet(detail: TrackDetail, onDismiss: () -> Unit) 
             if (track.bitDepth > 0) {
                 add(TrackDetailItem("bit_depth", bitDepthLabel, bitDepthValue))
             }
-            if (track.bitRate > 0) {
+            if (kbps > 0) {
                 add(TrackDetailItem("bitrate", bitRateLabel, bitRateValue))
             }
             if (detail.sizeBytes > 0L) {
@@ -363,11 +368,12 @@ internal fun TrackDetailBottomSheet(detail: TrackDetail, onDismiss: () -> Unit) 
                     )
                 )
             }
+            val fullPath = joinTrackPath(track.relativePath, track.fileName)
             add(
                 TrackDetailItem(
                     "path",
                     pathLabel,
-                    track.relativePath + track.fileName
+                    fullPath
                 )
             )
             add(
@@ -384,7 +390,7 @@ internal fun TrackDetailBottomSheet(detail: TrackDetail, onDismiss: () -> Unit) 
                     sortKeyLabel,
                     sortKey ?: notSet,
                     hint = if (sortKey != null) tapToCopy else null,
-                    onClick = sortKey?.let { value -> { copyValue(sortKeyLabel, value, copied) } }
+                    onClick = sortKey?.let { value -> { copyValue(sortKeyLabel, value) } }
                 )
             )
             add(
@@ -394,7 +400,7 @@ internal fun TrackDetailBottomSheet(detail: TrackDetail, onDismiss: () -> Unit) 
                     artistSortKey ?: notSet,
                     hint = if (artistSortKey != null) tapToCopy else null,
                     onClick = artistSortKey?.let { value ->
-                        { copyValue(artistSortKeyLabel, value, copied) }
+                        { copyValue(artistSortKeyLabel, value) }
                     }
                 )
             )
@@ -405,7 +411,7 @@ internal fun TrackDetailBottomSheet(detail: TrackDetail, onDismiss: () -> Unit) 
                     semanticKey ?: notSet,
                     hint = if (semanticKey != null) tapToCopy else null,
                     onClick = semanticKey?.let { value ->
-                        { copyValue(semanticKeyLabel, value, copied) }
+                        { copyValue(semanticKeyLabel, value) }
                     }
                 )
             )
@@ -417,7 +423,7 @@ internal fun TrackDetailBottomSheet(detail: TrackDetail, onDismiss: () -> Unit) 
                         track.trackFingerprint,
                         hint = tapToCopy,
                         onClick = {
-                            copyValue(fingerprintLabel, track.trackFingerprint, fingerprintCopied)
+                            copyValue(fingerprintLabel, track.trackFingerprint)
                         }
                     )
                 )
@@ -517,7 +523,10 @@ internal fun SleepTimerDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.sleep_timer_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = when {
                         sleepTimer.stopAfterCurrentTrack ->

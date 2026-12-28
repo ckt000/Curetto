@@ -100,14 +100,32 @@ fun TwoLineLyricsView(
     emptyText: String = stringResource(R.string.no_lyrics),
     showNextLine: Boolean = true
 ) {
+    val isTimed = remember(lines) { lines.any { it.startTimeMs > 0L } }
     val timeline = remember(lines) { LyricTimeline(lines) }
-    val currentIndex = remember(timeline, currentTimeMs) {
-        if (lines.isEmpty()) {
-            -1
-        } else {
-            timeline.indexAtOrBefore(currentTimeMs).coerceAtLeast(0)
+    val currentIndex = remember(timeline, currentTimeMs, isTimed, lines.size) {
+        when {
+            lines.isEmpty() -> -1
+            !isTimed -> 0
+            else -> timeline.indexAtOrBefore(currentTimeMs).coerceAtLeast(0)
         }
     }
+    TwoLineLyricsContent(
+        lines = lines,
+        currentIndex = currentIndex,
+        emptyText = emptyText,
+        showNextLine = showNextLine,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun TwoLineLyricsContent(
+    lines: List<LrcLine>,
+    currentIndex: Int,
+    emptyText: String,
+    showNextLine: Boolean,
+    modifier: Modifier = Modifier
+) {
     val hasTransliteration = remember(lines) {
         lines.any { !it.transliterationText.isNullOrBlank() }
     }
@@ -216,13 +234,17 @@ private fun LyricLine(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
     }
-    val primary = primaryText?.replace('\n', ' ')
+    val primary = primaryText?.replace("\r\n", " ")?.replace('\n', ' ')?.replace('\r', ' ')
     val transliteration = transliterationText
         ?.takeIf { it.isNotBlank() }
+        ?.replace("\r\n", " / ")
         ?.replace("\n", " / ")
+        ?.replace("\r", " / ")
     val translation = secondaryText
         ?.takeIf { it.isNotBlank() }
+        ?.replace("\r\n", " / ")
         ?.replace("\n", " / ")
+        ?.replace("\r", " / ")
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))

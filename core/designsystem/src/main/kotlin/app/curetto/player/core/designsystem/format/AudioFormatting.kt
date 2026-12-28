@@ -9,7 +9,11 @@ import kotlin.math.abs
 
 /** Formats a duration as `m:ss` or `h:mm:ss`. Negative values keep their magnitude. */
 fun formatDurationMs(durationMs: Long): String {
-    val totalSeconds = abs(durationMs) / 1000L
+    val totalSeconds = if (durationMs == Long.MIN_VALUE) {
+        Long.MAX_VALUE / 1000L
+    } else {
+        abs(durationMs) / 1000L
+    }
     val seconds = totalSeconds % 60L
     val minutes = (totalSeconds / 60L) % 60L
     val hours = totalSeconds / 3600L
@@ -46,7 +50,10 @@ fun formatAudioSpec(track: TrackSummary): String {
 
 /** Artists shown for a track, falling back to album artists when the performer list is empty. */
 fun formatArtists(track: TrackSummary, fallbackArtist: String): String {
-    val names = track.artists.ifEmpty { track.albumArtists }
+    val primary = track.artists.map(String::trim).filter(String::isNotEmpty)
+    val names = primary.ifEmpty {
+        track.albumArtists.map(String::trim).filter(String::isNotEmpty)
+    }
     return names.joinToString(separator = " / ").ifEmpty { fallbackArtist }
 }
 

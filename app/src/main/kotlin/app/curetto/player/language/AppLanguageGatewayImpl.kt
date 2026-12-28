@@ -12,7 +12,8 @@ import javax.inject.Singleton
 
 class AppLanguageGatewayImpl(private val context: Context) : AppLanguageGateway {
     override fun currentLocaleTag(): String? {
-        val locales = context.getSystemService(LocaleManager::class.java).applicationLocales
+        val locales = context.getSystemService(LocaleManager::class.java)?.applicationLocales
+            ?: return null
         if (locales.isEmpty) return null
         return locales[0].toLanguageTag()
     }

@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -40,6 +41,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -86,6 +88,7 @@ import app.curetto.player.core.designsystem.R as DesignR
 import app.curetto.player.core.designsystem.image.AudioArtwork
 import app.curetto.player.core.designsystem.theme.CurettoTheme
 import app.curetto.player.core.designsystem.theme.LocalMiniPlayerPadding
+import app.curetto.player.core.designsystem.theme.LocalTargetColorScheme
 import app.curetto.player.core.model.AppThemeMode
 import app.curetto.player.feature.library.AlbumDetailScreen
 import app.curetto.player.feature.library.ArtistDetailScreen
@@ -177,6 +180,12 @@ fun CurettoNavRoot(
 
         val rootBackStack = rememberNavBackStack(ShellKey)
         val isNowPlayingOpen = rootBackStack.lastOrNull() is NowPlayingKey
+        var isNowPlayingLyricsExpanded by rememberSaveable { mutableStateOf(false) }
+        val setNowPlayingLyricsExpanded: (Boolean) -> Unit = remember {
+            { expanded: Boolean -> isNowPlayingLyricsExpanded = expanded }
+        }
+        val currentIsLyricsExpanded by rememberUpdatedState(isNowPlayingLyricsExpanded)
+        val skipNextNowPlayingEnter = remember { mutableStateOf(isNowPlayingOpen) }
         // Keeps the last gesture progress so the exit animation starts from the offset the sheet
         // had when the gesture completed; reset on cancel and whenever the sheet opens again.
         val predictiveBackProgress = remember { mutableFloatStateOf(0f) }
@@ -184,7 +193,15 @@ fun CurettoNavRoot(
             if (rootBackStack.lastOrNull() !is NowPlayingKey) rootBackStack.add(NowPlayingKey)
         }
         val closeNowPlaying: () -> Unit = {
+            isNowPlayingLyricsExpanded = false
             if (rootBackStack.lastOrNull() is NowPlayingKey) rootBackStack.removeLastOrNull()
+        }
+        val handleNowPlayingBack: () -> Unit = {
+            if (isNowPlayingLyricsExpanded) {
+                isNowPlayingLyricsExpanded = false
+            } else {
+                closeNowPlaying()
+            }
         }
 
         val rootEntryProvider: (NavKey) -> NavEntry<NavKey> = remember {
@@ -203,34 +220,44 @@ fun CurettoNavRoot(
                 entry(key = NowPlayingKey, contentKey = NOW_PLAYING_CONTENT_KEY) {
                     NowPlayingScreen(
                         onCollapse = closeNowPlaying,
-                        isPresented = rootBackStack.lastOrNull() is NowPlayingKey
+                        isPresented = rootBackStack.lastOrNull() is NowPlayingKey,
+                        isLyricsExpanded = isNowPlayingLyricsExpanded,
+                        onLyricsExpandedChange = setNowPlayingLyricsExpanded
                     )
                 }
             }
         }
-        val rootEntries = rememberDecoratedNavEntries(
+        val rootEntries = rememberDecoratedEntries(
             backStack = rootBackStack,
             entryProvider = rootEntryProvider
         )
         val nowPlayingStrategy = remember {
-            NowPlayingOverlaySceneStrategy(predictiveBackProgress)
+            NowPlayingOverlaySceneStrategy(
+                predictiveBackProgress = predictiveBackProgress,
+                skipNextEnter = skipNextNowPlayingEnter
+            )
         }
+        val rootSceneStrategies = remember(nowPlayingStrategy) { listOf(nowPlayingStrategy) }
         val sceneState = rememberSceneState(
             entries = rootEntries,
-            sceneStrategies = listOf(nowPlayingStrategy),
-            onBack = closeNowPlaying
+            sceneStrategies = rootSceneStrategies,
+            onBack = handleNowPlayingBack
         )
         val navigationEventState = rememberNavigationEventState(sceneState)
 
         LaunchedEffect(isNowPlayingOpen) {
-            if (isNowPlayingOpen) predictiveBackProgress.floatValue = 0f
+            if (isNowPlayingOpen) {
+                predictiveBackProgress.floatValue = 0f
+            } else {
+                isNowPlayingLyricsExpanded = false
+            }
         }
         // Read the gesture off the composition: the sheet translates through a graphicsLayer that
         // reads this state at draw time, so a swipe never recomposes the shell or the player.
         LaunchedEffect(navigationEventState) {
             snapshotFlow { navigationEventState.transitionState }
                 .collect { transition ->
-                    if (transition is InProgress) {
+                    if (transition is InProgress && !currentIsLyricsExpanded) {
                         predictiveBackProgress.floatValue = transition.latestEvent.progress
                     }
                 }
@@ -249,7 +276,10 @@ fun CurettoNavRoot(
                 state = navigationEventState,
                 isBackEnabled = isNowPlayingOpen,
                 onBackCancelled = { predictiveBackProgress.floatValue = 0f },
-                onBackCompleted = closeNowPlaying
+                onBackCompleted = {
+                    predictiveBackProgress.floatValue = 0f
+                    handleNowPlayingBack()
+                }
             )
         }
     }
@@ -262,7 +292,7 @@ private fun WindowAppearanceSync(darkTheme: Boolean) {
     // system night mode rather than the in-app theme override.
     LocalConfiguration.current
     val activity = LocalActivity.current
-    val background = MaterialTheme.colorScheme.background
+    val background = (LocalTargetColorScheme.current ?: MaterialTheme.colorScheme).background
     val windowBackground = remember(background) { background.toArgb().toDrawable() }
     SideEffect {
         val window = activity?.window ?: return@SideEffect
@@ -370,9 +400,11 @@ private fun CurettoShell(
     }
 
     LaunchedEffect(openNowPlayingSignal, currentTrack) {
-        if (openNowPlayingSignal > handledOpenNowPlayingSignal && currentTrack != null) {
+        if (openNowPlayingSignal > handledOpenNowPlayingSignal) {
             handledOpenNowPlayingSignal = openNowPlayingSignal
-            onOpenNowPlaying()
+            if (currentTrack != null) {
+                onOpenNowPlaying()
+            }
         }
     }
 
@@ -447,6 +479,15 @@ private fun CurettoShell(
             val density = LocalDensity.current
             var miniPlayerHeightPx by remember { mutableIntStateOf(0) }
             val miniPlayerPadding = with(density) { miniPlayerHeightPx.toDp() }
+            LaunchedEffect(isNowPlayingOpen, currentTrack) {
+                if (!isNowPlayingOpen && currentTrack == null) {
+                    miniPlayerHeightPx = 0
+                }
+            }
+            val singlePaneStrategy = remember { SinglePaneSceneStrategy<NavKey>() }
+            val activeSceneStrategies = remember(listDetailStrategy, singlePaneStrategy) {
+                listOf(listDetailStrategy, singlePaneStrategy)
+            }
             Box(modifier = Modifier.fillMaxSize()) {
                 val entriesForNavigation: (NavKey) -> NavEntry<NavKey> =
                     remember {
@@ -586,10 +627,7 @@ private fun CurettoShell(
                     NavDisplay<NavKey>(
                         entries = activeEntries,
                         onBack = handleBack,
-                        sceneStrategies = listOf(
-                            listDetailStrategy,
-                            SinglePaneSceneStrategy<NavKey>()
-                        ),
+                        sceneStrategies = activeSceneStrategies,
                         transitionSpec = {
                             when {
                                 targetState.endsAtRootDestination() ->
@@ -657,7 +695,8 @@ private fun ShellMiniPlayer(
  * the scene leaves composition.
  */
 private class NowPlayingOverlaySceneStrategy(
-    private val predictiveBackProgress: MutableFloatState
+    private val predictiveBackProgress: MutableFloatState,
+    private val skipNextEnter: MutableState<Boolean>
 ) : SceneStrategy<NavKey> {
 
     override fun SceneStrategyScope<NavKey>.calculateScene(
@@ -672,7 +711,8 @@ private class NowPlayingOverlaySceneStrategy(
             entry = lastEntry,
             previousEntries = entries.dropLast(1),
             overlaidEntries = entries.dropLast(1),
-            predictiveBackProgress = predictiveBackProgress
+            predictiveBackProgress = predictiveBackProgress,
+            skipNextEnter = skipNextEnter
         )
     }
 }
@@ -689,22 +729,28 @@ private class NowPlayingOverlayScene(
     private val entry: NavEntry<NavKey>,
     override val previousEntries: List<NavEntry<NavKey>>,
     override val overlaidEntries: List<NavEntry<NavKey>>,
-    private val predictiveBackProgress: MutableFloatState
+    private val predictiveBackProgress: MutableFloatState,
+    private val skipNextEnter: MutableState<Boolean>
 ) : OverlayScene<NavKey> {
 
     override val entries: List<NavEntry<NavKey>> = listOf(entry)
 
-    private val slideFraction = Animatable(1f)
+    private val slideFraction = Animatable(if (skipNextEnter.value) 0f else 1f)
 
     override val content: @Composable () -> Unit = {
         LaunchedEffect(Unit) {
-            slideFraction.animateTo(
-                targetValue = 0f,
-                animationSpec = tween(
-                    durationMillis = NOW_PLAYING_ENTER_DURATION_MS,
-                    easing = FastOutSlowInEasing
+            if (skipNextEnter.value) {
+                skipNextEnter.value = false
+                slideFraction.snapTo(0f)
+            } else {
+                slideFraction.animateTo(
+                    targetValue = 0f,
+                    animationSpec = tween(
+                        durationMillis = NOW_PLAYING_ENTER_DURATION_MS,
+                        easing = FastOutSlowInEasing
+                    )
                 )
-            )
+            }
         }
         Box(
             modifier = Modifier
@@ -755,10 +801,13 @@ private class NowPlayingOverlayScene(
             overlaidEntries == other.overlaidEntries
     }
 
-    override fun hashCode(): Int = key.hashCode() * 31 +
-        entry.hashCode() * 31 +
-        previousEntries.hashCode() * 31 +
-        overlaidEntries.hashCode() * 31
+    override fun hashCode(): Int {
+        var result = key.hashCode()
+        result = 31 * result + entry.hashCode()
+        result = 31 * result + previousEntries.hashCode()
+        result = 31 * result + overlaidEntries.hashCode()
+        return result
+    }
 
     override fun toString(): String = "NowPlayingOverlayScene(key=$key, entry=$entry, " +
         "previousEntries=$previousEntries, overlaidEntries=$overlaidEntries)"
@@ -819,7 +868,6 @@ private fun NavBackStack<NavKey>.openAddons() {
 }
 
 private fun NavBackStack<NavKey>.openAddonDetail(packageName: String, addonId: String) {
-    openAddons()
     val current = lastOrNull()
     if (current is AddonDetailKey &&
         current.packageName == packageName &&
@@ -827,6 +875,7 @@ private fun NavBackStack<NavKey>.openAddonDetail(packageName: String, addonId: S
     ) {
         return
     }
+    openAddons()
     add(AddonDetailKey(packageName, addonId))
 }
 

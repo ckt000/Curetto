@@ -1,6 +1,7 @@
 package app.curetto.player.core.designsystem.image
 
 import android.content.Context
+import app.curetto.player.core.model.SafTreeUriProvider
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.memoryCacheMaxSizePercentWhileInBackground
@@ -20,12 +21,13 @@ import javax.inject.Singleton
  */
 object CurettoImageLoader {
     @JvmStatic
-    fun create(context: Context): ImageLoader {
+    fun create(context: Context, safTreeUriProvider: SafTreeUriProvider? = null): ImageLoader {
         val appContext = context.applicationContext
         return ImageLoader.Builder(appContext)
+            .diskCache(null)
             .components {
                 add(AlbumArtKeyer())
-                add(AudioArtworkFetcher.Factory(appContext))
+                add(AudioArtworkFetcher.Factory(appContext, safTreeUriProvider))
             }
             // Release artwork memory when the app goes to the background (Android 17 memory cap).
             .memoryCacheMaxSizePercentWhileInBackground(0.2)
@@ -33,14 +35,16 @@ object CurettoImageLoader {
     }
 
     /**
-     * Installs the Curetto loader as Coil's singleton. MUST be called once from
-     * `Application.onCreate` before any Coil API is used (calling it after the singleton was
-     * already created throws). Repeated calls are safe.
+     * Installs the Curetto loader as Coil's singleton using [SingletonImageLoader.setSafe]. Call
+     * once from `Application.onCreate` before any Coil API is used; repeated calls are safe and
+     * ignored once the singleton has been installed or created.
      */
     @JvmStatic
-    fun install(context: Context) {
+    fun install(context: Context, safTreeUriProvider: SafTreeUriProvider? = null) {
         val appContext = context.applicationContext
-        SingletonImageLoader.setSafe { CurettoImageLoader.create(appContext) }
+        SingletonImageLoader.setSafe {
+            CurettoImageLoader.create(appContext, safTreeUriProvider)
+        }
     }
 }
 
@@ -53,8 +57,11 @@ object CurettoImageLoaderModule {
      */
     @Provides
     @Singleton
-    fun provideImageLoader(@ApplicationContext context: Context): ImageLoader {
-        CurettoImageLoader.install(context)
+    fun provideImageLoader(
+        @ApplicationContext context: Context,
+        safTreeUriProvider: SafTreeUriProvider
+    ): ImageLoader {
+        CurettoImageLoader.install(context, safTreeUriProvider)
         return SingletonImageLoader.get(context)
     }
 }

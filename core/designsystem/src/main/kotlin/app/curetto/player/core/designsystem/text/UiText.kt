@@ -38,7 +38,7 @@ fun UiText.resolve(context: Context): String = when (this) {
     is UiText.StringResource -> {
         val localizedContext = ContextCompat.getContextForLanguage(context)
         val resolvedArgs = args.map { arg ->
-            if (arg is UiText) arg.resolve(context) else arg
+            if (arg is UiText) arg.resolve(localizedContext) else arg
         }
         localizedContext.getString(resId, *resolvedArgs.toTypedArray())
     }

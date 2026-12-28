@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -64,7 +65,7 @@ internal fun ExpandedLyricsContent(
     playOrderMode: PlayOrderMode,
     onCollapseLyrics: () -> Unit,
     onTogglePlayPause: () -> Unit,
-    onSeek: (Long) -> Unit,
+    onSeekToPosition: (Long) -> Unit,
     onDragUpdate: (Float?) -> Unit,
     onSeekToFraction: (Float) -> Unit,
     onSkipNext: () -> Unit,
@@ -73,8 +74,8 @@ internal fun ExpandedLyricsContent(
     onOpenQueue: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
-    val onLineClick: (LrcLine) -> Unit = remember(onSeek) {
-        { line: LrcLine -> onSeek(line.startTimeMs) }
+    val onLineClick: (LrcLine) -> Unit = remember(onSeekToPosition) {
+        { line: LrcLine -> onSeekToPosition(line.startTimeMs) }
     }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val compact = maxHeight < COMPACT_LANDSCAPE_MAX_HEIGHT
@@ -93,7 +94,8 @@ internal fun ExpandedLyricsContent(
                 IconButton(onClick = onCollapseLyrics) {
                     Icon(
                         painter = painterResource(DesignR.drawable.ic_keyboard_arrow_down),
-                        contentDescription = stringResource(R.string.lyrics_back_to_artwork)
+                        contentDescription = stringResource(R.string.lyrics_back_to_artwork),
+                        tint = scheme.onSurface
                     )
                 }
                 Column(
@@ -102,22 +104,25 @@ internal fun ExpandedLyricsContent(
                 ) {
                     MarqueeText(
                         text = track.title,
-                        style = MaterialTheme.typography.titleMedium
+                        style = MaterialTheme.typography.titleMedium,
+                        color = scheme.onSurface
                     )
                     MarqueeText(
                         text = formatArtistsLocalized(track),
                         style = MaterialTheme.typography.bodySmall,
-                        color = scheme.primary
+                        color = scheme.onSurfaceVariant
                     )
                 }
                 IconButton(onClick = onCollapseLyrics) {
                     Icon(
                         painter = painterResource(DesignR.drawable.ic_lyrics),
-                        contentDescription = stringResource(R.string.lyrics_collapse)
+                        contentDescription = stringResource(R.string.lyrics_collapse),
+                        tint = scheme.onSurface
                     )
                 }
             }
             FullLyricsPane(
+                trackFileId = track.fileId,
                 lines = lyrics,
                 currentTimeMs = shownPositionMs,
                 onLineClick = onLineClick,
@@ -126,13 +131,13 @@ internal fun ExpandedLyricsContent(
                     .fillMaxWidth()
             )
             PlaybackProgressSection(
+                trackFileId = track.fileId,
                 durationMs = durationMs,
                 shownPositionMs = shownPositionMs,
                 shownFraction = shownFraction,
                 isPlaying = isPlaying,
                 onDragUpdate = onDragUpdate,
                 onSeekToFraction = onSeekToFraction,
-                compact = compact,
                 animateFraction = animateFraction
             )
             Row(
@@ -181,6 +186,7 @@ internal fun ExpandedLyricsContent(
  */
 @Composable
 private fun FullLyricsPane(
+    trackFileId: Long,
     lines: List<LrcLine>,
     currentTimeMs: Long,
     onLineClick: (LrcLine) -> Unit,
@@ -206,13 +212,35 @@ private fun FullLyricsPane(
             timeline.indexAtOrBefore(currentTimeMs).coerceAtLeast(0)
         }
     }
+    FullLyricsList(
+        trackFileId = trackFileId,
+        lines = lines,
+        isTimed = isTimed,
+        activeIndex = activeIndex,
+        onLineClick = onLineClick,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun FullLyricsList(
+    trackFileId: Long,
+    lines: List<LrcLine>,
+    isTimed: Boolean,
+    activeIndex: Int,
+    onLineClick: (LrcLine) -> Unit,
+    modifier: Modifier = Modifier
+) {
     val listState = rememberLazyListState()
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
     val isScrollInProgress = listState.isScrollInProgress
-    var autoScrollPaused by remember { mutableStateOf(false) }
-    var preserveUserPosition by remember { mutableStateOf(false) }
-    var programmaticScroll by remember { mutableStateOf(false) }
-    LaunchedEffect(isDragged, isScrollInProgress, programmaticScroll) {
+    var autoScrollPaused by remember(trackFileId) { mutableStateOf(false) }
+    var preserveUserPosition by remember(trackFileId) { mutableStateOf(false) }
+    var programmaticScroll by remember(trackFileId) { mutableStateOf(false) }
+    LaunchedEffect(trackFileId) {
+        listState.scrollToItem(0)
+    }
+    LaunchedEffect(trackFileId, isDragged, isScrollInProgress, programmaticScroll) {
         val userScrolling = isDragged || (isScrollInProgress && !programmaticScroll)
         if (userScrolling) {
             autoScrollPaused = true
@@ -222,7 +250,7 @@ private fun FullLyricsPane(
             autoScrollPaused = false
         }
     }
-    LaunchedEffect(activeIndex, autoScrollPaused, isTimed) {
+    LaunchedEffect(trackFileId, activeIndex, autoScrollPaused, isTimed) {
         if (!isTimed || activeIndex < 0 || autoScrollPaused) return@LaunchedEffect
         val layoutInfo = listState.layoutInfo
         val viewportHeight = layoutInfo.viewportSize.height
@@ -237,16 +265,16 @@ private fun FullLyricsPane(
             ?: layoutInfo.visibleItemsInfo.firstOrNull()?.size
             ?: 0
         val centerOffset = if (viewportHeight > 0) {
-            -(viewportHeight / 2 - itemHeight / 2)
+            -((viewportHeight - itemHeight).coerceAtLeast(0) / 2)
         } else {
             0
         }
         programmaticScroll = true
         try {
             listState.animateScrollToItem(index = activeIndex, scrollOffset = centerOffset)
+            preserveUserPosition = false
         } finally {
             programmaticScroll = false
-            preserveUserPosition = false
         }
     }
     LazyColumn(
@@ -257,7 +285,7 @@ private fun FullLyricsPane(
     ) {
         itemsIndexed(
             items = lines,
-            key = { index, line -> "${line.startTimeMs}_$index" }
+            key = { index, line -> "${trackFileId}_${line.startTimeMs}_$index" }
         ) { index, line ->
             val onClick = remember(line, onLineClick) { { onLineClick(line) } }
             FullLyricLine(
@@ -318,9 +346,11 @@ private fun FullLyricLine(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
             .clickable(enabled = isTimed, onClick = onClick)
             .padding(horizontal = 24.dp, vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
         Text(
             text = line.primaryText,

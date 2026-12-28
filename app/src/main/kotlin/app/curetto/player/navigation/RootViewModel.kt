@@ -33,7 +33,7 @@ class RootViewModel @Inject constructor(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),
-            initialValue = null
+            initialValue = playerGateway.playbackState.value.currentTrack
         )
 
     val isPlaying = playerGateway.playbackState
@@ -42,7 +42,7 @@ class RootViewModel @Inject constructor(
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5_000L),
-            initialValue = false
+            initialValue = playerGateway.playbackState.value.isPlaying
         )
 
     val preferences = preferencesRepository.observePreferences().stateIn(

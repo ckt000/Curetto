@@ -2,6 +2,7 @@ package app.curetto.player.core.datastore
 
 import app.curetto.player.core.model.PlayOrderMode
 import app.curetto.player.core.model.RepeatMode
+import app.curetto.player.core.model.SafTreeUriProvider
 
 data class DeviceIdentityState(
     val deviceInstanceId: String?,
@@ -20,7 +21,7 @@ data class SavedPlaybackQueue(
  * Device-local state stored in local_device_state.preferences_pb. This file is deliberately
  * excluded from cloud backup for device transfer (see data_extraction_rules.xml).
  */
-interface LocalDeviceStateStore {
+interface LocalDeviceStateStore : SafTreeUriProvider {
     /** Reads the device identity and corruption-repair marker from a single snapshot. */
     suspend fun readIdentityState(): DeviceIdentityState
 
@@ -56,7 +57,7 @@ interface LocalDeviceStateStore {
     suspend fun updateLastQueueModes(playOrderMode: String, repeatMode: String)
 
     /** Returns persisted SAF directory tree URIs keyed by normalized whitelist path. */
-    suspend fun getSafTreeUris(): Map<String, String>
+    override suspend fun getSafTreeUris(): Map<String, String>
 
     /** Persists a SAF directory tree URI bound to [whitelistPath]. */
     suspend fun putSafTreeUri(whitelistPath: String, treeUri: String)
