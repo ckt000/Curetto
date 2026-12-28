@@ -13,7 +13,7 @@ import javax.inject.Singleton
 
 /**
  * Builds the Curetto Coil loader. The loader has no disk cache: artwork lives in the audio file
- * and is memory-cached per album and size only.
+ * and is memory-cached per album or per track URIs depending on [AudioArtwork.trackScoped].
  *
  * Crossfade stays off globally. Compose recreates an AsyncImage request when a cover scrolls back
  * into view, and fading in a memory-cache hit makes lists and detail pages flash their placeholder.

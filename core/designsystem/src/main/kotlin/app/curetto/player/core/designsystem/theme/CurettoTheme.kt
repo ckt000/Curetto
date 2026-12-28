@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import app.curetto.player.core.designsystem.image.AudioArtwork
+import app.curetto.player.core.designsystem.image.artworkSeedCacheKey
 import app.curetto.player.core.model.ArtworkColorMode
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
@@ -28,6 +29,7 @@ import coil3.request.ImageRequest
 import coil3.toBitmap
 import com.materialkolor.quantize.QuantizerCelebi
 import com.materialkolor.score.Score
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -128,7 +130,9 @@ fun rememberArtworkColorScheme(
 /**
  * Loads a tiny 112x112 cover bitmap for [artwork] through the Curetto Coil loader and extracts a
  * vibrant seed color with Material color utilities. Runs off the main thread; the result is null
- * until loaded or when the track has no artwork.
+ * until loaded or when the track has no artwork. Uses a track-specific memory cache key isolated
+ * from list thumbnails so 112px bitmaps never overwrite list covers or reuse another album-mate's
+ * cover.
  */
 @Composable
 fun rememberArtworkSeedColor(artwork: AudioArtwork?): Color? {
@@ -143,8 +147,9 @@ fun rememberArtworkSeedColor(artwork: AudioArtwork?): Color? {
         val request = ImageRequest.Builder(context)
             .data(key)
             .size(112, 112)
+            .memoryCacheKey(artworkSeedCacheKey(key))
             .build()
-        val seedArgb = runCatching {
+        val seedArgb = try {
             val image = imageLoader.execute(request).image
             if (image == null) {
                 null
@@ -153,7 +158,11 @@ fun rememberArtworkSeedColor(artwork: AudioArtwork?): Color? {
                     extractSeedArgb(image.toBitmap())
                 }
             }
-        }.getOrNull()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
         value = seedArgb?.let { Color(it) }
     }.value
 }
