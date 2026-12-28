@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,7 +57,7 @@ import app.curetto.player.core.model.TrackSummary
 
 /** Audit list of tracks hidden by filter rules, with a one-tap per-track exemption. */
 @Composable
-fun FilterAuditScreen(onBack: () -> Unit = {}, modifier: Modifier = Modifier) {
+fun FilterAuditScreen(modifier: Modifier = Modifier, onBack: () -> Unit = {}) {
     val viewModel: FilterAuditViewModel = hiltViewModel()
     val excludedTracks by viewModel.excludedTracks.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
@@ -185,10 +186,15 @@ fun FilterAuditScreen(onBack: () -> Unit = {}, modifier: Modifier = Modifier) {
                     item {
                         Text(
                             text = if (searchQuery.isBlank()) {
-                                stringResource(R.string.audit_summary_all, excludedTracks.size)
+                                pluralStringResource(
+                                    R.plurals.audit_summary_all,
+                                    excludedTracks.size,
+                                    excludedTracks.size
+                                )
                             } else {
-                                stringResource(
-                                    R.string.audit_summary_matched,
+                                pluralStringResource(
+                                    R.plurals.audit_summary_matched,
+                                    excludedTracks.size,
                                     excludedTracks.size
                                 )
                             },

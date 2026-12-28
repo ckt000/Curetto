@@ -41,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -172,7 +173,7 @@ private fun RuleTesterResults(rules: List<FilterRule>, testText: String) {
     }
     Text(
         text = if (hitCount > 0) {
-            stringResource(R.string.rule_tester_hit, hitCount)
+            pluralStringResource(R.plurals.rule_tester_hit, hitCount, hitCount)
         } else {
             stringResource(R.string.rule_tester_no_hit)
         },

@@ -13,8 +13,6 @@
     <string name="language_chinese">简体中文</string>
     <string name="unrecognized_directory">Unable to recognize the selected folder; choose a folder on internal storage or SD card</string>
     <string name="whitelist_permission_failed">Unable to keep read access to this folder; try again</string>
-    <string name="whitelist_already_contains">This folder is already in the whitelist</string>
-    <string name="whitelist_already_default">Already the default folder</string>
     <string name="whitelist_read_failed">Failed to read whitelist folders</string>
     <string name="whitelist_updated">Whitelist updated; rescanning library</string>
     <string name="whitelist_update_failed">Failed to update whitelist: %1$s</string>
@@ -43,8 +41,14 @@
     <string name="audit_empty_title">No filtered tracks</string>
     <string name="audit_empty_search_body">Try different keywords, or clear the search to see all filtered tracks.</string>
     <string name="audit_empty_body">Songs blocked by filter rules appear here. You can exempt individual tracks.</string>
-    <string name="audit_summary_all">%1$d filtered tracks. Exempted tracks return to the library immediately.</string>
-    <string name="audit_summary_matched">Found %1$d matching filtered tracks. Exempted tracks return to the library immediately.</string>
+    <plurals name="audit_summary_all">
+        <item quantity="one">%1$d filtered track. Exempted tracks return to the library immediately.</item>
+        <item quantity="other">%1$d filtered tracks. Exempted tracks return to the library immediately.</item>
+    </plurals>
+    <plurals name="audit_summary_matched">
+        <item quantity="one">Found %1$d matching filtered track. Exempted tracks return to the library immediately.</item>
+        <item quantity="other">Found %1$d matching filtered tracks. Exempted tracks return to the library immediately.</item>
+    </plurals>
     <string name="audit_matched_rule">Matched rule: %1$s</string>
     <string name="audit_exempt_action">Exempt Track</string>
     <string name="whitelist_title">Whitelisted Folders</string>
@@ -62,7 +66,10 @@
     <string name="rule_tester_placeholder">See which rules match in real time</string>
     <string name="filter_rules_empty">No filter rules yet</string>
     <string name="rule_tester_empty">No rules to test</string>
-    <string name="rule_tester_hit">%1$d enabled rules matched; this track will be filtered</string>
+    <plurals name="rule_tester_hit">
+        <item quantity="one">%1$d enabled rule matched; this track will be filtered</item>
+        <item quantity="other">%1$d enabled rules matched; this track will be filtered</item>
+    </plurals>
     <string name="rule_tester_no_hit">No enabled rules matched</string>
     <string name="rule_status_invalid">Invalid regex</string>
     <string name="rule_status_hit">Matched</string>

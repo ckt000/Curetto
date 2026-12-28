@@ -13,8 +13,6 @@
     <string name="language_chinese">简体中文</string>
     <string name="unrecognized_directory">无法识别所选目录，请选择内部存储或存储卡中的文件夹</string>
     <string name="whitelist_permission_failed">无法获取该目录的长期读取权限，请重试</string>
-    <string name="whitelist_already_contains">该目录已在白名单中</string>
-    <string name="whitelist_already_default">已是默认目录</string>
     <string name="whitelist_read_failed">读取白名单目录失败</string>
     <string name="whitelist_updated">白名单已更新，正在重新扫描曲库</string>
     <string name="whitelist_update_failed">更新白名单失败：%1$s</string>
@@ -43,8 +41,12 @@
     <string name="audit_empty_title">暂无被过滤曲目</string>
     <string name="audit_empty_search_body">可尝试更换关键词；清空搜索可查看全部被过滤曲目。</string>
     <string name="audit_empty_body">被过滤规则屏蔽的歌曲会出现在这里，可对单曲执行豁免放行。</string>
-    <string name="audit_summary_all">共 %1$d 首被过滤曲目，豁免后会立即回到曲库。</string>
-    <string name="audit_summary_matched">找到 %1$d 首匹配的被过滤曲目，豁免后会立即回到曲库。</string>
+    <plurals name="audit_summary_all">
+        <item quantity="other">共 %1$d 首被过滤曲目，豁免后会立即回到曲库。</item>
+    </plurals>
+    <plurals name="audit_summary_matched">
+        <item quantity="other">找到 %1$d 首匹配的被过滤曲目，豁免后会立即回到曲库。</item>
+    </plurals>
     <string name="audit_matched_rule">命中规则：%1$s</string>
     <string name="audit_exempt_action">单曲豁免</string>
     <string name="whitelist_title">白名单目录</string>
@@ -62,7 +64,9 @@
     <string name="rule_tester_placeholder">实时查看会命中哪些规则</string>
     <string name="filter_rules_empty">暂无过滤规则</string>
     <string name="rule_tester_empty">暂无规则可测试</string>
-    <string name="rule_tester_hit">命中 %1$d 条已启用规则，该曲目会被过滤</string>
+    <plurals name="rule_tester_hit">
+        <item quantity="other">命中 %1$d 条已启用规则，该曲目会被过滤</item>
+    </plurals>
     <string name="rule_tester_no_hit">未命中任何已启用规则</string>
     <string name="rule_status_invalid">正则无效</string>
     <string name="rule_status_hit">命中</string>
