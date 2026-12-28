@@ -102,8 +102,9 @@ object TtmlParser {
         val parser = parserFactory()
         parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
         // KXmlParser defaults FEATURE_PROCESS_DOCDECL to false and may throw if explicitly set.
-        runCatching {
+        try {
             parser.setFeature(XmlPullParser.FEATURE_PROCESS_DOCDECL, false)
+        } catch (_: Throwable) {
         }
         return parser
     }

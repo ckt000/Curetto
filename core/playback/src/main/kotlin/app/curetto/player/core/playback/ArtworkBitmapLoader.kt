@@ -78,7 +78,10 @@ internal class ArtworkBitmapLoader(context: Context) : BitmapLoader {
         } catch (error: Exception) {
             null
         } finally {
-            runCatching { retriever.release() }
+            try {
+                retriever.release()
+            } catch (_: Throwable) {
+            }
         }
     }
 

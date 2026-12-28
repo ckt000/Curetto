@@ -131,7 +131,7 @@ class LibraryScanner @Inject constructor(
                         existing.dateModifiedSec == row.dateModifiedSec &&
                         existing.sizeBytes == row.sizeBytes &&
                         !FingerprintGenerator.isFallback(existing.trackFingerprint)
-                    if (unchanged && existing != null) {
+                    if (existing != null && unchanged) {
                         val stored = storedSortKeys.find(
                             existing.trackFingerprint,
                             existing.semanticKey

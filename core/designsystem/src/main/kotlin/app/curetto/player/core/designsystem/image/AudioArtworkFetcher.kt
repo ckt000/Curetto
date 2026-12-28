@@ -50,7 +50,7 @@ class AudioArtworkFetcher private constructor(
             val directFallback = fallbackUri?.takeIf { it.isNotBlank() }
             val useNegativeCache = audioUri != null && directFallback == null
 
-            if (useNegativeCache && audioUri != null && isNegativeCached(audioUri)) {
+            if (audioUri != null && useNegativeCache && isNegativeCached(audioUri)) {
                 return@withPermit null
             }
 
@@ -98,7 +98,7 @@ class AudioArtworkFetcher private constructor(
                 }
             }
 
-            if (useNegativeCache && audioUri != null) {
+            if (audioUri != null && useNegativeCache) {
                 cacheNegativeArtwork(audioUri)
             }
 
@@ -225,7 +225,10 @@ class AudioArtworkFetcher private constructor(
                 retriever.setDataSource(context, uriString.toUri())
                 retriever.embeddedPicture
             } finally {
-                runCatching { retriever.release() }
+                try {
+                    retriever.release()
+                } catch (_: Throwable) {
+                }
             }
         }
 

@@ -103,11 +103,11 @@ object SortKeyGenerator {
     }
 
     private fun compareText(left: String, right: String): Int = try {
-        collator.get().compare(left, right)
+        requireNotNull(collator.get()).compare(left, right)
     } catch (e: RuntimeException) {
-        fallbackCollator.get().compare(left, right)
+        requireNotNull(fallbackCollator.get()).compare(left, right)
     } catch (e: LinkageError) {
-        fallbackCollator.get().compare(left, right)
+        requireNotNull(fallbackCollator.get()).compare(left, right)
     }
 
     private const val HAN_LATIN_RULE = "Han-Latin; Latin-ASCII"

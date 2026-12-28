@@ -43,12 +43,7 @@ object FilterPatternPolicy {
         if (pattern.isEmpty()) return RulePatternError.SYNTAX
         if (pattern.length > MAX_RULE_PATTERN_LENGTH) return RulePatternError.TOO_LONG
         if (hasNestedQuantifier(pattern)) return RulePatternError.NESTED_QUANTIFIER
-        return try {
-            Regex(pattern, RegexOption.IGNORE_CASE)
-            null
-        } catch (e: IllegalArgumentException) {
-            RulePatternError.SYNTAX
-        }
+        return if (compileRegex(pattern) == null) RulePatternError.SYNTAX else null
     }
 
     /**
