@@ -1,5 +1,6 @@
 package app.curetto.player.core.datastore
 
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
@@ -18,6 +19,13 @@ class LocalDeviceStateStoreImpl @Inject constructor(
     @LocalDeviceStateDataStore private val dataStore: DataStore<Preferences>
 ) : LocalDeviceStateStore {
     private val safeData: Flow<Preferences> = dataStore.data.catch { exception ->
+        // CorruptionException extends IOException, so it must be rethrown before the IOException
+        // branch. The store's corruption handler normally repairs an unreadable file and writes the
+        // repair marker, so a corruption that still surfaces means the handler could not run and
+        // the file is still broken; it must never be papered over with an empty preference set.
+        if (exception is CorruptionException) {
+            throw exception
+        }
         if (exception is IOException) {
             emit(emptyPreferences())
         } else {
@@ -25,7 +33,12 @@ class LocalDeviceStateStoreImpl @Inject constructor(
         }
     }
 
-    override suspend fun getDeviceInstanceId(): String? = safeData.first()[DEVICE_INSTANCE_ID]
+    // Deliberately not routed through safeData: an unreadable store must not look like a fresh
+    // install, because the device migration guard clears the tracks table when the id is absent.
+    override suspend fun getDeviceInstanceId(): String? = dataStore.data.first()[DEVICE_INSTANCE_ID]
+
+    override suspend fun wasRepairedFromCorruption(): Boolean =
+        dataStore.data.first()[LOCAL_DEVICE_STATE_REPAIRED] == true
 
     override suspend fun setDeviceInstanceId(deviceInstanceId: String) {
         dataStore.edit { preferences ->

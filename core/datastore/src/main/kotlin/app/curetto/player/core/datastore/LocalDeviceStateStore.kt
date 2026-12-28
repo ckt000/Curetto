@@ -14,6 +14,14 @@ data class SavedPlaybackQueue(
 interface LocalDeviceStateStore {
     suspend fun getDeviceInstanceId(): String?
 
+    /**
+     * True when the file was unreadable and has been replaced by its corruption handler, so the
+     * stored device instance id is gone but the tracks table still belongs to this device. The
+     * marker is written only by that handler, and the file is excluded from cloud backup and
+     * device transfer, so it can never arrive from another device.
+     */
+    suspend fun wasRepairedFromCorruption(): Boolean
+
     suspend fun setDeviceInstanceId(deviceInstanceId: String)
 
     suspend fun getLastScanMs(): Long

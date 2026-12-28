@@ -1,5 +1,6 @@
 package app.curetto.player.core.datastore
 
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -29,6 +30,13 @@ class PreferencesRepositoryImpl @Inject constructor(
 ) : PreferencesRepository {
     override fun observePreferences(): Flow<UserPreferences> = dataStore.data
         .catch { exception ->
+            // CorruptionException extends IOException, so it must be rethrown before the
+            // IOException branch: the store is configured with a ReplaceFileCorruptionHandler that
+            // repairs the file, and masking a corruption that survived it as an empty preference
+            // set would hide a still-broken file.
+            if (exception is CorruptionException) {
+                throw exception
+            }
             if (exception is IOException) {
                 emit(emptyPreferences())
             } else {
@@ -41,6 +49,10 @@ class PreferencesRepositoryImpl @Inject constructor(
             val artistSortField = parseArtistSortField(preferences[ARTIST_SORT_FIELD])
             val playlistSortField = parsePlaylistSortField(preferences[PLAYLIST_SORT_FIELD])
             UserPreferences(
+                // An absent key yields the documented default, which is also what a repaired file
+                // reports. The repair marker keeps that state visible through
+                // UserPreferencesRepairState so the scanner can refuse to reconcile against a
+                // whitelist it cannot trust.
                 whitelistPaths = preferences[WHITELIST_PATHS]?.toList()
                     ?: DEFAULT_WHITELIST_PATHS,
                 audioOffloading = preferences[AUDIO_OFFLOADING] ?: true,
@@ -71,9 +83,46 @@ class PreferencesRepositoryImpl @Inject constructor(
         }
 
     override suspend fun setWhitelistPaths(paths: List<String>) {
+        val normalized = paths.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         dataStore.edit { preferences ->
-            preferences[WHITELIST_PATHS] = paths.toSet()
+            preferences[WHITELIST_PATHS] = normalized.toSet()
+            if (normalized.isNotEmpty()) preferences.remove(USER_PREFERENCES_REPAIRED)
         }
+    }
+
+    /**
+     * Applies every preference key in a single DataStore edit so a restore cannot leave the file
+     * half written. Returns false when the incoming whitelist holds no usable entry and the
+     * stored whitelist was therefore kept: an empty whitelist makes the next scan delete every
+     * track row.
+     */
+    override suspend fun applyImportedPreferences(preferences: UserPreferences): Boolean {
+        val whitelist = preferences.whitelistPaths
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        var whitelistApplied = true
+        dataStore.edit { stored ->
+            if (whitelist.isEmpty()) {
+                whitelistApplied = false
+            } else {
+                stored[WHITELIST_PATHS] = whitelist.toSet()
+                stored.remove(USER_PREFERENCES_REPAIRED)
+            }
+            stored[AUDIO_OFFLOADING] = preferences.audioOffloading
+            stored[ARTWORK_COLOR_MODE] = preferences.artworkColorMode.name
+            stored[GRID_DENSITY] = preferences.gridDensity.name
+            stored[PINYIN_FALLBACK_FOR_HAN] = preferences.pinyinFallbackForHan
+            stored[TRACK_SORT_FIELD] = preferences.trackSortField.name
+            stored[TRACK_SORT_DIRECTION] = preferences.trackSortDirection.name
+            stored[ALBUM_SORT_FIELD] = preferences.albumSortField.name
+            stored[ALBUM_SORT_DIRECTION] = preferences.albumSortDirection.name
+            stored[ARTIST_SORT_FIELD] = preferences.artistSortField.name
+            stored[ARTIST_SORT_DIRECTION] = preferences.artistSortDirection.name
+            stored[PLAYLIST_SORT_FIELD] = preferences.playlistSortField.name
+            stored[PLAYLIST_SORT_DIRECTION] = preferences.playlistSortDirection.name
+        }
+        return whitelistApplied
     }
 
     override suspend fun setAudioOffloading(enabled: Boolean) {
