@@ -81,6 +81,13 @@ class McpBridgeAddonHandler : AddonHandler {
             } else {
                 localizedContext.getString(id, *args)
             }
+
+            override fun getQuantity(id: Int, quantity: Int, vararg args: Any): String =
+                if (args.isEmpty()) {
+                    localizedContext.resources.getQuantityString(id, quantity)
+                } else {
+                    localizedContext.resources.getQuantityString(id, quantity, *args)
+                }
         }
         val schema = BridgeUiSchema.build(
             strings = strings,

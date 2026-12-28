@@ -13,7 +13,9 @@
     <string name="health_checking">正在检测主应用与签名权限…</string>
     <string name="health_ok">主应用已就绪 · Curetto %1$s</string>
     <string name="health_sort_keys_ready">曲库排序键已全部就绪</string>
-    <string name="health_sort_keys_missing">待补全排序键：%1$d 首</string>
+    <plurals name="health_sort_keys_missing">
+        <item quantity="other">待补全排序键：%1$d 首</item>
+    </plurals>
     <string name="health_error_target_missing">未安装 Curetto 主应用（%1$s）</string>
     <string name="health_error_not_ready">主应用未就绪</string>
     <string name="health_error_signature">无法通过签名权限访问主应用：%1$s</string>
@@ -38,7 +40,9 @@
     <string name="service_edit_port">修改端口</string>
     <string name="service_idle_timeout_label">空闲自动停止（下次启动生效）</string>
     <string name="service_idle_minutes">%1$d 分钟</string>
-    <string name="service_description">服务仅监听 127.0.0.1:%1$d，空闲 %2$d 分钟无请求自动停止。</string>
+    <plurals name="service_description">
+        <item quantity="other">服务仅监听 127.0.0.1:%1$d，空闲 %2$d 分钟无请求自动停止。</item>
+    </plurals>
     <string name="port_dialog_title">修改 MCP 端口</string>
     <string name="port_dialog_range">端口范围 1024–65535，保存后下次启动服务时生效。</string>
     <string name="port_dialog_label">端口</string>

@@ -76,7 +76,7 @@ class BridgeUiSchemaTest {
         )
         assertTrue(
             statusRows.any { row ->
-                row.value == strings.get(R.string.health_sort_keys_missing, 2) &&
+                row.value == strings.getQuantity(R.plurals.health_sort_keys_missing, 2, 2) &&
                     row.tone == AddonTone.WARNING
             }
         )
@@ -274,5 +274,12 @@ class BridgeUiSchemaTest {
         } else {
             "str:$id:${args.joinToString(",")}"
         }
+
+        override fun getQuantity(id: Int, quantity: Int, vararg args: Any): String =
+            if (args.isEmpty()) {
+                "str:$id:$quantity"
+            } else {
+                "str:$id:$quantity:${args.joinToString(",")}"
+            }
     }
 }

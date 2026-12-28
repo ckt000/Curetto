@@ -27,6 +27,7 @@ import app.curetto.addons.mcpbridge.data.BridgePreferences
 /** String lookup abstraction so the schema builder can be unit-tested on the JVM. */
 internal interface BridgeStringProvider {
     fun get(id: Int, vararg args: Any): String
+    fun getQuantity(id: Int, quantity: Int, vararg args: Any): String
 }
 
 /** Snapshot of all inputs rendered by [BridgeUiSchema]. */
@@ -166,7 +167,11 @@ internal object BridgeUiSchema {
                             value = if (ready) {
                                 strings.get(R.string.health_sort_keys_ready)
                             } else {
-                                strings.get(R.string.health_sort_keys_missing, count)
+                                strings.getQuantity(
+                                    R.plurals.health_sort_keys_missing,
+                                    count,
+                                    count
+                                )
                             },
                             tone = if (ready) AddonTone.SUCCESS else AddonTone.WARNING
                         )
@@ -372,7 +377,12 @@ internal object BridgeUiSchema {
         )
         add(
             Banner(
-                text = strings.get(R.string.service_description, port, idleTimeoutMinutes),
+                text = strings.getQuantity(
+                    R.plurals.service_description,
+                    idleTimeoutMinutes,
+                    port,
+                    idleTimeoutMinutes
+                ),
                 tone = AddonTone.NEUTRAL
             )
         )

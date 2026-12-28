@@ -1,6 +1,7 @@
 package app.curetto.addons.runtime
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -110,11 +111,15 @@ class AddonPermissionActivity : ComponentActivity() {
         }
     }
 
+    // Constant is inlined into the bytecode; the request is gated by a live SDK check.
+    @SuppressLint("InlinedApi")
     private fun launchNotificationPermissionRequest() {
         awaitingPermissionResult = true
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
+    // Constant is inlined into the bytecode; the request is gated by a live SDK check.
+    @SuppressLint("InlinedApi")
     private fun launchLocalNetworkPermissionRequest() {
         awaitingPermissionResult = true
         localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
@@ -145,6 +150,8 @@ class AddonPermissionActivity : ComponentActivity() {
             checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) !=
             PackageManager.PERMISSION_GRANTED
 
+    // Intentional: this add-on is sideload-only and is not distributed on Google Play.
+    @SuppressLint("BatteryLife")
     private fun proceedAfterLocalNetwork() {
         if (stage == STAGE_AFTER_PERMISSIONS) return
         stage = STAGE_AFTER_PERMISSIONS
