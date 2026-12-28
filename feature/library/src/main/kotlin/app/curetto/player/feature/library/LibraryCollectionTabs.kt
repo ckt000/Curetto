@@ -61,6 +61,7 @@ import app.curetto.player.core.model.GridDensity
 import app.curetto.player.core.model.PlaylistSummary
 import app.curetto.player.core.model.TrackSummary
 import app.curetto.player.feature.library.components.TrackRow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
@@ -477,15 +478,21 @@ internal fun GenresTab(
     LaunchedEffect(pending) {
         if (pending != null) {
             sheetGeneration += 1
-            val loaded = runCatching { onLoadGenreTracks(pending.name) }
-            if (loaded.isFailure) {
-                pendingGenre = null
-                onLoadGenreTracksFailed()
-                return@LaunchedEffect
+            try {
+                val loaded = onLoadGenreTracks(pending.name)
+                if (pendingGenre == pending) {
+                    sheetTracks = loaded
+                    sheetGenre = pending
+                    pendingGenre = null
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (pendingGenre == pending) {
+                    pendingGenre = null
+                    onLoadGenreTracksFailed()
+                }
             }
-            sheetTracks = loaded.getOrNull()
-            sheetGenre = pending
-            pendingGenre = null
         }
     }
     val hideSheet: () -> Unit = {
