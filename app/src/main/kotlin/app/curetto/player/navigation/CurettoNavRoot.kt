@@ -2,6 +2,7 @@ package app.curetto.player.navigation
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.graphics.drawable.ColorDrawable
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -13,10 +14,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.material3.adaptive.currentWindowAdaptiveInfoV2
@@ -31,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableFloatState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -43,6 +47,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -53,6 +58,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -79,6 +85,7 @@ import app.curetto.player.core.designsystem.R as DesignR
 import app.curetto.player.core.designsystem.image.AudioArtwork
 import app.curetto.player.core.designsystem.theme.CurettoTheme
 import app.curetto.player.core.designsystem.theme.LocalMiniPlayerPadding
+import app.curetto.player.core.model.AppThemeMode
 import app.curetto.player.feature.library.AlbumDetailScreen
 import app.curetto.player.feature.library.ArtistDetailScreen
 import app.curetto.player.feature.library.FolderDetailScreen
@@ -154,10 +161,33 @@ fun CurettoNavRoot(
         AudioArtwork(contentUri = track.contentUri, albumKey = track.albumKey)
     }
 
+    val darkTheme = when (preferences.themeMode) {
+        AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK -> true
+    }
+    val activity = LocalActivity.current
+
     CurettoTheme(
         artwork = artwork,
-        artworkColorMode = preferences.artworkColorMode
+        artworkColorMode = preferences.artworkColorMode,
+        darkTheme = darkTheme
     ) {
+        // The launch theme paints a fixed brand color and enableEdgeToEdge() derives the system
+        // bar icon style from the system night mode, so both are restated from the resolved theme.
+        val windowBackground = MaterialTheme.colorScheme.background
+        val windowBackgroundDrawable = remember(windowBackground) {
+            ColorDrawable(windowBackground.toArgb())
+        }
+        SideEffect {
+            val window = activity?.window ?: return@SideEffect
+            window.setBackgroundDrawable(windowBackgroundDrawable)
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = !darkTheme
+                isAppearanceLightNavigationBars = !darkTheme
+            }
+        }
+
         val rootBackStack = rememberNavBackStack(ShellKey)
         val isNowPlayingOpen = rootBackStack.lastOrNull() is NowPlayingKey
         // Keeps the last gesture progress so the exit animation starts from the offset the sheet

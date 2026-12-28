@@ -113,6 +113,8 @@ interface PreferencesRepository {
 
     suspend fun setArtworkColorMode(mode: ArtworkColorMode)
 
+    suspend fun setThemeMode(mode: AppThemeMode)
+
     suspend fun setGridDensity(density: GridDensity)
 
     suspend fun setPinyinFallbackForHan(enabled: Boolean)

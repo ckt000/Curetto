@@ -68,7 +68,6 @@ fun SettingsScreen(
     val operationStatus by viewModel.operationStatus.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val importResult by viewModel.importResult.collectAsStateWithLifecycle()
-    val currentLanguage by viewModel.currentLanguage.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -174,8 +173,8 @@ fun SettingsScreen(
                 item {
                     PlaybackPreferencesSection(
                         preferences = preferences,
-                        currentLanguage = currentLanguage,
-                        onLanguageChange = viewModel::setAppLanguage,
+                        themeMode = preferences.themeMode,
+                        onThemeModeChange = viewModel::setThemeMode,
                         onAudioOffloadingChange = viewModel::setAudioOffloading,
                         onArtworkColorModeChange = viewModel::setArtworkColorMode,
                         onGridDensityChange = viewModel::setGridDensity

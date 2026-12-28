@@ -1,6 +1,7 @@
 package app.curetto.player.core.datastore
 
 import app.curetto.player.core.model.AlbumSortField
+import app.curetto.player.core.model.AppThemeMode
 import app.curetto.player.core.model.ArtistSortField
 import app.curetto.player.core.model.ArtworkColorMode
 import app.curetto.player.core.model.GridDensity
@@ -11,6 +12,10 @@ import app.curetto.player.core.model.TrackSortField
 /** Parses a persisted color mode name, falling back to [ArtworkColorMode.VIBRANT_FIRST]. */
 internal fun parseArtworkColorMode(value: String?): ArtworkColorMode =
     ArtworkColorMode.entries.firstOrNull { it.name == value } ?: ArtworkColorMode.VIBRANT_FIRST
+
+/** Parses a persisted theme mode name, falling back to [AppThemeMode.SYSTEM]. */
+internal fun parseThemeMode(value: String?): AppThemeMode =
+    AppThemeMode.entries.firstOrNull { it.name == value } ?: AppThemeMode.SYSTEM
 
 /** Parses a persisted grid density name, falling back to [GridDensity.STANDARD]. */
 internal fun parseGridDensity(value: String?): GridDensity =

@@ -6,11 +6,11 @@
     <string name="unknown_error">未知错误</string>
     <string name="unknown_rule">未知规则</string>
     <string name="action_done">完成</string>
-    <string name="language_title">应用语言</string>
-    <string name="language_subtitle">选择应用的显示语言</string>
-    <string name="language_follow_system">跟随系统</string>
-    <string name="language_english">English</string>
-    <string name="language_chinese">简体中文</string>
+    <string name="theme_title">主题</string>
+    <string name="theme_subtitle">选择应用的浅色或深色外观</string>
+    <string name="theme_follow_system">跟随系统</string>
+    <string name="theme_light">浅色</string>
+    <string name="theme_dark">深色</string>
     <string name="unrecognized_directory">无法识别所选目录，请选择内部存储或存储卡中的文件夹</string>
     <string name="whitelist_permission_failed">无法获取该目录的长期读取权限，请重试</string>
     <string name="whitelist_read_failed">读取白名单目录失败</string>
@@ -27,6 +27,7 @@
     <string name="preset_rule_not_deletable">预置规则不可删除，可关闭开关停用</string>
     <string name="save_audio_offload_failed">保存音频 Offload 设置失败：%1$s</string>
     <string name="save_artwork_color_mode_failed">保存取色模式失败：%1$s</string>
+    <string name="save_theme_mode_failed">保存主题设置失败：%1$s</string>
     <string name="save_grid_density_failed">保存网格密度失败：%1$s</string>
     <string name="save_pinyin_fallback_failed">保存拼音归类设置失败：%1$s</string>
     <string name="backup_exported">备份已导出</string>
@@ -122,7 +123,7 @@
     <string name="addon_start_failed_invalid_state">无法启动服务：状态无效</string>
     <string name="addon_start_failed_unknown">无法启动服务</string>
     <string name="playback_title">播放与外观</string>
-    <string name="playback_subtitle">音频直通、封面取色与网格密度</string>
+    <string name="playback_subtitle">主题、音频直通、封面取色与网格密度</string>
     <string name="audio_offload_title">音频 Offload</string>
     <string name="audio_offload_on">已开启：启用硬件音频直通</string>
     <string name="audio_offload_off">已关闭：使用默认音频输出路径</string>

@@ -6,8 +6,7 @@ import androidx.lifecycle.viewModelScope
 import app.curetto.player.core.designsystem.text.UiText
 import app.curetto.player.core.model.AddonGateway
 import app.curetto.player.core.model.AppBuildInfo
-import app.curetto.player.core.model.AppLanguage
-import app.curetto.player.core.model.AppLanguageGateway
+import app.curetto.player.core.model.AppThemeMode
 import app.curetto.player.core.model.ArtworkColorMode
 import app.curetto.player.core.model.BackupRepository
 import app.curetto.player.core.model.FilterRepository
@@ -47,7 +46,6 @@ class SettingsViewModel @Inject constructor(
     private val filterRepository: FilterRepository,
     private val backupRepository: BackupRepository,
     private val libraryRepository: LibraryRepository,
-    private val appLanguageGateway: AppLanguageGateway,
     private val addonGateway: AddonGateway,
     val buildInfo: AppBuildInfo
 ) : ViewModel() {
@@ -59,9 +57,6 @@ class SettingsViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val addons: StateFlow<List<InstalledAddon>> = addonGateway.addons
-
-    private val _currentLanguage = MutableStateFlow(appLanguageGateway.currentLanguage())
-    val currentLanguage: StateFlow<AppLanguage> = _currentLanguage.asStateFlow()
 
     private val _operationStatus = MutableStateFlow(BackupOperationStatus.IDLE)
     val operationStatus: StateFlow<BackupOperationStatus> = _operationStatus.asStateFlow()
@@ -85,11 +80,6 @@ class SettingsViewModel @Inject constructor(
                 // Ignore transient refresh failures; the StateFlow keeps the last known list.
             }
         }
-    }
-
-    fun setAppLanguage(language: AppLanguage) {
-        appLanguageGateway.setLanguage(language)
-        _currentLanguage.value = language
     }
 
     fun addWhitelistPath(relativePath: String) {
@@ -186,6 +176,12 @@ class SettingsViewModel @Inject constructor(
     fun setArtworkColorMode(mode: ArtworkColorMode) {
         updatePreference(R.string.save_artwork_color_mode_failed) {
             preferencesRepository.setArtworkColorMode(mode)
+        }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        updatePreference(R.string.save_theme_mode_failed) {
+            preferencesRepository.setThemeMode(mode)
         }
     }
 

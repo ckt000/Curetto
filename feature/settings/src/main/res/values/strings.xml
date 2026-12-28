@@ -6,11 +6,11 @@
     <string name="unknown_error">Unknown error</string>
     <string name="unknown_rule">Unknown rule</string>
     <string name="action_done">Done</string>
-    <string name="language_title">App Language</string>
-    <string name="language_subtitle">Choose the display language of the app</string>
-    <string name="language_follow_system">Follow System</string>
-    <string name="language_english">English</string>
-    <string name="language_chinese">简体中文</string>
+    <string name="theme_title">Theme</string>
+    <string name="theme_subtitle">Choose the light or dark appearance of the app</string>
+    <string name="theme_follow_system">Follow System</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
     <string name="unrecognized_directory">Unable to recognize the selected folder; choose a folder on internal storage or SD card</string>
     <string name="whitelist_permission_failed">Unable to keep read access to this folder; try again</string>
     <string name="whitelist_read_failed">Failed to read whitelist folders</string>
@@ -27,6 +27,7 @@
     <string name="preset_rule_not_deletable">Preset rules cannot be deleted; turn off the switch to disable them</string>
     <string name="save_audio_offload_failed">Failed to save audio offload setting: %1$s</string>
     <string name="save_artwork_color_mode_failed">Failed to save artwork color mode: %1$s</string>
+    <string name="save_theme_mode_failed">Failed to save theme setting: %1$s</string>
     <string name="save_grid_density_failed">Failed to save grid density: %1$s</string>
     <string name="save_pinyin_fallback_failed">Failed to save pinyin sorting setting: %1$s</string>
     <string name="backup_exported">Backup exported</string>
@@ -125,7 +126,7 @@
     <string name="addon_start_failed_invalid_state">Unable to start service: invalid state</string>
     <string name="addon_start_failed_unknown">Unable to start service</string>
     <string name="playback_title">Playback and Appearance</string>
-    <string name="playback_subtitle">Audio offload, artwork color mode and grid density</string>
+    <string name="playback_subtitle">Theme, audio offload, artwork color mode and grid density</string>
     <string name="audio_offload_title">Audio Offload</string>
     <string name="audio_offload_on">On: hardware audio offload enabled</string>
     <string name="audio_offload_off">Off: using the default audio output path</string>

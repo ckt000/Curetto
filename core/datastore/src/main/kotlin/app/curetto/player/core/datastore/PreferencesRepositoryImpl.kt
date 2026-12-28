@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import app.curetto.player.core.datastore.di.UserPreferencesDataStore
 import app.curetto.player.core.model.AlbumSortField
+import app.curetto.player.core.model.AppThemeMode
 import app.curetto.player.core.model.ArtistSortField
 import app.curetto.player.core.model.ArtworkColorMode
 import app.curetto.player.core.model.GridDensity
@@ -57,6 +58,7 @@ class PreferencesRepositoryImpl @Inject constructor(
                     ?: DEFAULT_WHITELIST_PATHS,
                 audioOffloading = preferences[AUDIO_OFFLOADING] ?: true,
                 artworkColorMode = parseArtworkColorMode(preferences[ARTWORK_COLOR_MODE]),
+                themeMode = parseThemeMode(preferences[THEME_MODE]),
                 gridDensity = parseGridDensity(preferences[GRID_DENSITY]),
                 pinyinFallbackForHan = preferences[PINYIN_FALLBACK_FOR_HAN] ?: false,
                 trackSortField = trackSortField,
@@ -111,6 +113,7 @@ class PreferencesRepositoryImpl @Inject constructor(
             }
             stored[AUDIO_OFFLOADING] = preferences.audioOffloading
             stored[ARTWORK_COLOR_MODE] = preferences.artworkColorMode.name
+            stored[THEME_MODE] = preferences.themeMode.name
             stored[GRID_DENSITY] = preferences.gridDensity.name
             stored[PINYIN_FALLBACK_FOR_HAN] = preferences.pinyinFallbackForHan
             stored[TRACK_SORT_FIELD] = preferences.trackSortField.name
@@ -134,6 +137,12 @@ class PreferencesRepositoryImpl @Inject constructor(
     override suspend fun setArtworkColorMode(mode: ArtworkColorMode) {
         dataStore.edit { preferences ->
             preferences[ARTWORK_COLOR_MODE] = mode.name
+        }
+    }
+
+    override suspend fun setThemeMode(mode: AppThemeMode) {
+        dataStore.edit { preferences ->
+            preferences[THEME_MODE] = mode.name
         }
     }
 
@@ -181,6 +190,7 @@ class PreferencesRepositoryImpl @Inject constructor(
         val WHITELIST_PATHS = stringSetPreferencesKey("whitelist_paths")
         val AUDIO_OFFLOADING = booleanPreferencesKey("audio_offloading")
         val ARTWORK_COLOR_MODE = stringPreferencesKey("artwork_color_mode")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
         val GRID_DENSITY = stringPreferencesKey("grid_density")
         val PINYIN_FALLBACK_FOR_HAN = booleanPreferencesKey("pinyin_fallback_for_han")
         val TRACK_SORT_FIELD = stringPreferencesKey("track_sort_field")

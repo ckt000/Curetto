@@ -22,6 +22,7 @@ import app.curetto.player.core.database.toEntity
 import app.curetto.player.core.database.toRecord
 import app.curetto.player.core.model.AlbumSortField
 import app.curetto.player.core.model.AppBuildInfo
+import app.curetto.player.core.model.AppThemeMode
 import app.curetto.player.core.model.ArtistSortField
 import app.curetto.player.core.model.ArtworkColorMode
 import app.curetto.player.core.model.BackupRepository
@@ -494,6 +495,7 @@ class BackupRepositoryImpl @Inject constructor(
                     preferences.artworkColorMode,
                     ArtworkColorMode.VIBRANT_FIRST
                 ),
+                themeMode = parseEnum(preferences.themeMode, AppThemeMode.SYSTEM),
                 gridDensity = parseEnum(preferences.gridDensity, GridDensity.STANDARD),
                 pinyinFallbackForHan = preferences.pinyinFallbackForHan,
                 trackSortField = trackSortField,
@@ -617,6 +619,7 @@ class BackupRepositoryImpl @Inject constructor(
         whitelistPaths = whitelistPaths,
         audioOffloading = audioOffloading,
         artworkColorMode = artworkColorMode.name,
+        themeMode = themeMode.name,
         gridDensity = gridDensity.name,
         pinyinFallbackForHan = pinyinFallbackForHan,
         trackSortField = trackSortField.name,

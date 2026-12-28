@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.dp
 import app.curetto.player.core.designsystem.R as DesignR
 import app.curetto.player.core.designsystem.component.SectionHeader
 import app.curetto.player.core.model.AppBuildInfo
-import app.curetto.player.core.model.AppLanguage
+import app.curetto.player.core.model.AppThemeMode
 import app.curetto.player.core.model.ArtworkColorMode
 import app.curetto.player.core.model.GridDensity
 import app.curetto.player.core.model.ImportResult
@@ -241,8 +241,8 @@ private fun SettingsNavigationRow(
 @Composable
 internal fun PlaybackPreferencesSection(
     preferences: UserPreferences,
-    currentLanguage: AppLanguage,
-    onLanguageChange: (AppLanguage) -> Unit,
+    themeMode: AppThemeMode,
+    onThemeModeChange: (AppThemeMode) -> Unit,
     onAudioOffloadingChange: (Boolean) -> Unit,
     onArtworkColorModeChange: (ArtworkColorMode) -> Unit,
     onGridDensityChange: (GridDensity) -> Unit
@@ -263,11 +263,11 @@ internal fun PlaybackPreferencesSection(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = stringResource(R.string.language_title),
+                        text = stringResource(R.string.theme_title),
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = stringResource(R.string.language_subtitle),
+                        text = stringResource(R.string.theme_subtitle),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -277,11 +277,11 @@ internal fun PlaybackPreferencesSection(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        AppLanguage.entries.forEach { language ->
+                        AppThemeMode.entries.forEach { mode ->
                             FilterChip(
-                                selected = currentLanguage == language,
-                                onClick = { onLanguageChange(language) },
-                                label = { Text(text = languageLabel(language)) }
+                                selected = themeMode == mode,
+                                onClick = { onThemeModeChange(mode) },
+                                label = { Text(text = themeModeLabel(mode)) }
                             )
                         }
                     }
@@ -376,10 +376,10 @@ internal fun PlaybackPreferencesSection(
 }
 
 @Composable
-private fun languageLabel(language: AppLanguage): String = when (language) {
-    AppLanguage.SYSTEM -> stringResource(R.string.language_follow_system)
-    AppLanguage.ENGLISH -> stringResource(R.string.language_english)
-    AppLanguage.SIMPLIFIED_CHINESE -> stringResource(R.string.language_chinese)
+private fun themeModeLabel(mode: AppThemeMode): String = when (mode) {
+    AppThemeMode.SYSTEM -> stringResource(R.string.theme_follow_system)
+    AppThemeMode.LIGHT -> stringResource(R.string.theme_light)
+    AppThemeMode.DARK -> stringResource(R.string.theme_dark)
 }
 
 @Composable

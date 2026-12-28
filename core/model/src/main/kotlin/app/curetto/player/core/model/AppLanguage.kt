@@ -8,6 +8,4 @@ enum class AppLanguage(val languageTag: String?) {
 
 interface AppLanguageGateway {
     fun currentLanguage(): AppLanguage
-
-    fun setLanguage(language: AppLanguage)
 }

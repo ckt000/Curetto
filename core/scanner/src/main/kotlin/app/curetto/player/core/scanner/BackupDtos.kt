@@ -163,6 +163,7 @@ internal data class BackupUserPreferencesDto(
     val whitelistPaths: List<String> = emptyList(),
     val audioOffloading: Boolean = true,
     val artworkColorMode: String = "VIBRANT_FIRST",
+    val themeMode: String = "SYSTEM",
     val gridDensity: String = "STANDARD",
     val pinyinFallbackForHan: Boolean = false,
     val trackSortField: String = "TITLE",
@@ -669,6 +670,7 @@ private fun requireUserPreferencesWithinLimits(preferences: BackupUserPreference
     val budget = ValueBudget(MAX_COLLECTION_VALUE_CHARS)
     budget.addAll(preferences.whitelistPaths)
     budget.add(preferences.artworkColorMode)
+    budget.add(preferences.themeMode)
     budget.add(preferences.gridDensity)
     budget.add(preferences.trackSortField)
     budget.add(preferences.trackSortDirection)

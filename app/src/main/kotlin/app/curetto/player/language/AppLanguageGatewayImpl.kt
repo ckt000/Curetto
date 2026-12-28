@@ -2,7 +2,6 @@ package app.curetto.player.language
 
 import android.app.LocaleManager
 import android.content.Context
-import android.os.LocaleList
 import app.curetto.player.core.model.AppLanguage
 import app.curetto.player.core.model.AppLanguageGateway
 import dagger.Module
@@ -22,13 +21,6 @@ class AppLanguageGatewayImpl(private val context: Context) : AppLanguageGateway 
         } else {
             AppLanguage.ENGLISH
         }
-    }
-
-    override fun setLanguage(language: AppLanguage) {
-        val locales = language.languageTag
-            ?.let { LocaleList.forLanguageTags(it) }
-            ?: LocaleList.getEmptyLocaleList()
-        context.getSystemService(LocaleManager::class.java).applicationLocales = locales
     }
 }
 

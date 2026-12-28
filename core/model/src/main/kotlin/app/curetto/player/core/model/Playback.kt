@@ -31,10 +31,17 @@ enum class ArtworkColorMode {
     SYSTEM_DYNAMIC
 }
 
+enum class AppThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK
+}
+
 data class UserPreferences(
     val whitelistPaths: List<String> = listOf("Music/sync/"),
     val audioOffloading: Boolean = true,
     val artworkColorMode: ArtworkColorMode = ArtworkColorMode.VIBRANT_FIRST,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val gridDensity: GridDensity = GridDensity.STANDARD,
     val pinyinFallbackForHan: Boolean = false,
     val trackSortField: TrackSortField = TrackSortField.TITLE,

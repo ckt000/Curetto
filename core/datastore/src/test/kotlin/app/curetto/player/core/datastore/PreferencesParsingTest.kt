@@ -1,6 +1,7 @@
 package app.curetto.player.core.datastore
 
 import app.curetto.player.core.model.AlbumSortField
+import app.curetto.player.core.model.AppThemeMode
 import app.curetto.player.core.model.ArtistSortField
 import app.curetto.player.core.model.ArtworkColorMode
 import app.curetto.player.core.model.GridDensity
@@ -26,6 +27,13 @@ class PreferencesParsingTest {
         assertEquals(GridDensity.COMPACT, parseGridDensity(GridDensity.COMPACT.name))
         assertEquals(GridDensity.STANDARD, parseGridDensity("unknown"))
         assertEquals(GridDensity.STANDARD, parseGridDensity(null))
+    }
+
+    @Test
+    fun themeModeFallsBackToSystem() {
+        assertEquals(AppThemeMode.DARK, parseThemeMode(AppThemeMode.DARK.name))
+        assertEquals(AppThemeMode.SYSTEM, parseThemeMode("unknown"))
+        assertEquals(AppThemeMode.SYSTEM, parseThemeMode(null))
     }
 
     @Test
