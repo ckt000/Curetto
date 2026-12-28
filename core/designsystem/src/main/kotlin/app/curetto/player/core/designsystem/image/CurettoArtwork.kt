@@ -20,7 +20,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import app.curetto.player.core.designsystem.R
 import coil3.compose.AsyncImage
-import coil3.compose.AsyncImagePainter
 
 /**
  * Album artwork backed by [AudioArtworkFetcher] (embedded PICTURE/APIC blocks).
@@ -94,10 +93,12 @@ fun CurettoArtwork(
                 modifier = Modifier.fillMaxSize(),
                 placeholder = placeholder,
                 error = error,
+                onLoading = { isLoaded = false },
+                onSuccess = { isLoaded = true },
+                onError = { isLoaded = false },
                 alignment = alignment,
                 contentScale = contentScale,
-                clipToBounds = clipToBounds,
-                onState = { state -> isLoaded = state is AsyncImagePainter.State.Success }
+                clipToBounds = clipToBounds
             )
         }
     }
