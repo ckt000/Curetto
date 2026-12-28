@@ -132,6 +132,31 @@ class FilterEngineTest {
     }
 
     @Test
+    fun overLongAndNestedQuantifierRegexNeverMatch() {
+        val exact200 = rule(
+            21L,
+            "Exact200",
+            "ab".repeat(100),
+            RuleMatchType.REGEX,
+            RuleTargetField.TITLE_OR_FILENAME
+        )
+        val over200 = exact200.copy(id = 22L, pattern = "ab".repeat(100) + "c")
+        val nested = exact200.copy(id = 23L, pattern = "(a+)+")
+        val overLongText = "ab".repeat(100) + "c"
+
+        assertEquals(
+            21L,
+            FilterEngine.firstMatch(listOf(exact200), track("AB".repeat(100)))?.id
+        )
+        assertNull(FilterEngine.firstMatch(listOf(over200), track(overLongText)))
+        assertNull(FilterEngine.firstMatch(listOf(nested), track("aaaa")))
+        assertNull(FilterEngine.firstMatch(listOf(nested), track("Song")))
+        assertNull(
+            FilterEngine.firstMatch(listOf(exact200.copy(pattern = " ")), track("aaaa"))
+        )
+    }
+
+    @Test
     fun maxDurationSecIsAdditionalCondition() {
         val shortInterlude = FilterRule(
             id = 30L,

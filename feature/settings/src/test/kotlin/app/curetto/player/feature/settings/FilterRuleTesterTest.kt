@@ -55,6 +55,49 @@ class FilterRuleTesterTest {
         assertFalse(isValidRulePattern("", RuleMatchType.REGEX))
     }
 
+    @Test
+    fun regexLengthBoundaryIsEnforcedConsistently() {
+        val exact200 = "ab".repeat(100)
+        val over200 = "${exact200}c"
+        assertEquals(200, exact200.length)
+        assertEquals(201, over200.length)
+        assertTrue(isValidRulePattern(exact200, RuleMatchType.REGEX))
+        assertFalse(isValidRulePattern(over200, RuleMatchType.REGEX))
+
+        val results = evaluateFilterRules(
+            listOf(
+                rule(RuleMatchType.REGEX, exact200),
+                rule(RuleMatchType.REGEX, over200)
+            ),
+            over200
+        )
+
+        assertTrue(results[0].matched)
+        assertFalse(results[0].invalidPattern)
+        assertFalse(results[1].matched)
+        assertTrue(results[1].invalidPattern)
+    }
+
+    @Test
+    fun nestedQuantifierPatternsAreInvalidAndNeverMatch() {
+        val nestedPatterns = listOf("(a+)+", "(a*)+", "(ab+){2}")
+        val rules = nestedPatterns.map { rule(RuleMatchType.REGEX, it) } +
+            rule(RuleMatchType.REGEX, "a+")
+
+        val results = evaluateFilterRules(rules, "aaaaab")
+
+        nestedPatterns.forEach { pattern ->
+            assertFalse(isValidRulePattern(pattern, RuleMatchType.REGEX))
+        }
+        assertEquals(nestedPatterns.size + 1, results.size)
+        results.take(nestedPatterns.size).forEach { evaluation ->
+            assertFalse(evaluation.matched)
+            assertTrue(evaluation.invalidPattern)
+        }
+        assertTrue(results.last().matched)
+        assertFalse(results.last().invalidPattern)
+    }
+
     private fun rule(matchType: RuleMatchType, pattern: String): FilterRule = FilterRule(
         name = "Test rule",
         pattern = pattern,
