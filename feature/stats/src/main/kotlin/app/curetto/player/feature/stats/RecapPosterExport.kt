@@ -66,7 +66,9 @@ suspend fun saveRecapPosterToGallery(context: Context, bitmap: Bitmap) {
             }
             resolver.update(uri, completed, null, null)
         } catch (error: Throwable) {
-            runCatching { resolver.delete(uri, null, null) }
+            try {
+                resolver.delete(uri, null, null)
+            } catch (_: Throwable) { }
             if (error is IOException) throw error
             throw IOException(
                 localizedContext.getString(R.string.export_save_failed),
@@ -106,7 +108,11 @@ suspend fun shareRecapPoster(context: Context, bitmap: Bitmap) {
         directory.listFiles()
             ?.sortedByDescending { cached -> cached.lastModified() }
             ?.drop(KEPT_SHARED_POSTER_FILES)
-            ?.forEach { old -> runCatching { old.delete() } }
+            ?.forEach { old ->
+                try {
+                    old.delete()
+                } catch (_: Throwable) { }
+            }
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
     withContext(Dispatchers.Main) {
