@@ -921,4 +921,248 @@ class StatsCalculatorTest {
             report.topTracks.map { it.title }
         )
     }
+
+    @Test
+    fun `exact semantic key relinks old fingerprint plays into one current track`() {
+        val events = listOf(
+            buildEvent(
+                fingerprint = "fp-old",
+                uuid = "exact-old",
+                semanticKey = "song|artist|180",
+                startedAtMs = 1_000L
+            ),
+            buildEvent(
+                fingerprint = "fp-new",
+                uuid = "exact-new",
+                semanticKey = "song|artist|180",
+                startedAtMs = 2_000L
+            )
+        )
+        val tracks = listOf(
+            buildTrack(
+                fileId = 1L,
+                fingerprint = "fp-new",
+                semanticKey = "song|artist|180",
+                durationMs = 180_200L,
+                title = "Current Song"
+            )
+        )
+
+        val report = StatsCalculator.calculate(
+            period = StatsPeriod.AllTime,
+            events = events,
+            currentTracks = tracks,
+            generatedAtMs = 0L
+        )
+
+        assertEquals(1, report.distinctTracksPlayed)
+        assertEquals(1, report.topTracks.size)
+        val topTrack = report.topTracks.single()
+        assertEquals(2, topTrack.validPlayCount)
+        assertEquals("fp-new", topTrack.resolvedTrack?.trackFingerprint)
+        assertEquals("Current Song", topTrack.title)
+    }
+
+    @Test
+    fun `semantic base key relinks within duration tolerance but not beyond it`() {
+        val reencodedReport = StatsCalculator.calculate(
+            period = StatsPeriod.AllTime,
+            events = listOf(
+                buildEvent(
+                    fingerprint = "fp-old",
+                    uuid = "reencoded-old",
+                    semanticKey = "song|artist|180",
+                    startedAtMs = 1_000L
+                ),
+                buildEvent(
+                    fingerprint = "fp-new",
+                    uuid = "reencoded-new",
+                    semanticKey = "song|artist|181",
+                    startedAtMs = 2_000L
+                )
+            ),
+            currentTracks = listOf(
+                buildTrack(
+                    fileId = 1L,
+                    fingerprint = "fp-new",
+                    semanticKey = "song|artist|181",
+                    durationMs = 181_000L,
+                    title = "Re-encoded Song"
+                )
+            ),
+            generatedAtMs = 0L
+        )
+
+        assertEquals(1, reencodedReport.distinctTracksPlayed)
+        assertEquals(1, reencodedReport.topTracks.size)
+        val mergedTrack = reencodedReport.topTracks.single()
+        assertEquals(2, mergedTrack.validPlayCount)
+        assertEquals("fp-new", mergedTrack.resolvedTrack?.trackFingerprint)
+
+        val outOfToleranceReport = StatsCalculator.calculate(
+            period = StatsPeriod.AllTime,
+            events = listOf(
+                buildEvent(
+                    fingerprint = "fp-other-old",
+                    uuid = "other-old",
+                    semanticKey = "other|artist|180",
+                    startedAtMs = 1_000L
+                ),
+                buildEvent(
+                    fingerprint = "fp-other-new",
+                    uuid = "other-new",
+                    semanticKey = "other|artist|200",
+                    startedAtMs = 2_000L
+                )
+            ),
+            currentTracks = listOf(
+                buildTrack(
+                    fileId = 2L,
+                    fingerprint = "fp-other-new",
+                    semanticKey = "other|artist|200",
+                    durationMs = 200_000L,
+                    title = "Other Current"
+                )
+            ),
+            generatedAtMs = 0L
+        )
+
+        assertEquals(2, outOfToleranceReport.distinctTracksPlayed)
+        assertEquals(2, outOfToleranceReport.topTracks.size)
+        val tracksByFingerprint = outOfToleranceReport.topTracks.associateBy { it.trackFingerprint }
+        val unresolvedTrack = tracksByFingerprint.getValue("fp-other-old")
+        assertNull(unresolvedTrack.resolvedTrack)
+        assertEquals(1, unresolvedTrack.validPlayCount)
+        val currentTrack = tracksByFingerprint.getValue("fp-other-new")
+        assertEquals("fp-other-new", currentTrack.resolvedTrack?.trackFingerprint)
+    }
+
+    @Test
+    fun `exact semantic key duplicate candidates pick closest duration`() {
+        val events = listOf(
+            buildEvent(
+                fingerprint = "fp-missing",
+                uuid = "dup-event",
+                semanticKey = "dup|artist|180",
+                startedAtMs = 1_000L
+            )
+        )
+        val tracks = listOf(
+            buildTrack(
+                fileId = 1L,
+                fingerprint = "fp-dup-900",
+                semanticKey = "dup|artist|180",
+                durationMs = 180_900L,
+                title = "Farther Candidate"
+            ),
+            buildTrack(
+                fileId = 2L,
+                fingerprint = "fp-dup-100",
+                semanticKey = "dup|artist|180",
+                durationMs = 180_100L,
+                title = "Closer Candidate"
+            )
+        )
+
+        val report = StatsCalculator.calculate(
+            period = StatsPeriod.AllTime,
+            events = events,
+            currentTracks = tracks,
+            generatedAtMs = 0L
+        )
+
+        assertEquals(1, report.distinctTracksPlayed)
+        assertEquals(1, report.topTracks.size)
+        val topTrack = report.topTracks.single()
+        assertEquals("fp-dup-100", topTrack.resolvedTrack?.trackFingerprint)
+        assertEquals("Closer Candidate", topTrack.title)
+    }
+
+    @Test
+    fun `single track album exemption counts only visible library tracks`() {
+        val playedEvent = buildEvent(
+            fingerprint = "fp-visible",
+            uuid = "album-play",
+            semanticKey = "visible|artist|180",
+            albumKeySnapshot = "alb-x",
+            albumNameSnapshot = "Album X",
+            startedAtMs = 1_000L
+        )
+        val twoVisibleReport = StatsCalculator.calculate(
+            period = StatsPeriod.AllTime,
+            events = listOf(playedEvent),
+            currentTracks = listOf(
+                buildTrack(
+                    fileId = 1L,
+                    fingerprint = "fp-visible",
+                    semanticKey = "visible|artist|180",
+                    albumKey = "alb-x",
+                    albumName = "Album X"
+                ),
+                buildTrack(
+                    fileId = 2L,
+                    fingerprint = "fp-second-visible",
+                    semanticKey = "second|artist|180",
+                    albumKey = "alb-x",
+                    albumName = "Album X"
+                )
+            ),
+            generatedAtMs = 0L
+        )
+        assertTrue(twoVisibleReport.topAlbums.none { it.albumKey == "alb-x" })
+
+        val excludedCompanionReport = StatsCalculator.calculate(
+            period = StatsPeriod.AllTime,
+            events = listOf(playedEvent),
+            currentTracks = listOf(
+                buildTrack(
+                    fileId = 1L,
+                    fingerprint = "fp-visible",
+                    semanticKey = "visible|artist|180",
+                    albumKey = "alb-x",
+                    albumName = "Album X"
+                ),
+                buildTrack(
+                    fileId = 2L,
+                    fingerprint = "fp-excluded",
+                    semanticKey = "second|artist|180",
+                    albumKey = "alb-x",
+                    albumName = "Album X",
+                    isExcluded = true,
+                    isForceIncluded = false
+                )
+            ),
+            generatedAtMs = 0L
+        )
+        assertEquals(
+            listOf("alb-x"),
+            excludedCompanionReport.topAlbums.map { it.albumKey }
+        )
+        assertEquals(1, excludedCompanionReport.topAlbums.single().distinctTracksPlayed)
+
+        val forceIncludedCompanionReport = StatsCalculator.calculate(
+            period = StatsPeriod.AllTime,
+            events = listOf(playedEvent),
+            currentTracks = listOf(
+                buildTrack(
+                    fileId = 1L,
+                    fingerprint = "fp-visible",
+                    semanticKey = "visible|artist|180",
+                    albumKey = "alb-x",
+                    albumName = "Album X"
+                ),
+                buildTrack(
+                    fileId = 2L,
+                    fingerprint = "fp-force-included",
+                    semanticKey = "second|artist|180",
+                    albumKey = "alb-x",
+                    albumName = "Album X",
+                    isExcluded = true,
+                    isForceIncluded = true
+                )
+            ),
+            generatedAtMs = 0L
+        )
+        assertTrue(forceIncludedCompanionReport.topAlbums.none { it.albumKey == "alb-x" })
+    }
 }

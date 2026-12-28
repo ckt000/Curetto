@@ -5,11 +5,13 @@ import app.curetto.player.core.model.RankedAlbumStat
 import app.curetto.player.core.model.RankedArtistStat
 import app.curetto.player.core.model.RankedTrackStat
 import app.curetto.player.core.model.RecapReport
+import app.curetto.player.core.model.SemanticKeys
 import app.curetto.player.core.model.StatsPeriod
 import app.curetto.player.core.model.TrackSummary
 import app.curetto.player.core.model.UNKNOWN_ARTIST
 import java.time.ZoneId
 import java.util.Locale
+import kotlin.math.abs
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 
@@ -301,22 +303,49 @@ object StatsCalculator {
         .eachCount()
 
     private class TrackResolution(tracks: List<TrackSummary>) {
-        private val byFingerprint = HashMap<String, TrackSummary>()
-        private val bySemanticKey = HashMap<String, TrackSummary>()
+        private val byFingerprint: Map<String, TrackSummary>
+        private val bySemanticKey: Map<String, List<TrackSummary>>
+        private val bySemanticBase: Map<String, List<TrackSummary>>
 
         init {
+            val fingerprints = HashMap<String, TrackSummary>()
+            val semanticKeys = HashMap<String, MutableList<TrackSummary>>()
+            val semanticBases = HashMap<String, MutableList<TrackSummary>>()
             tracks.forEach { track ->
                 if (track.trackFingerprint.isNotEmpty()) {
-                    byFingerprint.putIfAbsent(track.trackFingerprint, track)
+                    fingerprints.putIfAbsent(track.trackFingerprint, track)
                 }
                 if (track.semanticKey.isNotEmpty()) {
-                    bySemanticKey.putIfAbsent(track.semanticKey, track)
+                    semanticKeys.getOrPut(track.semanticKey) { ArrayList() }.add(track)
+                    SemanticKeys.baseKey(track.semanticKey)?.let { base ->
+                        semanticBases.getOrPut(base) { ArrayList() }.add(track)
+                    }
                 }
             }
+            byFingerprint = fingerprints
+            bySemanticKey = semanticKeys
+            bySemanticBase = semanticBases
         }
 
-        fun resolve(event: PlayEventRecord): TrackSummary? =
-            byFingerprint[event.trackFingerprint] ?: bySemanticKey[event.semanticKey]
+        fun resolve(event: PlayEventRecord): TrackSummary? {
+            if (event.trackFingerprint.isNotEmpty()) {
+                byFingerprint[event.trackFingerprint]?.let { return it }
+            }
+            if (event.semanticKey.isEmpty()) return null
+            val expectedDurationMs = SemanticKeys.durationMs(event.semanticKey)
+            val exact = bySemanticKey[event.semanticKey]
+            if (!exact.isNullOrEmpty()) {
+                if (expectedDurationMs == null) return exact.first()
+                return exact.minByOrNull { abs(it.durationMs - expectedDurationMs) }
+            }
+            val base = SemanticKeys.baseKey(event.semanticKey) ?: return null
+            if (expectedDurationMs == null) return null
+            return bySemanticBase[base].orEmpty()
+                .filter {
+                    abs(it.durationMs - expectedDurationMs) <= SemanticKeys.DURATION_TOLERANCE_MS
+                }
+                .minByOrNull { abs(it.durationMs - expectedDurationMs) }
+        }
     }
 
     private class TrackAggregate(

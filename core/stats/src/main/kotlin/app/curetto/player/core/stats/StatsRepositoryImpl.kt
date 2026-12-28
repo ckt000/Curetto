@@ -20,7 +20,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 
-/** Coalesces the burst of table invalidations a track change produces into one recomputation. */
+/** Coalesces bursts of play-event table invalidations into one recomputation. */
 private const val PLAY_EVENT_DEBOUNCE_MS = 300L
 
 /**

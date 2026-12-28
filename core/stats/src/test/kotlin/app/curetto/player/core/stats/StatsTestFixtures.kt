@@ -14,7 +14,10 @@ internal fun buildTrack(
     albumArtists: List<String> = artists,
     hasArtwork: Boolean = false,
     isHiRes: Boolean = true,
-    contentUri: String = "content://media/audio/$fileId"
+    contentUri: String = "content://media/audio/$fileId",
+    durationMs: Long = 180_000L,
+    isExcluded: Boolean = false,
+    isForceIncluded: Boolean = false
 ): TrackSummary = TrackSummary(
     fileId = fileId,
     trackFingerprint = fingerprint,
@@ -32,7 +35,7 @@ internal fun buildTrack(
     year = null,
     trackNumber = null,
     discNumber = null,
-    durationMs = 180_000L,
+    durationMs = durationMs,
     format = "FLAC",
     sampleRate = 48_000,
     bitRate = 1_000_000,
@@ -40,8 +43,8 @@ internal fun buildTrack(
     hasArtwork = hasArtwork,
     isHiRes = isHiRes,
     dateAddedMs = 0L,
-    isExcluded = false,
-    isForceIncluded = false
+    isExcluded = isExcluded,
+    isForceIncluded = isForceIncluded
 )
 
 internal fun buildEvent(
