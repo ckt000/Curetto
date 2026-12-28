@@ -6,12 +6,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -33,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -61,19 +69,17 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/**
- * Combines the repository's artist tracks with tracks where the name only appears in
- * `albumArtists`, so opening an entry from the Album Artists chip shows the right songs.
- */
+/** Loads tracks for an artist or album-artist detail screen off the main thread. */
 @HiltViewModel(assistedFactory = ArtistDetailViewModel.Factory::class)
 class ArtistDetailViewModel @AssistedInject constructor(
     @Assisted val key: ArtistDetailKey,
@@ -81,19 +87,13 @@ class ArtistDetailViewModel @AssistedInject constructor(
     private val playerGateway: PlayerGateway
 ) : ViewModel() {
 
-    val tracks: StateFlow<List<TrackSummary>> = combine(
-        libraryRepository.observeArtistTracks(key.artistName),
-        libraryRepository.observeVisibleTracks("")
-    ) { byArtist, allTracks ->
-        val merged = LinkedHashMap<Long, TrackSummary>()
-        byArtist.forEach { merged[it.fileId] = it }
-        allTracks.forEach { track ->
-            if (track.albumArtists.any { it.equals(key.artistName, ignoreCase = true) }) {
-                merged[track.fileId] = track
-            }
-        }
-        merged.values.toList()
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val tracks: StateFlow<List<TrackSummary>> = libraryRepository
+        .observeArtistDetailTracks(
+            artistName = key.artistName,
+            albumArtistOnly = key.albumArtistOnly
+        )
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val playlists: StateFlow<List<PlaylistSummary>> = libraryRepository.observePlaylists()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -104,28 +104,48 @@ class ArtistDetailViewModel @AssistedInject constructor(
     fun playAt(index: Int) {
         val list = tracks.value
         if (index !in list.indices) return
-        viewModelScope.launch { playerGateway.playTracks(list, index) }
+        viewModelScope.launch {
+            runSuspendCatching { playerGateway.playTracks(list, index) }
+                .onFailure {
+                    _messages.tryEmit(UiText.StringResource(R.string.message_playback_failed))
+                }
+        }
     }
 
     fun playAll() {
         val list = tracks.value
         if (list.isEmpty()) return
-        viewModelScope.launch { playerGateway.playTracks(list, 0) }
+        viewModelScope.launch {
+            runSuspendCatching { playerGateway.playTracks(list, 0) }
+                .onFailure {
+                    _messages.tryEmit(UiText.StringResource(R.string.message_playback_failed))
+                }
+        }
     }
 
     fun playRandom() {
         val list = tracks.value
         if (list.isEmpty()) return
-        viewModelScope.launch { playerGateway.playRandom(list) }
+        viewModelScope.launch {
+            runSuspendCatching { playerGateway.playRandom(list) }
+                .onFailure {
+                    _messages.tryEmit(UiText.StringResource(R.string.message_playback_failed))
+                }
+        }
     }
 
     fun enqueueNext(track: TrackSummary) {
-        viewModelScope.launch { playerGateway.enqueueNext(track) }
+        viewModelScope.launch {
+            runSuspendCatching { playerGateway.enqueueNext(track) }
+                .onFailure {
+                    _messages.tryEmit(UiText.StringResource(R.string.message_playback_failed))
+                }
+        }
     }
 
     fun addToPlaylist(playlistId: Long, playlistName: String, track: TrackSummary) {
         viewModelScope.launch {
-            runCatching { libraryRepository.addTracksToPlaylist(playlistId, listOf(track)) }
+            runSuspendCatching { libraryRepository.addTracksToPlaylist(playlistId, listOf(track)) }
                 .onSuccess {
                     _messages.tryEmit(
                         UiText.StringResource(R.string.message_added_to_playlist, playlistName)
@@ -143,7 +163,7 @@ class ArtistDetailViewModel @AssistedInject constructor(
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            runCatching {
+            runSuspendCatching {
                 val playlistId = libraryRepository.createPlaylist(trimmed)
                 libraryRepository.addTracksToPlaylist(playlistId, listOf(track))
             }.onSuccess {
@@ -218,12 +238,21 @@ fun ArtistDetailScreen(
                 )
             }
         } else {
+            val layoutDirection = LocalLayoutDirection.current
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding),
-                contentPadding = PaddingValues(bottom = LocalMiniPlayerPadding.current + 16.dp)
+                    .windowInsetsPadding(
+                        WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                    ),
+                contentPadding = PaddingValues(
+                    start = innerPadding.calculateStartPadding(layoutDirection),
+                    top = innerPadding.calculateTopPadding(),
+                    end = innerPadding.calculateEndPadding(layoutDirection),
+                    bottom = innerPadding.calculateBottomPadding() +
+                        LocalMiniPlayerPadding.current + 16.dp
+                )
             ) {
                 item(key = "artist_header", contentType = "header") {
                     Column(
@@ -248,11 +277,18 @@ fun ArtistDetailScreen(
                             textAlign = TextAlign.Center
                         )
                         Text(
-                            text = pluralStringResource(
-                                R.plurals.artist_summary,
-                                tracks.size,
-                                tracks.size,
-                                header.albumCount
+                            text = stringResource(
+                                R.string.artist_summary_format,
+                                pluralStringResource(
+                                    R.plurals.track_count,
+                                    tracks.size,
+                                    tracks.size
+                                ),
+                                pluralStringResource(
+                                    R.plurals.album_count,
+                                    header.albumCount,
+                                    header.albumCount
+                                )
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

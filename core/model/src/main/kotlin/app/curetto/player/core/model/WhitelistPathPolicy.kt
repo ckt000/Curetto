@@ -13,6 +13,8 @@ object WhitelistPathPolicy {
     const val MAX_PATHS: Int = 100
 
     private const val PRIMARY_PREFIX = "primary:"
+    private const val HOME_VOLUME = "home"
+    private const val DOCUMENTS_PATH = "Documents/"
     private val MULTI_SLASH = Regex("/+")
 
     /**
@@ -50,14 +52,20 @@ object WhitelistPathPolicy {
     }
 
     /**
-     * Converts a SAF tree document ID such as `"primary:Music/sync"` or `"1234-5678:Music/sync"`
-     * to a normalized scanner relative path.
+     * Converts a SAF tree document ID such as `"primary:Music/sync"`, `"1234-5678:Music/sync"`, or
+     * `"home:Music/sync"` to a normalized scanner relative path.
      */
     fun relativePathFromTreeDocumentId(documentId: String?): String? {
         if (documentId.isNullOrBlank()) return null
         val separator = documentId.indexOf(':')
         if (separator < 0) return null
-        return normalize(documentId.substring(separator + 1))
+        val volume = documentId.substring(0, separator)
+        val suffix = documentId.substring(separator + 1)
+        return if (volume.equals(HOME_VOLUME, ignoreCase = true)) {
+            if (suffix.isBlank()) DOCUMENTS_PATH else normalize("$DOCUMENTS_PATH$suffix")
+        } else {
+            normalize(suffix)
+        }
     }
 
     /** Appends [addedPath] to [current] after normalization, skipping duplicates and overflow. */

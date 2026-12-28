@@ -6,11 +6,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +44,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -94,10 +102,19 @@ fun FilterAuditScreen(modifier: Modifier = Modifier, onBack: () -> Unit = {}) {
         },
         snackbarHost = { CurettoSnackbarHost(hostState = snackbarHostState) }
     ) { innerPadding ->
+        val layoutDirection = LocalLayoutDirection.current
+        val bottomPadding = innerPadding.calculateBottomPadding() + LocalMiniPlayerPadding.current
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(
+                    start = innerPadding.calculateStartPadding(layoutDirection),
+                    top = innerPadding.calculateTopPadding(),
+                    end = innerPadding.calculateEndPadding(layoutDirection)
+                )
+                .windowInsetsPadding(
+                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                )
         ) {
             OutlinedTextField(
                 state = searchState,
@@ -137,7 +154,12 @@ fun FilterAuditScreen(modifier: Modifier = Modifier, onBack: () -> Unit = {}) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .padding(24.dp),
+                        .padding(
+                            start = 24.dp,
+                            top = 24.dp,
+                            end = 24.dp,
+                            bottom = bottomPadding + 24.dp
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
@@ -179,7 +201,7 @@ fun FilterAuditScreen(modifier: Modifier = Modifier, onBack: () -> Unit = {}) {
                         start = 16.dp,
                         top = 16.dp,
                         end = 16.dp,
-                        bottom = LocalMiniPlayerPadding.current + 16.dp
+                        bottom = bottomPadding + 16.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {

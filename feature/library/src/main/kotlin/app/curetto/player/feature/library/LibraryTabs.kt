@@ -39,6 +39,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.curetto.player.core.designsystem.R as DesignR
 import app.curetto.player.core.model.AlbumSortField
@@ -102,9 +103,6 @@ internal fun EmptyTabMessage(text: String, modifier: Modifier = Modifier) {
         )
     }
 }
-
-/** Section label for a track sort key (A-Z, kana, kanji for unresolved kanji, or #). */
-internal fun sectionKeyFor(sortKey: String?): String = JapaneseSorting.sectionKey(sortKey)
 
 @StringRes
 internal fun trackSortLabelRes(field: TrackSortField): Int = when (field) {
@@ -256,9 +254,14 @@ internal fun Modifier.horizontalFadeEdge(
 ): Modifier = graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
     .drawWithContent {
         drawContent()
-        val leftFadeWidth = 12.dp.toPx()
-        val rightFadeWidth = 16.dp.toPx()
-        if (canScrollBackward()) {
+        val isRtl = layoutDirection == LayoutDirection.Rtl
+        val backwardFadeWidth = 12.dp.toPx()
+        val forwardFadeWidth = 16.dp.toPx()
+        val leftFadeWidth = if (isRtl) forwardFadeWidth else backwardFadeWidth
+        val rightFadeWidth = if (isRtl) backwardFadeWidth else forwardFadeWidth
+        val fadeLeft = if (isRtl) canScrollForward() else canScrollBackward()
+        val fadeRight = if (isRtl) canScrollBackward() else canScrollForward()
+        if (fadeLeft) {
             drawRect(
                 brush = Brush.horizontalGradient(
                     colors = listOf(Color.Transparent, Color.Black),
@@ -269,7 +272,7 @@ internal fun Modifier.horizontalFadeEdge(
                 blendMode = BlendMode.DstIn
             )
         }
-        if (canScrollForward()) {
+        if (fadeRight) {
             drawRect(
                 brush = Brush.horizontalGradient(
                     colors = listOf(Color.Black, Color.Transparent),

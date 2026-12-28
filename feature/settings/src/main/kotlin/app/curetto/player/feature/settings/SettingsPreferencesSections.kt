@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -22,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.curetto.player.core.designsystem.R as DesignR
@@ -46,6 +49,7 @@ import app.curetto.player.core.model.UserPreferences
 @Composable
 internal fun WhitelistSection(
     paths: List<String>,
+    preferencesRepaired: Boolean,
     onAddDirectory: () -> Unit,
     onRemovePath: (String) -> Unit,
     onReset: () -> Unit
@@ -64,6 +68,22 @@ internal fun WhitelistSection(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (preferencesRepaired) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_whitelist_repaired_banner")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.whitelist_repaired_warning),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
                 if (paths.isEmpty()) {
                     Text(
                         text = stringResource(R.string.whitelist_empty),
@@ -121,12 +141,20 @@ internal fun WhitelistSection(
                     }
                     OutlinedButton(
                         onClick = onReset,
-                        enabled = paths != listOf(DEFAULT_WHITELIST_PATH),
+                        enabled = paths != listOf(DEFAULT_WHITELIST_PATH) || preferencesRepaired,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("settings_reset_whitelist_button")
                     ) {
-                        Text(text = stringResource(R.string.whitelist_reset_button))
+                        Text(
+                            text = if (preferencesRepaired &&
+                                paths == listOf(DEFAULT_WHITELIST_PATH)
+                            ) {
+                                stringResource(R.string.whitelist_confirm_default_button)
+                            } else {
+                                stringResource(R.string.whitelist_reset_button)
+                            }
+                        )
                     }
                 }
                 Text(
@@ -146,6 +174,8 @@ internal fun WhitelistSection(
 internal fun LibraryToolsSection(
     pinyinFallbackForHan: Boolean,
     onPinyinFallbackForHanChange: (Boolean) -> Unit,
+    hasImagesPermission: Boolean,
+    onRequestImagesPermission: () -> Unit,
     addons: List<InstalledAddon>,
     onOpenFilterAudit: () -> Unit,
     onOpenAddons: () -> Unit
@@ -167,6 +197,38 @@ internal fun LibraryToolsSection(
                     onClick = onOpenFilterAudit,
                     modifier = Modifier.testTag("settings_filter_audit_row")
                 )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.cover_art_permission_title),
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = if (hasImagesPermission) {
+                                stringResource(R.string.cover_art_permission_granted)
+                            } else {
+                                stringResource(R.string.cover_art_permission_missing)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (!hasImagesPermission) {
+                        OutlinedButton(
+                            onClick = onRequestImagesPermission,
+                            modifier = Modifier.testTag("settings_cover_art_permission_button")
+                        ) {
+                            Text(text = stringResource(R.string.cover_art_permission_button))
+                        }
+                    }
+                }
                 if (addons.isNotEmpty()) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SettingsNavigationRow(
@@ -180,6 +242,11 @@ internal fun LibraryToolsSection(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .toggleable(
+                            value = pinyinFallbackForHan,
+                            role = Role.Switch,
+                            onValueChange = onPinyinFallbackForHanChange
+                        )
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -196,7 +263,7 @@ internal fun LibraryToolsSection(
                     }
                     Switch(
                         checked = pinyinFallbackForHan,
-                        onCheckedChange = onPinyinFallbackForHanChange,
+                        onCheckedChange = null,
                         modifier = Modifier.testTag("settings_pinyin_fallback_switch")
                     )
                 }
@@ -287,7 +354,16 @@ internal fun PlaybackPreferencesSection(
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = preferences.audioOffloading,
+                            role = Role.Switch,
+                            onValueChange = onAudioOffloadingChange
+                        ),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = stringResource(R.string.audio_offload_title),
@@ -305,7 +381,7 @@ internal fun PlaybackPreferencesSection(
                     }
                     Switch(
                         checked = preferences.audioOffloading,
-                        onCheckedChange = onAudioOffloadingChange,
+                        onCheckedChange = null,
                         modifier = Modifier.testTag("settings_audio_offload_switch")
                     )
                 }
@@ -533,6 +609,14 @@ internal fun ImportResultDialog(result: ImportResult, onDismiss: () -> Unit) {
                     label = stringResource(R.string.import_result_relinked_tracks),
                     count = result.relinkedTracksCount
                 )
+                if (!result.preferencesApplied) {
+                    Text(
+                        text = stringResource(R.string.import_result_preferences_skipped),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
             }
         },
         confirmButton = {

@@ -1,13 +1,21 @@
 package app.curetto.player.feature.stats
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -35,6 +44,7 @@ import app.curetto.player.core.designsystem.text.UiText
 import app.curetto.player.core.designsystem.text.resolve
 import app.curetto.player.core.designsystem.theme.LocalMiniPlayerPadding
 import app.curetto.player.core.model.RecapReport
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -60,33 +70,33 @@ fun StatsScreen(modifier: Modifier = Modifier) {
         if (exportInProgress) return
         exportInProgress = true
         scope.launch {
-            val result = runCatching {
-                val bitmap = posterLayer.toImageBitmap().asAndroidBitmap()
+            var bitmap: Bitmap? = null
+            val message: UiText = try {
+                val exported = posterLayer.toImageBitmap().asAndroidBitmap()
+                bitmap = exported
                 if (share) {
-                    shareRecapPoster(context, bitmap)
+                    shareRecapPoster(context, exported)
+                    UiText.StringResource(R.string.poster_share_ready)
                 } else {
-                    saveRecapPosterToGallery(context, bitmap)
+                    saveRecapPosterToGallery(context, exported)
+                    UiText.StringResource(R.string.poster_saved)
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val reason = error.message
+                    ?: UiText.StringResource(R.string.unknown_error)
+                if (share) {
+                    UiText.StringResource(R.string.share_failed, reason)
+                } else {
+                    UiText.StringResource(R.string.save_failed, reason)
+                }
+            } finally {
+                if (bitmap != null && !bitmap.isRecycled) {
+                    bitmap.recycle()
+                }
+                exportInProgress = false
             }
-            exportInProgress = false
-            val message = result.fold(
-                onSuccess = {
-                    if (share) {
-                        UiText.StringResource(R.string.poster_share_ready)
-                    } else {
-                        UiText.StringResource(R.string.poster_saved)
-                    }
-                },
-                onFailure = { error ->
-                    val reason = error.message
-                        ?: UiText.StringResource(R.string.unknown_error)
-                    if (share) {
-                        UiText.StringResource(R.string.share_failed, reason)
-                    } else {
-                        UiText.StringResource(R.string.save_failed, reason)
-                    }
-                }
-            )
             snackbarHostState.showSnackbar(message.resolve(context))
         }
     }
@@ -111,17 +121,26 @@ fun StatsScreen(modifier: Modifier = Modifier) {
         modifier = modifier,
         snackbarHost = { CurettoSnackbarHost(hostState = snackbarHostState) }
     ) { innerPadding ->
+        val layoutDirection = LocalLayoutDirection.current
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .windowInsetsPadding(
+                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                ),
             contentAlignment = Alignment.TopCenter
         ) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 720.dp),
-                contentPadding = PaddingValues(bottom = LocalMiniPlayerPadding.current + 16.dp),
+                contentPadding = PaddingValues(
+                    start = innerPadding.calculateStartPadding(layoutDirection),
+                    top = innerPadding.calculateTopPadding(),
+                    end = innerPadding.calculateEndPadding(layoutDirection),
+                    bottom = innerPadding.calculateBottomPadding() +
+                        LocalMiniPlayerPadding.current + 16.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 item(key = "header") {
@@ -182,7 +201,7 @@ fun StatsScreen(modifier: Modifier = Modifier) {
                         item(key = "poster") {
                             PosterSection(
                                 report = currentReport,
-                                periodLabel = periodLabel(selectedPeriod),
+                                periodLabel = periodLabel(currentReport.period),
                                 layer = posterLayer,
                                 exporting = exportInProgress,
                                 onSave = { startPosterExport(share = false) },

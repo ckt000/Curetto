@@ -1,6 +1,5 @@
 package app.curetto.player.feature.settings
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -31,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -43,6 +44,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,6 +56,9 @@ import app.curetto.player.core.model.RuleMatchType
 import app.curetto.player.core.model.RulePatternError
 import app.curetto.player.core.model.RuleTargetField
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -136,16 +141,18 @@ internal fun FilterRulesSection(
                     )
                 } else {
                     rules.forEachIndexed { index, rule ->
-                        if (index > 0) {
-                            HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant
+                        key(rule.id) {
+                            if (index > 0) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant
+                                )
+                            }
+                            RuleRow(
+                                rule = rule,
+                                onToggle = onToggle,
+                                onDelete = onDelete
                             )
                         }
-                        RuleRow(
-                            rule = rule,
-                            onToggle = onToggle,
-                            onDelete = onDelete
-                        )
                     }
                 }
             }
@@ -155,10 +162,14 @@ internal fun FilterRulesSection(
 
 @Composable
 private fun RuleTesterResults(rules: List<FilterRule>, testText: String) {
-    // Evaluation is bounded but still off the main thread so a keystroke never blocks a frame.
+    // Debounce and evaluate off the main thread so rapid typing never saturates workers.
     var evaluations by remember { mutableStateOf<List<RuleTestEvaluation>>(emptyList()) }
     LaunchedEffect(rules, testText) {
-        evaluations = withContext(Dispatchers.Default) { evaluateFilterRules(rules, testText) }
+        delay(RULE_TESTER_DEBOUNCE_MS)
+        evaluations = withContext(Dispatchers.Default) {
+            val context = currentCoroutineContext()
+            evaluateFilterRules(rules, testText) { context.ensureActive() }
+        }
     }
     if (rules.isEmpty()) {
         Text(
@@ -472,7 +483,11 @@ private fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .selectable(
+                selected = selected,
+                role = Role.RadioButton,
+                onClick = onClick
+            )
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -484,3 +499,5 @@ private fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
         )
     }
 }
+
+private const val RULE_TESTER_DEBOUNCE_MS = 150L

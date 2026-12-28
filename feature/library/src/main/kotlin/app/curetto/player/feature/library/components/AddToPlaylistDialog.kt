@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -28,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.curetto.player.core.designsystem.R as DesignR
@@ -53,6 +56,20 @@ internal fun AddToPlaylistDialog(
         title = { Text(stringResource(R.string.add_to_playlist)) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                if (creating) {
+                    OutlinedTextField(
+                        state = newNameState,
+                        label = { Text(stringResource(R.string.playlist_name_label)) },
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        onKeyboardAction = KeyboardActionHandler {
+                            if (newName.isNotBlank()) onCreatePlaylist(newName.trim())
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                    )
+                }
                 if (playlists.isEmpty() && !creating) {
                     Text(
                         text = stringResource(R.string.dialog_no_playlists),
@@ -92,16 +109,6 @@ internal fun AddToPlaylistDialog(
                             )
                         }
                     }
-                }
-                if (creating) {
-                    OutlinedTextField(
-                        state = newNameState,
-                        label = { Text(stringResource(R.string.playlist_name_label)) },
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp)
-                    )
                 }
             }
         },
@@ -145,6 +152,10 @@ internal fun CreatePlaylistDialog(onDismiss: () -> Unit, onCreate: (String) -> U
                 state = nameState,
                 label = { Text(stringResource(R.string.playlist_name_label)) },
                 lineLimits = TextFieldLineLimits.SingleLine,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                onKeyboardAction = KeyboardActionHandler {
+                    if (name.isNotBlank()) onCreate(name.trim())
+                },
                 modifier = Modifier.fillMaxWidth()
             )
         },

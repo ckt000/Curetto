@@ -502,8 +502,13 @@ private fun CurettoShell(
                                     onOpenAlbum = {
                                         libraryBackStack.openDetail(AlbumDetailKey(it))
                                     },
-                                    onOpenArtist = {
-                                        libraryBackStack.openDetail(ArtistDetailKey(it))
+                                    onOpenArtist = { artistName, albumArtistOnly ->
+                                        libraryBackStack.openDetail(
+                                            ArtistDetailKey(
+                                                artistName = artistName,
+                                                albumArtistOnly = albumArtistOnly
+                                            )
+                                        )
                                     },
                                     onOpenFolder = {
                                         libraryBackStack.openDetail(FolderDetailKey(it))

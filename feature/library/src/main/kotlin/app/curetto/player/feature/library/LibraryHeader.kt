@@ -91,6 +91,10 @@ internal class CollapsibleHeaderState(
 
     fun updateMeasuredHeight(measuredHeightPx: Float) {
         heightPx = measuredHeightPx
+        val clamped = offsetPx.coerceIn(-measuredHeightPx, 0f)
+        if (clamped != offsetPx) {
+            offsetPx = clamped
+        }
     }
 
     fun expand(animate: Boolean = true) {
@@ -103,11 +107,15 @@ internal class CollapsibleHeaderState(
     }
 
     private suspend fun animateTo(target: Float) {
-        Animatable(offsetPx).animateTo(
-            targetValue = target,
+        val maxHeight = heightPx
+        val start = if (maxHeight > 0f) offsetPx.coerceIn(-maxHeight, 0f) else 0f
+        val clampedTarget = if (maxHeight > 0f) target.coerceIn(-maxHeight, 0f) else 0f
+        offsetPx = start
+        Animatable(start).animateTo(
+            targetValue = clampedTarget,
             animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
         ) {
-            offsetPx = value
+            offsetPx = if (heightPx > 0f) value.coerceIn(-heightPx, 0f) else 0f
         }
     }
 
@@ -121,21 +129,26 @@ internal class CollapsibleHeaderState(
                 snapJob?.cancel()
             }
 
+            val current = offsetPx.coerceIn(-maxHeight, 0f)
+            if (current != offsetPx) {
+                offsetPx = current
+            }
+
             return if (delta < 0f) {
-                if (!isCollapseEnabled() || (!canCollapse() && offsetPx >= 0f)) {
+                if (!isCollapseEnabled() || (!canCollapse() && current >= 0f)) {
                     Offset.Zero
                 } else {
-                    val newOffset = (offsetPx + delta).coerceIn(-maxHeight, 0f)
-                    val consumed = newOffset - offsetPx
+                    val newOffset = (current + delta).coerceIn(-maxHeight, 0f)
+                    val consumed = newOffset - current
                     offsetPx = newOffset
                     Offset(0f, consumed)
                 }
             } else {
-                if (offsetPx >= 0f) {
+                if (current >= 0f) {
                     Offset.Zero
                 } else {
-                    val newOffset = (offsetPx + delta).coerceIn(-maxHeight, 0f)
-                    val consumed = newOffset - offsetPx
+                    val newOffset = (current + delta).coerceIn(-maxHeight, 0f)
+                    val consumed = newOffset - current
                     offsetPx = newOffset
                     Offset(0f, consumed)
                 }
@@ -145,7 +158,10 @@ internal class CollapsibleHeaderState(
         override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
             val maxHeight = heightPx
             if (maxHeight <= 0f) return Velocity.Zero
-            val current = offsetPx
+            val current = offsetPx.coerceIn(-maxHeight, 0f)
+            if (current != offsetPx) {
+                offsetPx = current
+            }
             if (current == 0f || current == -maxHeight) return Velocity.Zero
 
             val target = when {

@@ -7,7 +7,7 @@ import kotlinx.serialization.Serializable
 data class AlbumDetailKey(val albumKey: String) : NavKey
 
 @Serializable
-data class ArtistDetailKey(val artistName: String) : NavKey
+data class ArtistDetailKey(val artistName: String, val albumArtistOnly: Boolean = false) : NavKey
 
 @Serializable
 data class FolderDetailKey(val relativePath: String) : NavKey

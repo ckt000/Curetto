@@ -17,6 +17,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -24,7 +25,7 @@ private const val SHARED_POSTER_DIR = "shared_posters"
 private const val KEPT_SHARED_POSTER_FILES = 3
 
 private val POSTER_TIMESTAMP_FORMAT: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT)
+    DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS", Locale.ROOT)
 
 /**
  * Compresses [bitmap] as a PNG into `Pictures/Curetto` through MediaStore. No storage permission
@@ -69,7 +70,9 @@ suspend fun saveRecapPosterToGallery(context: Context, bitmap: Bitmap) {
             try {
                 resolver.delete(uri, null, null)
             } catch (_: Throwable) { }
-            if (error is IOException) throw error
+            if (error is CancellationException || error is Error || error is IOException) {
+                throw error
+            }
             throw IOException(
                 localizedContext.getString(R.string.export_save_failed),
                 error
@@ -101,7 +104,7 @@ suspend fun shareRecapPoster(context: Context, bitmap: Bitmap) {
                     )
                 }
             }
-        } catch (error: IOException) {
+        } catch (error: Throwable) {
             file.delete()
             throw error
         }

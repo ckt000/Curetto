@@ -48,6 +48,9 @@ class PreferencesRepositoryImpl @Inject constructor(
         }
         .map(::toUserPreferences)
 
+    override fun observePreferencesRepaired(): Flow<Boolean> = dataStore.data
+        .map { preferences -> preferences[USER_PREFERENCES_REPAIRED] == true }
+
     override suspend fun readPreferences(): UserPreferences =
         toUserPreferences(dataStore.data.first())
 

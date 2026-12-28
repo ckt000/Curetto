@@ -26,15 +26,18 @@
         <item quantity="one">%1$d song</item>
         <item quantity="other">%1$d songs</item>
     </plurals>
-    <plurals name="artist_summary">
-        <item quantity="one">%1$d song · %2$d albums</item>
-        <item quantity="other">%1$d songs · %2$d albums</item>
+    <plurals name="album_count">
+        <item quantity="one">%1$d album</item>
+        <item quantity="other">%1$d albums</item>
     </plurals>
+    <string name="artist_summary_format">%1$s · %2$s</string>
     <string name="play_all">Play all</string>
     <string name="play_random">Shuffle play</string>
     <string name="songs_play_smart">Smart pick</string>
     <string name="songs_empty">No songs yet</string>
     <string name="songs_no_match">No matching songs</string>
+    <string name="songs_load_failed">Could not load songs</string>
+    <string name="songs_retry">Retry</string>
     <string name="albums_empty">No albums yet</string>
     <string name="artists_empty">No artists yet</string>
     <string name="folders_empty">No folders yet</string>

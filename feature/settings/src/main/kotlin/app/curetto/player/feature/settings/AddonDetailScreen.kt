@@ -1,14 +1,22 @@
 package app.curetto.player.feature.settings
 
+import android.os.SystemClock
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
@@ -27,12 +35,15 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -74,11 +85,10 @@ fun AddonDetailScreen(
     val isActionInFlight by viewModel.isActionInFlight.collectAsStateWithLifecycle()
     val currentContext by rememberUpdatedState(LocalContext.current)
     val currentResources by rememberUpdatedState(LocalResources.current)
-    val currentPermissionActivity by rememberUpdatedState(
-        addon?.descriptor?.permissionActivityClassName
-    )
+    val currentAddonState by rememberUpdatedState(addon)
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    var lastEffectElapsedMs by remember { mutableLongStateOf(0L) }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.onResume()
@@ -92,23 +102,34 @@ fun AddonDetailScreen(
             // so effects such as a service start must not queue behind it.
             launch {
                 when (event) {
-                    is AddonDetailEvent.Effect -> executeAddonEffect(
-                        effect = event.effect,
-                        context = currentContext,
-                        resources = currentResources,
-                        packageName = packageName,
-                        allowedPermissionActivityClassName = currentPermissionActivity,
-                        snackbarHostState = snackbarHostState,
-                        onStartService = viewModel::startService
-                    )
+                    is AddonDetailEvent.Effect -> {
+                        val verifiedAddon = currentAddonState ?: return@launch
+                        executeAddonEffect(
+                            effect = event.effect,
+                            context = currentContext,
+                            resources = currentResources,
+                            packageName = verifiedAddon.packageName,
+                            allowedPermissionActivityClassName = verifiedAddon.descriptor
+                                .permissionActivityClassName,
+                            allowedServiceClassName = verifiedAddon.descriptor.serviceClassName,
+                            snackbarHostState = snackbarHostState,
+                            onStartService = viewModel::startService,
+                            onPermissionActivityLaunched = viewModel::onPermissionActivityLaunched
+                        )
+                    }
                     is AddonDetailEvent.Message -> {
+                        val detail = event.detail?.takeIf { it.isNotBlank() }
                         val text = when {
-                            event.detail != null ->
-                                currentResources.getString(event.messageRes, event.detail)
                             event.messageRes == R.string.addon_action_failed ->
                                 currentResources.getString(
                                     event.messageRes,
-                                    currentResources.getString(R.string.unknown_error)
+                                    detail ?: currentResources.getString(R.string.unknown_error)
+                                )
+                            detail != null ->
+                                currentResources.getString(
+                                    R.string.addon_start_failed_with_detail,
+                                    currentResources.getString(event.messageRes),
+                                    detail
                                 )
                             else -> currentResources.getString(event.messageRes)
                         }
@@ -122,27 +143,37 @@ fun AddonDetailScreen(
     }
 
     val onEffect: (AddonEffect) -> Unit = { effect ->
-        scope.launch {
-            executeAddonEffect(
-                effect = effect,
-                context = currentContext,
-                resources = currentResources,
-                packageName = packageName,
-                allowedPermissionActivityClassName = currentPermissionActivity,
-                snackbarHostState = snackbarHostState,
-                onStartService = viewModel::startService
-            )
+        val now = SystemClock.elapsedRealtime()
+        val verifiedAddon = currentAddonState
+        if (verifiedAddon != null && now - lastEffectElapsedMs >= EFFECT_DEBOUNCE_MS) {
+            lastEffectElapsedMs = now
+            scope.launch {
+                executeAddonEffect(
+                    effect = effect,
+                    context = currentContext,
+                    resources = currentResources,
+                    packageName = verifiedAddon.packageName,
+                    allowedPermissionActivityClassName = verifiedAddon.descriptor
+                        .permissionActivityClassName,
+                    allowedServiceClassName = verifiedAddon.descriptor.serviceClassName,
+                    snackbarHostState = snackbarHostState,
+                    onStartService = viewModel::startService,
+                    onPermissionActivityLaunched = viewModel::onPermissionActivityLaunched
+                )
+            }
         }
     }
     val onAction: (String, String?) -> Unit = { actionId, input ->
         viewModel.performAction(actionId, input)
     }
     val onCopy: (app.curetto.addon.api.CopyableField) -> Unit = { field ->
-        copyToClipboard(currentContext, field.label, field.value, field.sensitive)
-        scope.launch {
-            snackbarHostState.showSnackbar(
-                currentResources.getString(R.string.addon_copied, field.copyLabel)
-            )
+        val copied = copyToClipboard(currentContext, field.label, field.value, field.sensitive)
+        if (copied) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    currentResources.getString(R.string.addon_copied, field.label)
+                )
+            }
         }
     }
 
@@ -170,10 +201,14 @@ fun AddonDetailScreen(
         },
         snackbarHost = { AddonSnackbarHost(hostState = snackbarHostState) }
     ) { innerPadding ->
+        val layoutDirection = LocalLayoutDirection.current
+        val bottomPadding = innerPadding.calculateBottomPadding() + LocalMiniPlayerPadding.current
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .windowInsetsPadding(
+                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                ),
             contentAlignment = Alignment.TopCenter
         ) {
             val currentAddon = addon
@@ -181,7 +216,12 @@ fun AddonDetailScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(24.dp),
+                        .padding(
+                            start = innerPadding.calculateStartPadding(layoutDirection) + 24.dp,
+                            top = innerPadding.calculateTopPadding() + 24.dp,
+                            end = innerPadding.calculateEndPadding(layoutDirection) + 24.dp,
+                            bottom = bottomPadding + 24.dp
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -205,10 +245,10 @@ fun AddonDetailScreen(
                         .fillMaxWidth()
                         .widthIn(max = 720.dp),
                     contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 8.dp,
-                        bottom = LocalMiniPlayerPadding.current + 16.dp
+                        start = innerPadding.calculateStartPadding(layoutDirection) + 16.dp,
+                        end = innerPadding.calculateEndPadding(layoutDirection) + 16.dp,
+                        top = innerPadding.calculateTopPadding() + 8.dp,
+                        bottom = bottomPadding + 16.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -394,3 +434,5 @@ private fun ForceStoppedWarning(
 
 private fun packageAndVersion(packageName: String, version: String): String =
     if (version.isBlank()) packageName else "$packageName · $version"
+
+private const val EFFECT_DEBOUNCE_MS = 600L

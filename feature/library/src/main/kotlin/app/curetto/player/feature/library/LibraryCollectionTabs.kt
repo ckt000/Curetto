@@ -64,6 +64,7 @@ import app.curetto.player.core.model.PlaylistSummary
 import app.curetto.player.core.model.TrackSummary
 import app.curetto.player.feature.library.components.TrackRow
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 @Composable
@@ -73,10 +74,11 @@ internal fun AlbumsTab(
     gridMinSize: Dp,
     gridDensity: GridDensity,
     onOpenAlbum: (String) -> Unit,
-    onScrollableChange: (Boolean) -> Unit
+    onScrollableChange: (Boolean) -> Unit,
+    bottomPadding: Dp = LocalMiniPlayerPadding.current + 16.dp
 ) {
     val gridState = rememberLazyGridState()
-    val gridMetrics = gridDensity.gridMetrics(LocalMiniPlayerPadding.current + 16.dp)
+    val gridMetrics = gridDensity.gridMetrics(bottomPadding)
     val canScroll by remember(gridState) {
         derivedStateOf { gridState.canScrollForward || gridState.canScrollBackward }
     }
@@ -193,10 +195,11 @@ internal fun ArtistsTab(
     gridMinSize: Dp,
     gridDensity: GridDensity,
     onOpenArtist: (String) -> Unit,
-    onScrollableChange: (Boolean) -> Unit
+    onScrollableChange: (Boolean) -> Unit,
+    bottomPadding: Dp = LocalMiniPlayerPadding.current + 16.dp
 ) {
     val gridState = rememberLazyGridState()
-    val gridMetrics = gridDensity.gridMetrics(LocalMiniPlayerPadding.current + 16.dp)
+    val gridMetrics = gridDensity.gridMetrics(bottomPadding)
     val canScroll by remember(gridState) {
         derivedStateOf { gridState.canScrollForward || gridState.canScrollBackward }
     }
@@ -265,11 +268,18 @@ private fun ArtistCard(artist: ArtistSummary, contentPadding: PaddingValues, onC
                     .fixedLineHeightSlot(titleStyle)
             )
             Text(
-                text = pluralStringResource(
-                    R.plurals.artist_summary,
-                    artist.trackCount,
-                    artist.trackCount,
-                    artist.albumCount
+                text = stringResource(
+                    R.string.artist_summary_format,
+                    pluralStringResource(
+                        R.plurals.track_count,
+                        artist.trackCount,
+                        artist.trackCount
+                    ),
+                    pluralStringResource(
+                        R.plurals.album_count,
+                        artist.albumCount,
+                        artist.albumCount
+                    )
                 ),
                 style = summaryStyle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -286,7 +296,8 @@ internal fun FoldersTab(
     folders: List<FolderSummary>,
     query: String,
     onOpenFolder: (String) -> Unit,
-    onScrollableChange: (Boolean) -> Unit
+    onScrollableChange: (Boolean) -> Unit,
+    bottomPadding: Dp = LocalMiniPlayerPadding.current + 16.dp
 ) {
     val listState = rememberLazyListState()
     val canScroll by remember(listState) {
@@ -308,7 +319,7 @@ internal fun FoldersTab(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = LocalMiniPlayerPadding.current + 16.dp)
+        contentPadding = PaddingValues(bottom = bottomPadding)
     ) {
         listItems(items = folders, key = { it.relativePath }) { folder ->
             Row(
@@ -364,10 +375,11 @@ internal fun PlaylistsTab(
     gridMinSize: Dp,
     gridDensity: GridDensity,
     onOpenPlaylist: (Long) -> Unit,
-    onScrollableChange: (Boolean) -> Unit
+    onScrollableChange: (Boolean) -> Unit,
+    bottomPadding: Dp = LocalMiniPlayerPadding.current + 16.dp
 ) {
     val gridState = rememberLazyGridState()
-    val gridMetrics = gridDensity.gridMetrics(LocalMiniPlayerPadding.current + 16.dp)
+    val gridMetrics = gridDensity.gridMetrics(bottomPadding)
     val canScroll by remember(gridState) {
         derivedStateOf { gridState.canScrollForward || gridState.canScrollBackward }
     }
@@ -471,12 +483,14 @@ internal fun GenresTab(
     onLoadGenreTracks: suspend (String) -> List<TrackSummary>,
     onLoadGenreTracksFailed: () -> Unit,
     onPlayTracks: (List<TrackSummary>, Int) -> Unit,
-    onScrollableChange: (Boolean) -> Unit
+    onScrollableChange: (Boolean) -> Unit,
+    bottomPadding: Dp = LocalMiniPlayerPadding.current + 16.dp
 ) {
     var pendingGenre by remember { mutableStateOf<GenreSummary?>(null) }
     var sheetGenre by remember { mutableStateOf<GenreSummary?>(null) }
     var sheetTracks by remember { mutableStateOf<List<TrackSummary>?>(null) }
     var sheetGeneration by remember { mutableIntStateOf(0) }
+    var hideJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -489,9 +503,18 @@ internal fun GenresTab(
     LaunchedEffect(canScroll) {
         onScrollableChange(canScroll)
     }
+    LaunchedEffect(genres.isEmpty(), query.isBlank()) {
+        if (genres.isEmpty() && query.isBlank()) {
+            hideJob?.cancel()
+            pendingGenre = null
+            sheetGenre = null
+            sheetTracks = null
+        }
+    }
     val pending = pendingGenre
     LaunchedEffect(pending) {
         if (pending != null) {
+            hideJob?.cancel()
             sheetGeneration += 1
             try {
                 val loaded = onLoadGenreTracks(pending.name)
@@ -510,12 +533,22 @@ internal fun GenresTab(
             }
         }
     }
+    LaunchedEffect(sheetGenre, sheetGeneration) {
+        if (sheetGenre != null) {
+            sheetState.show()
+        }
+    }
     val hideSheet: () -> Unit = {
         val generation = sheetGeneration
-        scope.launch { sheetState.hide() }.invokeOnCompletion {
-            if (sheetGeneration == generation) {
-                sheetGenre = null
-                sheetTracks = null
+        hideJob?.cancel()
+        hideJob = scope.launch {
+            try {
+                sheetState.hide()
+            } finally {
+                if (sheetGeneration == generation) {
+                    sheetGenre = null
+                    sheetTracks = null
+                }
             }
         }
     }
@@ -527,44 +560,44 @@ internal fun GenresTab(
                 stringResource(R.string.genres_empty)
             }
         )
-        return
-    }
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = LocalMiniPlayerPadding.current + 16.dp)
-    ) {
-        listItems(items = genres, key = { it.name }) { genre ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { pendingGenre = genre }
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    painter = painterResource(DesignR.drawable.ic_music_note),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Text(
-                    text = genre.name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+    } else {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = bottomPadding)
+        ) {
+            listItems(items = genres, key = { it.name }) { genre ->
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 12.dp)
-                )
-                Text(
-                    text = pluralStringResource(
-                        R.plurals.track_count,
-                        genre.trackCount,
-                        genre.trackCount
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                        .fillMaxWidth()
+                        .clickable { pendingGenre = genre }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        painter = painterResource(DesignR.drawable.ic_music_note),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = genre.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 12.dp)
+                    )
+                    Text(
+                        text = pluralStringResource(
+                            R.plurals.track_count,
+                            genre.trackCount,
+                            genre.trackCount
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }

@@ -3,6 +3,7 @@ package app.curetto.player.feature.stats
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,6 +50,7 @@ import app.curetto.player.core.model.RankedTrackStat
 import app.curetto.player.core.model.RecapReport
 
 private const val POSTER_ASPECT_RATIO = 9f / 21f
+private val POSTER_CANONICAL_WIDTH = 300.dp
 private const val POSTER_TOP_LIST_LIMIT = 10
 private const val POSTER_ALBUM_COLUMNS = 5
 
@@ -88,7 +90,8 @@ fun RecapPoster(
     val seedArtwork = remember(albums, tracks) { posterSeedArtwork(albums, tracks) }
     val colorScheme = rememberArtworkColorScheme(
         artwork = seedArtwork,
-        colorMode = ArtworkColorMode.VIBRANT_FIRST
+        colorMode = ArtworkColorMode.VIBRANT_FIRST,
+        animate = false
     )
     val background = remember(colorScheme.primary, colorScheme.tertiary) {
         Brush.verticalGradient(
@@ -111,62 +114,64 @@ fun RecapPoster(
     }
     val density = LocalDensity.current
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
-            .widthIn(max = 300.dp)
+            .widthIn(max = POSTER_CANONICAL_WIDTH)
             .fillMaxWidth()
             .aspectRatio(POSTER_ASPECT_RATIO)
             .clip(RoundedCornerShape(24.dp))
             .background(background)
     ) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .offset(x = 56.dp, y = (-48).dp)
-                .size(200.dp)
-                .background(topGlow)
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .offset(x = (-56).dp, y = 48.dp)
-                .size(220.dp)
-                .background(bottomGlow)
-        )
-        CompositionLocalProvider(
-            LocalDensity provides Density(density = density.density, fontScale = 1f)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
-            ) {
-                PosterHeader(periodLabel = periodLabel)
-                Spacer(modifier = Modifier.height(11.dp))
-                PosterHero(report = report)
-                if (albums.isNotEmpty()) {
+        val scale = (maxWidth / POSTER_CANONICAL_WIDTH).coerceIn(0.1f, 1f)
+        val scaledDensity = Density(density = density.density * scale, fontScale = 1f)
+        CompositionLocalProvider(LocalDensity provides scaledDensity) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 56.dp, y = (-48).dp)
+                        .size(200.dp)
+                        .background(topGlow)
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .offset(x = (-56).dp, y = 48.dp)
+                        .size(220.dp)
+                        .background(bottomGlow)
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 18.dp, vertical = 14.dp)
+                ) {
+                    PosterHeader(periodLabel = periodLabel)
                     Spacer(modifier = Modifier.height(11.dp))
-                    PosterAlbumWall(albums = albums)
+                    PosterHero(report = report)
+                    if (albums.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(11.dp))
+                        PosterAlbumWall(albums = albums)
+                    }
+                    if (tracks.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(11.dp))
+                        PosterTrackList(tracks = tracks)
+                    }
+                    if (artists.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(11.dp))
+                        PosterArtistList(artists = artists)
+                    }
+                    if (albums.isEmpty() && tracks.isEmpty() && artists.isEmpty()) {
+                        Spacer(modifier = Modifier.height(11.dp))
+                        Text(
+                            text = stringResource(R.string.poster_empty_rankings),
+                            color = Color.White.copy(alpha = 0.62f),
+                            fontSize = 10.sp,
+                            lineHeight = 13.sp
+                        )
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
+                    PosterFooter(accessibleFooterText = accessibleFooterText)
                 }
-                if (tracks.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(11.dp))
-                    PosterTrackList(tracks = tracks)
-                }
-                if (artists.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(11.dp))
-                    PosterArtistList(artists = artists)
-                }
-                if (albums.isEmpty() && tracks.isEmpty() && artists.isEmpty()) {
-                    Spacer(modifier = Modifier.height(11.dp))
-                    Text(
-                        text = stringResource(R.string.poster_empty_rankings),
-                        color = Color.White.copy(alpha = 0.62f),
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp
-                    )
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                PosterFooter(accessibleFooterText = accessibleFooterText)
             }
         }
     }
@@ -201,7 +206,9 @@ private fun PosterHeader(periodLabel: String) {
             fontSize = 18.sp,
             lineHeight = 22.sp,
             fontWeight = FontWeight.Black,
-            letterSpacing = 0.5.sp
+            letterSpacing = 0.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Spacer(modifier = Modifier.weight(1f))
         Box(
@@ -236,7 +243,9 @@ private fun PosterHero(report: RecapReport) {
             color = Color.White.copy(alpha = 0.72f),
             fontSize = 8.5.sp,
             lineHeight = 10.sp,
-            letterSpacing = 1.4.sp
+            letterSpacing = 1.4.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
         Text(
             text = formatDurationMs(report.totalListenedMs),
@@ -358,7 +367,9 @@ private fun PosterSectionLabel(text: String) {
         fontSize = 8.sp,
         lineHeight = 10.sp,
         fontWeight = FontWeight.SemiBold,
-        letterSpacing = 1.sp
+        letterSpacing = 1.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis
     )
 }
 
@@ -481,7 +492,8 @@ private fun PosterArtistRow(rank: Int, stat: RankedArtistStat) {
 private fun PosterFooter(accessibleFooterText: Boolean) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(
             text = stringResource(R.string.poster_brand),
@@ -489,9 +501,11 @@ private fun PosterFooter(accessibleFooterText: Boolean) {
             fontSize = 8.sp,
             lineHeight = 10.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp
+            letterSpacing = 1.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
-        Spacer(modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.width(8.dp))
         Text(
             text = stringResource(R.string.poster_footer),
             color = Color.White.copy(
@@ -502,7 +516,10 @@ private fun PosterFooter(accessibleFooterText: Boolean) {
                 }
             ),
             fontSize = 8.sp,
-            lineHeight = 10.sp
+            lineHeight = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
         )
     }
 }

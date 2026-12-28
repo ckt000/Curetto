@@ -106,6 +106,9 @@ interface BackupRepository {
 interface PreferencesRepository {
     fun observePreferences(): Flow<UserPreferences>
 
+    /** Observes whether the preferences file currently carries the corruption-repair marker. */
+    fun observePreferencesRepaired(): Flow<Boolean>
+
     /**
      * Reads preferences directly from storage without swallowing transient I/O errors into default
      * values, so callers such as scans and backup exports fail closed.

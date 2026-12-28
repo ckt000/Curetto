@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -342,7 +344,7 @@ private fun TopTrackRow(rank: Int, stat: RankedTrackStat) {
             text = rank.toString(),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.width(24.dp)
+            modifier = Modifier.widthIn(min = 24.dp)
         )
         CurettoArtwork(
             contentUri = resolved?.contentUri,
@@ -439,7 +441,7 @@ private fun TopArtistRow(rank: Int, stat: RankedArtistStat) {
             text = rank.toString(),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.width(24.dp)
+            modifier = Modifier.widthIn(min = 24.dp)
         )
         CurettoArtwork(
             contentUri = stat.artworkUri,
@@ -515,7 +517,7 @@ private fun TopAlbumRow(rank: Int, stat: RankedAlbumStat) {
             text = rank.toString(),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.width(24.dp)
+            modifier = Modifier.widthIn(min = 24.dp)
         )
         CurettoArtwork(
             contentUri = stat.artworkUri,
@@ -596,20 +598,13 @@ internal fun PosterSection(
                 .align(Alignment.CenterHorizontally)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
         ) {
-            // On-screen preview: the footer line is raised to WCAG AA contrast.
             RecapPoster(
                 report = report,
                 periodLabel = periodLabel,
-                accessibleFooterText = true
-            )
-            // Export source: the unchanged poster, composed at the same size and recorded into
-            // [layer] every draw, but never painted, so the saved and shared PNG keeps its
-            // original footer contrast.
-            RecapPoster(
-                report = report,
-                periodLabel = periodLabel,
+                accessibleFooterText = true,
                 modifier = Modifier.drawWithContent {
                     layer.record { this@drawWithContent.drawContent() }
+                    drawLayer(layer)
                 }
             )
         }

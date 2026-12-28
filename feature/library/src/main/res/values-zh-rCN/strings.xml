@@ -25,14 +25,17 @@
     <plurals name="track_count">
         <item quantity="other">%1$d 首</item>
     </plurals>
-    <plurals name="artist_summary">
-        <item quantity="other">%1$d 首 · %2$d 张专辑</item>
+    <plurals name="album_count">
+        <item quantity="other">%1$d 张专辑</item>
     </plurals>
+    <string name="artist_summary_format">%1$s · %2$s</string>
     <string name="play_all">播放全部</string>
     <string name="play_random">随机播放</string>
     <string name="songs_play_smart">优选播放</string>
     <string name="songs_empty">暂无歌曲</string>
     <string name="songs_no_match">没有找到匹配的歌曲</string>
+    <string name="songs_load_failed">无法加载歌曲列表</string>
+    <string name="songs_retry">重试</string>
     <string name="albums_empty">暂无专辑</string>
     <string name="artists_empty">暂无艺人</string>
     <string name="folders_empty">暂无文件夹</string>
@@ -89,7 +92,7 @@
     <string name="sort_descending">降序</string>
     <string name="sort_field_title">标题</string>
     <string name="sort_field_name">名称</string>
-    <string name="sort_field_artist">艺术家</string>
+    <string name="sort_field_artist">艺人</string>
     <string name="sort_field_album">专辑</string>
     <string name="sort_field_date_added">添加时间</string>
     <string name="sort_field_duration">时长</string>

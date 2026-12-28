@@ -53,15 +53,18 @@ internal suspend fun executeAddonEffect(
     resources: Resources,
     packageName: String,
     allowedPermissionActivityClassName: String?,
+    allowedServiceClassName: String?,
     snackbarHostState: SnackbarHostState,
-    onStartService: (String) -> Unit
+    onStartService: (String) -> Unit,
+    onPermissionActivityLaunched: (Boolean) -> Unit = {}
 ) {
     when (effect) {
         is CopyToClipboard -> {
-            copyToClipboard(context, effect.label, effect.text, effect.sensitive)
-            snackbarHostState.showSnackbar(
-                AddonSnackbarVisuals(resources.getString(R.string.addon_copied, effect.label))
-            )
+            if (copyToClipboard(context, effect.label, effect.text, effect.sensitive)) {
+                snackbarHostState.showSnackbar(
+                    AddonSnackbarVisuals(resources.getString(R.string.addon_copied, effect.label))
+                )
+            }
         }
         is StartAddonForegroundService -> onStartService(effect.serviceClassName)
         is OpenAppDetails -> {
@@ -106,7 +109,13 @@ internal suspend fun executeAddonEffect(
         }
         is LaunchAddonPermissionActivity -> {
             val expectedClass = allowedPermissionActivityClassName?.takeIf { it.isNotBlank() }
-            if (expectedClass == null || expectedClass != effect.activityClassName) {
+            val expectedService = allowedServiceClassName?.takeIf { it.isNotBlank() }
+            val requestedService = effect.startServiceClassName
+            val serviceAllowed = requestedService == null ||
+                (expectedService != null && requestedService == expectedService)
+            if (expectedClass == null || expectedClass != effect.activityClassName ||
+                !serviceAllowed
+            ) {
                 snackbarHostState.showSnackbar(
                     AddonSnackbarVisuals(
                         message = resources.getString(R.string.addon_permission_activity_failed),
@@ -119,7 +128,9 @@ internal suspend fun executeAddonEffect(
                 context,
                 permissionActivityIntent(resources, packageName, effect)
             )
-            if (!started) {
+            if (started) {
+                onPermissionActivityLaunched(requestedService != null)
+            } else {
                 snackbarHostState.showSnackbar(
                     AddonSnackbarVisuals(
                         message = resources.getString(R.string.addon_permission_activity_failed),
@@ -178,8 +189,13 @@ private fun tryStartActivity(context: Context, intent: Intent): Boolean {
     }
 }
 
-internal fun copyToClipboard(context: Context, label: String, text: String, sensitive: Boolean) {
-    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+internal fun copyToClipboard(
+    context: Context,
+    label: String,
+    text: String,
+    sensitive: Boolean
+): Boolean {
+    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
     val clip = ClipData.newPlainText(label, text)
     if (sensitive) {
         clip.description.extras = PersistableBundle().apply {
@@ -187,6 +203,7 @@ internal fun copyToClipboard(context: Context, label: String, text: String, sens
         }
     }
     clipboard.setPrimaryClip(clip)
+    return true
 }
 
 internal fun formatLogTime(timestampMs: Long): String {

@@ -1,9 +1,9 @@
 package app.curetto.player.feature.library
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,6 +26,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
@@ -60,10 +63,10 @@ internal fun SongsTab(
     onEnqueueNext: (TrackSummary) -> Unit,
     onAddToPlaylist: (TrackSummary) -> Unit,
     onScrollableChange: (Boolean) -> Unit,
+    bottomPadding: Dp = LocalMiniPlayerPadding.current + 16.dp,
     isCompactHeight: Boolean = false
 ) {
     val listState = rememberLazyListState()
-    val miniPlayerPadding = LocalMiniPlayerPadding.current
     val canScroll by remember(listState) {
         derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
     }
@@ -72,18 +75,40 @@ internal fun SongsTab(
     }
 
     if (pagingItems.itemCount == 0) {
-        if (pagingItems.loadState.refresh is LoadState.Loading) {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
-        } else {
-            EmptyTabMessage(
-                if (query.isBlank()) {
-                    stringResource(R.string.songs_empty)
-                } else {
-                    stringResource(R.string.songs_no_match)
+        when (pagingItems.loadState.refresh) {
+            is LoadState.Loading -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
                 }
-            )
+            }
+            is LoadState.Error -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = stringResource(R.string.songs_load_failed),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Button(onClick = { pagingItems.retry() }) {
+                        Text(text = stringResource(R.string.songs_retry))
+                    }
+                }
+            }
+            is LoadState.NotLoading -> {
+                EmptyTabMessage(
+                    if (query.isBlank()) {
+                        stringResource(R.string.songs_empty)
+                    } else {
+                        stringResource(R.string.songs_no_match)
+                    }
+                )
+            }
         }
         return
     }
@@ -151,11 +176,10 @@ internal fun SongsTab(
             modifier = Modifier.fillMaxSize(),
             // End-only inset keeps the rail touch strip clear of rows and their trailing
             // overflow buttons without changing top/bottom spacing or item indices.
-            contentPadding = if (showFastIndexRail) {
-                PaddingValues(end = FAST_INDEX_TOUCH_GUTTER)
-            } else {
-                PaddingValues(end = 0.dp)
-            }
+            contentPadding = PaddingValues(
+                end = if (showFastIndexRail) FAST_INDEX_TOUCH_GUTTER else 0.dp,
+                bottom = bottomPadding
+            )
         ) {
             items(
                 count = pagingItems.itemCount,
@@ -188,9 +212,6 @@ internal fun SongsTab(
                     }
                 }
             }
-            item(key = "songs_end_spacer") {
-                Spacer(modifier = Modifier.height(miniPlayerPadding + 16.dp))
-            }
         }
         if (showFastIndexRail) {
             DraggableFastIndexBar(
@@ -200,7 +221,7 @@ internal fun SongsTab(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
-                    .padding(top = 8.dp, bottom = miniPlayerPadding + 12.dp, end = 4.dp)
+                    .padding(top = 8.dp, bottom = bottomPadding, end = 4.dp)
             )
         }
     }

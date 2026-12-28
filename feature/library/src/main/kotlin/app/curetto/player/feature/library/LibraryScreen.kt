@@ -15,13 +15,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -46,8 +55,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -58,6 +69,7 @@ import androidx.window.core.layout.WindowSizeClass
 import app.curetto.player.core.designsystem.R as DesignR
 import app.curetto.player.core.designsystem.component.CurettoSnackbarHost
 import app.curetto.player.core.designsystem.text.resolve
+import app.curetto.player.core.designsystem.theme.LocalMiniPlayerPadding
 import app.curetto.player.core.model.AlbumSortField
 import app.curetto.player.core.model.ArtistSortField
 import app.curetto.player.core.model.ScanProgress
@@ -74,7 +86,7 @@ import kotlin.math.roundToInt
 @Composable
 fun LibraryScreen(
     onOpenAlbum: (String) -> Unit,
-    onOpenArtist: (String) -> Unit,
+    onOpenArtist: (artistName: String, albumArtistOnly: Boolean) -> Unit,
     onOpenFolder: (String) -> Unit,
     onOpenPlaylist: (Long) -> Unit,
     onOpenSettings: () -> Unit,
@@ -82,8 +94,10 @@ fun LibraryScreen(
     modifier: Modifier = Modifier
 ) {
     val libraryEmpty by viewModel.libraryEmpty.collectAsStateWithLifecycle()
+    val isLibraryLoaded = libraryEmpty != null
+    val isLibraryEmpty = libraryEmpty == true
+    val isLibraryHasTracks = libraryEmpty == false
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
-    val scanProgress by viewModel.scanProgress.collectAsStateWithLifecycle()
     val query by viewModel.searchQuery.collectAsStateWithLifecycle()
     val currentPlayingFileId by viewModel.currentPlayingFileId.collectAsStateWithLifecycle()
     val locateRequest by viewModel.locateRequest.collectAsStateWithLifecycle()
@@ -92,6 +106,7 @@ fun LibraryScreen(
     var addToPlaylistTarget by remember { mutableStateOf<TrackSummary?>(null) }
     var showCreatePlaylistDialog by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
+    val layoutDirection = LocalLayoutDirection.current
     val snackbarHostState = remember { SnackbarHostState() }
     val tabStateHolder = rememberSaveableStateHolder()
     val tabScrollable = remember { mutableStateMapOf<LibraryTab, Boolean>() }
@@ -103,11 +118,11 @@ fun LibraryScreen(
     }
 
     val headerState = rememberCollapsibleHeaderState(
-        isCollapseEnabled = { !libraryEmpty && query.isEmpty() },
+        isCollapseEnabled = { isLibraryHasTracks && query.isEmpty() },
         canCollapse = { tabScrollable[selectedTab] ?: false }
     )
 
-    LaunchedEffect(selectedTab, libraryEmpty, query.isNotEmpty()) {
+    LaunchedEffect(selectedTab, isLibraryEmpty, query.isNotEmpty()) {
         headerState.expand(animate = true)
     }
 
@@ -117,15 +132,24 @@ fun LibraryScreen(
         WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND
     )
     val surfaceColor = MaterialTheme.colorScheme.background
+    val miniPlayerPadding = LocalMiniPlayerPadding.current
 
     Scaffold(
         modifier = modifier,
         snackbarHost = { CurettoSnackbarHost(hostState = snackbarHostState) }
     ) { innerPadding ->
+        val contentBottomPadding = innerPadding.calculateBottomPadding() + miniPlayerPadding + 16.dp
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(
+                    start = innerPadding.calculateStartPadding(layoutDirection),
+                    top = innerPadding.calculateTopPadding(),
+                    end = innerPadding.calculateEndPadding(layoutDirection)
+                )
+                .windowInsetsPadding(
+                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                )
                 .nestedScroll(headerState.nestedScrollConnection)
         ) {
             LibraryPinnedHeader(
@@ -170,7 +194,7 @@ fun LibraryScreen(
                     onSelect = { selectedTab = it },
                     compactHeight = isCompactHeight
                 )
-                if (!libraryEmpty) {
+                if (isLibraryHasTracks) {
                     when (selectedTab) {
                         LibraryTab.SONGS -> SongsActionBar(
                             sortField = preferences.trackSortField,
@@ -214,138 +238,167 @@ fun LibraryScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+                    .imePadding()
                     .clipToBounds()
             ) {
-                if (libraryEmpty) {
-                    EmptyLibraryCard(
-                        scanProgress = scanProgress,
-                        onTriggerScan = viewModel::triggerScan,
-                        onOpenSettings = onOpenSettings,
-                        onPermissionGranted = viewModel::onPermissionGranted,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp)
-                    )
-                } else {
-                    AnimatedContent(
-                        targetState = selectedTab,
-                        transitionSpec = {
-                            fadeIn(tween(180)) togetherWith fadeOut(tween(120))
-                        },
-                        label = "libraryTab",
-                        modifier = Modifier.fillMaxSize()
-                    ) { targetTab ->
-                        when (targetTab) {
-                            LibraryTab.SONGS -> tabStateHolder.SaveableStateProvider(
-                                targetTab.name
-                            ) {
-                                val pagedTracks = viewModel.pagedTracks.collectAsLazyPagingItems()
-                                val sectionStarts by
-                                    viewModel.sectionStarts.collectAsStateWithLifecycle()
-                                SongsTab(
-                                    pagingItems = pagedTracks,
-                                    sectionStarts = sectionStarts,
-                                    query = query,
-                                    currentPlayingFileId = currentPlayingFileId,
-                                    locateRequest = locateRequest,
-                                    onLocateConsumed = viewModel::consumeLocateRequest,
-                                    onPlay = { track -> viewModel.playAt(track) },
-                                    sortField = preferences.trackSortField,
-                                    onEnqueueNext = viewModel::enqueueNext,
-                                    onAddToPlaylist = { track -> addToPlaylistTarget = track },
-                                    onScrollableChange = { canScroll ->
-                                        tabScrollable[LibraryTab.SONGS] = canScroll
-                                    },
-                                    isCompactHeight = isCompactHeight
-                                )
-                            }
-                            LibraryTab.ALBUMS -> tabStateHolder.SaveableStateProvider(
-                                targetTab.name
-                            ) {
-                                val albums by viewModel.albums.collectAsStateWithLifecycle()
-                                AlbumsTab(
-                                    albums = albums,
-                                    query = query,
-                                    gridMinSize = gridMinSize,
-                                    gridDensity = preferences.gridDensity,
-                                    onOpenAlbum = onOpenAlbum,
-                                    onScrollableChange = { canScroll ->
-                                        tabScrollable[LibraryTab.ALBUMS] = canScroll
-                                    }
-                                )
-                            }
-                            LibraryTab.ARTISTS -> tabStateHolder.SaveableStateProvider(
-                                targetTab.name
-                            ) {
-                                val artists by viewModel.artists.collectAsStateWithLifecycle()
-                                ArtistsTab(
-                                    artists = artists,
-                                    query = query,
-                                    gridMinSize = gridMinSize,
-                                    gridDensity = preferences.gridDensity,
-                                    onOpenArtist = onOpenArtist,
-                                    onScrollableChange = { canScroll ->
-                                        tabScrollable[LibraryTab.ARTISTS] = canScroll
-                                    }
-                                )
-                            }
-                            LibraryTab.ALBUM_ARTISTS -> tabStateHolder.SaveableStateProvider(
-                                targetTab.name
-                            ) {
-                                val artists by viewModel.albumArtists.collectAsStateWithLifecycle()
-                                ArtistsTab(
-                                    artists = artists,
-                                    query = query,
-                                    gridMinSize = gridMinSize,
-                                    gridDensity = preferences.gridDensity,
-                                    onOpenArtist = onOpenArtist,
-                                    onScrollableChange = { canScroll ->
-                                        tabScrollable[LibraryTab.ALBUM_ARTISTS] = canScroll
-                                    }
-                                )
-                            }
-                            LibraryTab.FOLDERS -> tabStateHolder.SaveableStateProvider(
-                                targetTab.name
-                            ) {
-                                val folders by viewModel.folders.collectAsStateWithLifecycle()
-                                FoldersTab(
-                                    folders = folders,
-                                    query = query,
-                                    onOpenFolder = onOpenFolder,
-                                    onScrollableChange = { canScroll ->
-                                        tabScrollable[LibraryTab.FOLDERS] = canScroll
-                                    }
-                                )
-                            }
-                            LibraryTab.PLAYLISTS -> tabStateHolder.SaveableStateProvider(
-                                targetTab.name
-                            ) {
-                                val playlists by viewModel.playlists.collectAsStateWithLifecycle()
-                                PlaylistsTab(
-                                    playlists = playlists,
-                                    query = query,
-                                    gridMinSize = gridMinSize,
-                                    gridDensity = preferences.gridDensity,
-                                    onOpenPlaylist = onOpenPlaylist,
-                                    onScrollableChange = { canScroll ->
-                                        tabScrollable[LibraryTab.PLAYLISTS] = canScroll
-                                    }
-                                )
-                            }
-                            LibraryTab.GENRES -> tabStateHolder.SaveableStateProvider(
-                                targetTab.name
-                            ) {
-                                val genres by viewModel.genres.collectAsStateWithLifecycle()
-                                GenresTab(
-                                    genres = genres,
-                                    query = query,
-                                    onLoadGenreTracks = viewModel::loadGenreTracks,
-                                    onLoadGenreTracksFailed = viewModel::onGenreTracksLoadFailed,
-                                    onPlayTracks = viewModel::playTracks,
-                                    onScrollableChange = { canScroll ->
-                                        tabScrollable[LibraryTab.GENRES] = canScroll
-                                    }
-                                )
+                when {
+                    !isLibraryLoaded -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(bottom = contentBottomPadding),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                    isLibraryEmpty -> {
+                        val scanProgress by viewModel.scanProgress.collectAsStateWithLifecycle()
+                        EmptyLibraryCard(
+                            scanProgress = scanProgress,
+                            onTriggerScan = viewModel::triggerScan,
+                            onOpenSettings = onOpenSettings,
+                            onPermissionGranted = viewModel::onPermissionGranted,
+                            bottomPadding = contentBottomPadding,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp, vertical = 16.dp)
+                        )
+                    }
+                    else -> {
+                        val pagedTracks = viewModel.pagedTracks.collectAsLazyPagingItems()
+                        val sectionStarts by viewModel.sectionStarts.collectAsStateWithLifecycle()
+                        AnimatedContent(
+                            targetState = selectedTab,
+                            transitionSpec = {
+                                fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                            },
+                            label = "libraryTab",
+                            modifier = Modifier.fillMaxSize()
+                        ) { targetTab ->
+                            when (targetTab) {
+                                LibraryTab.SONGS -> tabStateHolder.SaveableStateProvider(
+                                    targetTab.name
+                                ) {
+                                    SongsTab(
+                                        pagingItems = pagedTracks,
+                                        sectionStarts = sectionStarts,
+                                        query = query,
+                                        currentPlayingFileId = currentPlayingFileId,
+                                        locateRequest = locateRequest,
+                                        onLocateConsumed = viewModel::consumeLocateRequest,
+                                        onPlay = { track -> viewModel.playAt(track) },
+                                        sortField = preferences.trackSortField,
+                                        onEnqueueNext = viewModel::enqueueNext,
+                                        onAddToPlaylist = { track -> addToPlaylistTarget = track },
+                                        onScrollableChange = { canScroll ->
+                                            tabScrollable[LibraryTab.SONGS] = canScroll
+                                        },
+                                        bottomPadding = contentBottomPadding,
+                                        isCompactHeight = isCompactHeight
+                                    )
+                                }
+                                LibraryTab.ALBUMS -> tabStateHolder.SaveableStateProvider(
+                                    targetTab.name
+                                ) {
+                                    val albums by viewModel.albums.collectAsStateWithLifecycle()
+                                    AlbumsTab(
+                                        albums = albums,
+                                        query = query,
+                                        gridMinSize = gridMinSize,
+                                        gridDensity = preferences.gridDensity,
+                                        onOpenAlbum = onOpenAlbum,
+                                        onScrollableChange = { canScroll ->
+                                            tabScrollable[LibraryTab.ALBUMS] = canScroll
+                                        },
+                                        bottomPadding = contentBottomPadding
+                                    )
+                                }
+                                LibraryTab.ARTISTS -> tabStateHolder.SaveableStateProvider(
+                                    targetTab.name
+                                ) {
+                                    val artists by viewModel.artists.collectAsStateWithLifecycle()
+                                    ArtistsTab(
+                                        artists = artists,
+                                        query = query,
+                                        gridMinSize = gridMinSize,
+                                        gridDensity = preferences.gridDensity,
+                                        onOpenArtist = { artistName ->
+                                            onOpenArtist(artistName, false)
+                                        },
+                                        onScrollableChange = { canScroll ->
+                                            tabScrollable[LibraryTab.ARTISTS] = canScroll
+                                        },
+                                        bottomPadding = contentBottomPadding
+                                    )
+                                }
+                                LibraryTab.ALBUM_ARTISTS -> tabStateHolder.SaveableStateProvider(
+                                    targetTab.name
+                                ) {
+                                    val artists by
+                                        viewModel.albumArtists.collectAsStateWithLifecycle()
+                                    ArtistsTab(
+                                        artists = artists,
+                                        query = query,
+                                        gridMinSize = gridMinSize,
+                                        gridDensity = preferences.gridDensity,
+                                        onOpenArtist = { artistName ->
+                                            onOpenArtist(artistName, true)
+                                        },
+                                        onScrollableChange = { canScroll ->
+                                            tabScrollable[LibraryTab.ALBUM_ARTISTS] = canScroll
+                                        },
+                                        bottomPadding = contentBottomPadding
+                                    )
+                                }
+                                LibraryTab.FOLDERS -> tabStateHolder.SaveableStateProvider(
+                                    targetTab.name
+                                ) {
+                                    val folders by viewModel.folders.collectAsStateWithLifecycle()
+                                    FoldersTab(
+                                        folders = folders,
+                                        query = query,
+                                        onOpenFolder = onOpenFolder,
+                                        onScrollableChange = { canScroll ->
+                                            tabScrollable[LibraryTab.FOLDERS] = canScroll
+                                        },
+                                        bottomPadding = contentBottomPadding
+                                    )
+                                }
+                                LibraryTab.PLAYLISTS -> tabStateHolder.SaveableStateProvider(
+                                    targetTab.name
+                                ) {
+                                    val playlists by
+                                        viewModel.playlists.collectAsStateWithLifecycle()
+                                    PlaylistsTab(
+                                        playlists = playlists,
+                                        query = query,
+                                        gridMinSize = gridMinSize,
+                                        gridDensity = preferences.gridDensity,
+                                        onOpenPlaylist = onOpenPlaylist,
+                                        onScrollableChange = { canScroll ->
+                                            tabScrollable[LibraryTab.PLAYLISTS] = canScroll
+                                        },
+                                        bottomPadding = contentBottomPadding
+                                    )
+                                }
+                                LibraryTab.GENRES -> tabStateHolder.SaveableStateProvider(
+                                    targetTab.name
+                                ) {
+                                    val genres by viewModel.genres.collectAsStateWithLifecycle()
+                                    GenresTab(
+                                        genres = genres,
+                                        query = query,
+                                        onLoadGenreTracks = viewModel::loadGenreTracks,
+                                        onLoadGenreTracksFailed =
+                                            viewModel::onGenreTracksLoadFailed,
+                                        onPlayTracks = viewModel::playTracks,
+                                        onScrollableChange = { canScroll ->
+                                            tabScrollable[LibraryTab.GENRES] = canScroll
+                                        },
+                                        bottomPadding = contentBottomPadding
+                                    )
+                                }
                             }
                         }
                     }
@@ -391,6 +444,7 @@ private fun EmptyLibraryCard(
     onTriggerScan: () -> Unit,
     onOpenSettings: () -> Unit,
     onPermissionGranted: () -> Unit,
+    bottomPadding: Dp,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -405,7 +459,7 @@ private fun EmptyLibraryCard(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         hasPermission = hasAudioPermission(context, permission)
     }
-    Card(modifier = modifier) {
+    Card(modifier = modifier.padding(bottom = (bottomPadding - 16.dp).coerceAtLeast(0.dp))) {
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())

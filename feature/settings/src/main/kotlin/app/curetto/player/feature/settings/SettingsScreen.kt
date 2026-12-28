@@ -1,7 +1,10 @@
 package app.curetto.player.feature.settings
 
+import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -10,10 +13,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
@@ -31,18 +41,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.curetto.player.core.designsystem.R as DesignR
 import app.curetto.player.core.designsystem.component.CurettoSnackbarHost
+import app.curetto.player.core.designsystem.image.AudioArtworkFetcher
 import app.curetto.player.core.designsystem.text.UiText
 import app.curetto.player.core.designsystem.text.asString
 import app.curetto.player.core.designsystem.text.resolve
 import app.curetto.player.core.designsystem.theme.LocalMiniPlayerPadding
+
+private const val EXTERNAL_STORAGE_AUTHORITY = "com.android.externalstorage.documents"
 
 private val IMPORT_MIME_TYPES = arrayOf(
     "application/json",
@@ -63,16 +79,29 @@ fun SettingsScreen(
 ) {
     val viewModel: SettingsViewModel = hiltViewModel()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
+    val preferencesRepaired by viewModel.preferencesRepaired.collectAsStateWithLifecycle()
     val rules by viewModel.rules.collectAsStateWithLifecycle()
     val addons by viewModel.addons.collectAsStateWithLifecycle()
     val operationStatus by viewModel.operationStatus.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val importResult by viewModel.importResult.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val layoutDirection = LocalLayoutDirection.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     var ruleTestText by rememberSaveable { mutableStateOf("") }
     var showAddRuleDialog by rememberSaveable { mutableStateOf(false) }
+    var hasImagesPermission by remember { mutableStateOf(hasReadMediaImagesPermission(context)) }
+
+    val imagesPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val nowGranted = granted || hasReadMediaImagesPermission(context)
+        hasImagesPermission = nowGranted
+        if (nowGranted) {
+            AudioArtworkFetcher.clearNegativeCache()
+        }
+    }
 
     LaunchedEffect(viewModel, snackbarHostState) {
         viewModel.statusMessage.collect { message ->
@@ -81,6 +110,11 @@ fun SettingsScreen(
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         viewModel.refreshAddons()
+        val nowGranted = hasReadMediaImagesPermission(context)
+        if (nowGranted && !hasImagesPermission) {
+            AudioArtworkFetcher.clearNegativeCache()
+        }
+        hasImagesPermission = nowGranted
     }
 
     val directoryPicker = rememberLauncherForActivityResult(
@@ -112,14 +146,22 @@ fun SettingsScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .windowInsetsPadding(
+                    WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                ),
             contentAlignment = Alignment.TopCenter
         ) {
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 720.dp),
-                contentPadding = PaddingValues(bottom = LocalMiniPlayerPadding.current + 16.dp),
+                contentPadding = PaddingValues(
+                    start = innerPadding.calculateStartPadding(layoutDirection),
+                    top = innerPadding.calculateTopPadding(),
+                    end = innerPadding.calculateEndPadding(layoutDirection),
+                    bottom = innerPadding.calculateBottomPadding() +
+                        LocalMiniPlayerPadding.current + 16.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 item {
@@ -146,9 +188,20 @@ fun SettingsScreen(
                 item {
                     WhitelistSection(
                         paths = preferences.whitelistPaths,
-                        onAddDirectory = { directoryPicker.launch(null) },
-                        onRemovePath = viewModel::removeWhitelistPath,
-                        onReset = viewModel::resetWhitelist
+                        preferencesRepaired = preferencesRepaired,
+                        onAddDirectory = {
+                            launchPickerSafely(viewModel) { directoryPicker.launch(null) }
+                        },
+                        onRemovePath = { path ->
+                            viewModel.removeWhitelistPath(path) { uris ->
+                                releasePersistableGrants(context, uris)
+                            }
+                        },
+                        onReset = {
+                            viewModel.resetWhitelist { uris ->
+                                releasePersistableGrants(context, uris)
+                            }
+                        }
                     )
                 }
                 item {
@@ -165,6 +218,10 @@ fun SettingsScreen(
                     LibraryToolsSection(
                         pinyinFallbackForHan = preferences.pinyinFallbackForHan,
                         onPinyinFallbackForHanChange = viewModel::setPinyinFallbackForHan,
+                        hasImagesPermission = hasImagesPermission,
+                        onRequestImagesPermission = {
+                            imagesPermissionLauncher.launch(Manifest.permission.READ_MEDIA_IMAGES)
+                        },
                         addons = addons,
                         onOpenFilterAudit = onOpenFilterAudit,
                         onOpenAddons = onOpenAddons
@@ -183,8 +240,12 @@ fun SettingsScreen(
                 item {
                     BackupSection(
                         status = operationStatus,
-                        onExport = { exportPicker.launch(backupFileName()) },
-                        onImport = { importPicker.launch(IMPORT_MIME_TYPES) }
+                        onExport = {
+                            launchPickerSafely(viewModel) { exportPicker.launch(backupFileName()) }
+                        },
+                        onImport = {
+                            launchPickerSafely(viewModel) { importPicker.launch(IMPORT_MIME_TYPES) }
+                        }
                     )
                 }
                 item { BuildInfoFooter(buildInfo = viewModel.buildInfo) }
@@ -223,7 +284,36 @@ fun SettingsScreen(
     }
 }
 
+private fun hasReadMediaImagesPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.READ_MEDIA_IMAGES
+    ) == PackageManager.PERMISSION_GRANTED
+
+private fun launchPickerSafely(viewModel: SettingsViewModel, launch: () -> Unit) {
+    try {
+        launch()
+    } catch (_: ActivityNotFoundException) {
+        viewModel.reportError(UiText.StringResource(R.string.saf_picker_unavailable))
+    }
+}
+
+private fun releasePersistableGrants(context: Context, uriStrings: List<String>) {
+    uriStrings.forEach { uriString ->
+        runCatching {
+            context.contentResolver.releasePersistableUriPermission(
+                uriString.toUri(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+    }
+}
+
 private fun handlePickedDirectory(context: Context, uri: Uri, viewModel: SettingsViewModel) {
+    if (uri.authority != EXTERNAL_STORAGE_AUTHORITY) {
+        viewModel.reportError(UiText.StringResource(R.string.unrecognized_directory))
+        return
+    }
     val documentId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull()
     val relativePath = relativePathFromTreeDocumentId(documentId)
     if (relativePath == null) {
@@ -242,5 +332,5 @@ private fun handlePickedDirectory(context: Context, uri: Uri, viewModel: Setting
         viewModel.reportError(UiText.StringResource(R.string.whitelist_permission_failed))
         return
     }
-    viewModel.addWhitelistPath(relativePath)
+    viewModel.addWhitelistPath(relativePath, uri.toString())
 }

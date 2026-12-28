@@ -55,7 +55,7 @@ class FilterAuditViewModel @Inject constructor(private val filterRepository: Fil
 
     fun setForceIncluded(track: TrackSummary) {
         viewModelScope.launch {
-            runCatching { filterRepository.setForceIncluded(track.trackFingerprint, true) }
+            runSuspendCatching { filterRepository.setForceIncluded(track.trackFingerprint, true) }
                 .onSuccess {
                     _statusMessage.tryEmit(
                         UiText.StringResource(R.string.audit_exempted, track.title)

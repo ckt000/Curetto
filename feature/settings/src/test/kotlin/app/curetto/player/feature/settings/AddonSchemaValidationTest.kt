@@ -48,15 +48,6 @@ class AddonSchemaValidationTest {
     }
 
     @Test
-    fun isValidRegexChecksCompilation() {
-        assertTrue(isValidRegex("^[a-z]+$"))
-        assertTrue(isValidRegex("inst|karaoke"))
-        assertFalse(isValidRegex("["))
-        assertFalse(isValidRegex(""))
-        assertFalse(isValidRegex("   "))
-    }
-
-    @Test
     fun formatCountdownFormatsMinutesAndSeconds() {
         assertEquals("00:00", formatCountdown(0L))
         assertEquals("00:00", formatCountdown(-1_000L))

@@ -18,8 +18,10 @@ import app.curetto.player.core.model.LibraryRepository
 import app.curetto.player.core.model.PreferencesRepository
 import app.curetto.player.core.model.RuleMatchType
 import app.curetto.player.core.model.RuleTargetField
+import app.curetto.player.core.model.SafTreeUriStore
 import app.curetto.player.core.model.UserPreferences
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -29,7 +31,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -43,6 +45,7 @@ enum class BackupOperationStatus {
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val preferencesRepository: PreferencesRepository,
+    private val safTreeUriStore: SafTreeUriStore,
     private val filterRepository: FilterRepository,
     private val backupRepository: BackupRepository,
     private val libraryRepository: LibraryRepository,
@@ -52,6 +55,17 @@ class SettingsViewModel @Inject constructor(
 
     val preferences: StateFlow<UserPreferences> = preferencesRepository.observePreferences()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), UserPreferences())
+
+    val preferencesRepaired: StateFlow<Boolean> = preferencesRepository
+        .observePreferencesRepaired()
+        .catch { error ->
+            if (error is IOException && !error.javaClass.name.endsWith("CorruptionException")) {
+                emit(false)
+            } else {
+                throw error
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     val rules: StateFlow<List<FilterRule>> = filterRepository.observeRules()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -82,23 +96,31 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun addWhitelistPath(relativePath: String) {
+    fun addWhitelistPath(relativePath: String, treeUri: String? = null) {
         val normalized = normalizeWhitelistPath(relativePath)
         if (normalized == null) {
             _errorMessage.value = UiText.StringResource(R.string.unrecognized_directory)
             return
         }
-        updateWhitelist(forcePersist = true) { current ->
+        updateWhitelist(
+            forcePersist = true,
+            treeUriToSave = treeUri?.let { normalized to it }
+        ) { current ->
             appendWhitelistPath(current, normalized)
         }
     }
 
-    fun removeWhitelistPath(path: String) {
-        updateWhitelist { current -> current.filterNot { existing -> existing == path } }
+    fun removeWhitelistPath(path: String, onReleaseUris: (List<String>) -> Unit = {}) {
+        updateWhitelist(onReleaseUris = onReleaseUris) { current ->
+            current.filterNot { existing -> existing == path }
+        }
     }
 
-    fun resetWhitelist() {
-        updateWhitelist(forcePersist = true) { listOf(DEFAULT_WHITELIST_PATH) }
+    fun resetWhitelist(onReleaseUris: (List<String>) -> Unit = {}) {
+        updateWhitelist(
+            forcePersist = true,
+            onReleaseUris = onReleaseUris
+        ) { listOf(DEFAULT_WHITELIST_PATH) }
     }
 
     fun addFilterRule(
@@ -132,7 +154,7 @@ class SettingsViewModel @Inject constructor(
             isPreset = false
         )
         viewModelScope.launch {
-            runCatching { filterRepository.upsertRule(rule) }
+            runSuspendCatching { filterRepository.upsertRule(rule) }
                 .onSuccess {
                     _statusMessage.tryEmit(UiText.StringResource(R.string.rule_added))
                 }
@@ -144,7 +166,7 @@ class SettingsViewModel @Inject constructor(
 
     fun toggleFilterRule(rule: FilterRule, enabled: Boolean) {
         viewModelScope.launch {
-            runCatching { filterRepository.toggleRule(rule.id, enabled) }
+            runSuspendCatching { filterRepository.toggleRule(rule.id, enabled) }
                 .onFailure { error ->
                     _errorMessage.value = failureMessage(R.string.rule_update_failed, error)
                 }
@@ -157,7 +179,7 @@ class SettingsViewModel @Inject constructor(
             return
         }
         viewModelScope.launch {
-            runCatching { filterRepository.deleteRule(rule.id) }
+            runSuspendCatching { filterRepository.deleteRule(rule.id) }
                 .onSuccess {
                     _statusMessage.tryEmit(UiText.StringResource(R.string.rule_deleted))
                 }
@@ -202,8 +224,9 @@ class SettingsViewModel @Inject constructor(
         _operationStatus.value = BackupOperationStatus.EXPORTING
         viewModelScope.launch {
             try {
-                val result = runCatching { backupRepository.exportBackupToUri(outputUriString) }
-                    .getOrElse { error -> Result.failure(error) }
+                val result = runSuspendCatching {
+                    backupRepository.exportBackupToUri(outputUriString)
+                }.getOrElse { error -> Result.failure(error) }
                 result
                     .onSuccess {
                         _statusMessage.tryEmit(UiText.StringResource(R.string.backup_exported))
@@ -222,10 +245,16 @@ class SettingsViewModel @Inject constructor(
         _operationStatus.value = BackupOperationStatus.IMPORTING
         viewModelScope.launch {
             try {
-                val result = runCatching { backupRepository.importBackupFromUri(inputUriString) }
-                    .getOrElse { error -> Result.failure(error) }
+                val result = runSuspendCatching {
+                    backupRepository.importBackupFromUri(inputUriString)
+                }.getOrElse { error -> Result.failure(error) }
                 result
-                    .onSuccess { imported -> _importResult.value = imported }
+                    .onSuccess { imported ->
+                        _importResult.value = imported
+                        if (imported.whitelistChanged) {
+                            launchIncrementalScan()
+                        }
+                    }
                     .onFailure { error ->
                         _errorMessage.value = failureMessage(R.string.import_failed, error)
                     }
@@ -249,27 +278,52 @@ class SettingsViewModel @Inject constructor(
 
     private fun updateWhitelist(
         forcePersist: Boolean = false,
+        treeUriToSave: Pair<String, String>? = null,
+        onReleaseUris: (List<String>) -> Unit = {},
         transform: (List<String>) -> List<String>
     ) {
         viewModelScope.launch {
-            val current = runCatching {
-                preferencesRepository.observePreferences().first().whitelistPaths
-            }.getOrNull()
-            if (current == null) {
-                _errorMessage.value = UiText.StringResource(R.string.whitelist_read_failed)
-                return@launch
-            }
-            val updated = transform(current)
-            // Explicit re-selection/reset must still write a non-empty whitelist to clear
-            // USER_PREFERENCES_REPAIRED after a DataStore corruption repair, even if unchanged.
-            if (updated == current && !forcePersist) return@launch
-            runCatching {
-                preferencesRepository.setWhitelistPaths(updated)
-                libraryRepository.triggerIncrementalScan()
-            }
-                .onSuccess {
-                    _statusMessage.tryEmit(UiText.StringResource(R.string.whitelist_updated))
+            val result = runSuspendCatching {
+                val updated = preferencesRepository.updateWhitelistPaths(
+                    forcePersist = forcePersist,
+                    transform = transform
+                )
+                val previousUris = safTreeUriStore.getSafTreeUris()
+                if (treeUriToSave != null && treeUriToSave.first in updated) {
+                    safTreeUriStore.putSafTreeUri(treeUriToSave.first, treeUriToSave.second)
                 }
+                val allowedPaths = updated.toSet()
+                val keptUris = previousUris
+                    .filterKeys { path -> path in allowedPaths }
+                    .values
+                    .toSet() + listOfNotNull(treeUriToSave?.second)
+                val releasedUris = previousUris
+                    .filterKeys { path -> path !in allowedPaths }
+                    .values
+                    .filterNot { uri -> uri in keptUris }
+                    .distinct()
+                safTreeUriStore.pruneSafTreeUris(allowedPaths)
+                updated to releasedUris
+            }
+            result
+                .onSuccess { (updated, releasedUris) ->
+                    if (releasedUris.isNotEmpty()) {
+                        onReleaseUris(releasedUris)
+                    }
+                    _statusMessage.tryEmit(UiText.StringResource(R.string.whitelist_updated))
+                    if (updated.isNotEmpty()) {
+                        launchIncrementalScan()
+                    }
+                }
+                .onFailure { error ->
+                    _errorMessage.value = failureMessage(R.string.whitelist_update_failed, error)
+                }
+        }
+    }
+
+    private fun launchIncrementalScan() {
+        viewModelScope.launch {
+            runSuspendCatching { libraryRepository.triggerIncrementalScan() }
                 .onFailure { error ->
                     _errorMessage.value = failureMessage(R.string.whitelist_update_failed, error)
                 }
@@ -278,7 +332,7 @@ class SettingsViewModel @Inject constructor(
 
     private fun updatePreference(@StringRes failureRes: Int, block: suspend () -> Unit) {
         viewModelScope.launch {
-            runCatching { block() }
+            runSuspendCatching { block() }
                 .onFailure { error ->
                     _errorMessage.value = failureMessage(failureRes, error)
                 }

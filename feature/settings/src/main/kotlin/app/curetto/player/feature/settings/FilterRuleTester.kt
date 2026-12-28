@@ -20,9 +20,14 @@ data class RuleTestEvaluation(
  *
  * [text] is truncated to [MAX_RULE_TEST_TEXT_LENGTH] so one keystroke cannot pin the caller.
  */
-fun evaluateFilterRules(rules: List<FilterRule>, text: String): List<RuleTestEvaluation> {
+fun evaluateFilterRules(
+    rules: List<FilterRule>,
+    text: String,
+    onEachRule: () -> Unit = {}
+): List<RuleTestEvaluation> {
     val boundedText = text.take(MAX_RULE_TEST_TEXT_LENGTH)
     return rules.map { rule ->
+        onEachRule()
         when (rule.matchType) {
             RuleMatchType.CONTAINS_IGNORE_CASE -> RuleTestEvaluation(
                 rule = rule,

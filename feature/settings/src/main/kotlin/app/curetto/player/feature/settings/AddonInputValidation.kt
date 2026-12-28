@@ -20,12 +20,6 @@ internal fun filterNumericInput(value: String, allowNegative: Boolean): String {
     return if (negative) "-$digits" else digits
 }
 
-/** Returns whether [pattern] is a non-blank, compilable regular expression. */
-internal fun isValidRegex(pattern: String): Boolean {
-    if (pattern.isBlank()) return false
-    return runCatching { Regex(pattern) }.isSuccess
-}
-
 /** Formats [remainingMs] as `MM:SS`, clamping negative values to zero. */
 internal fun formatCountdown(remainingMs: Long): String {
     val totalSeconds = (remainingMs / 1000L).coerceAtLeast(0L)
@@ -44,6 +38,6 @@ internal fun interpolatedRemainingMs(
     nowElapsedRealtimeMs: Long
 ): Long? {
     if (countdownRemainingMs == null || serverElapsedRealtimeMs == null) return null
-    val elapsedDelta = nowElapsedRealtimeMs - serverElapsedRealtimeMs
+    val elapsedDelta = (nowElapsedRealtimeMs - serverElapsedRealtimeMs).coerceAtLeast(0L)
     return (countdownRemainingMs - elapsedDelta).coerceAtLeast(0L)
 }

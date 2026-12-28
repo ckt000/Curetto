@@ -17,6 +17,7 @@ import app.curetto.player.core.datastore.UserPreferencesRepairStateImpl
 import app.curetto.player.core.datastore.repairedPreferences
 import app.curetto.player.core.model.PreferencesRepository
 import app.curetto.player.core.model.SafTreeUriProvider
+import app.curetto.player.core.model.SafTreeUriStore
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -49,6 +50,10 @@ abstract class DataStoreModule {
     @Binds
     @Singleton
     abstract fun bindSafTreeUriProvider(store: LocalDeviceStateStoreImpl): SafTreeUriProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindSafTreeUriStore(store: LocalDeviceStateStoreImpl): SafTreeUriStore
 
     @Binds
     @Singleton

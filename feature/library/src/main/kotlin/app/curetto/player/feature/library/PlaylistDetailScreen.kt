@@ -7,15 +7,24 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.AlertDialog
@@ -41,9 +50,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,6 +89,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 @HiltViewModel(assistedFactory = PlaylistDetailViewModel.Factory::class)
 class PlaylistDetailViewModel @AssistedInject constructor(
@@ -101,8 +114,9 @@ class PlaylistDetailViewModel @AssistedInject constructor(
     private val _deleted = MutableStateFlow(false)
     val deleted: StateFlow<Boolean> = _deleted.asStateFlow()
 
-    private val _reordering = MutableStateFlow(false)
-    val reordering: StateFlow<Boolean> = _reordering.asStateFlow()
+    private val mutationMutex = Mutex()
+    private val _mutating = MutableStateFlow(false)
+    val mutating: StateFlow<Boolean> = _mutating.asStateFlow()
 
     /** Plays the resolved tracks of the playlist starting at the clicked entry. */
     fun playEntry(entry: PlaylistEntry) {
@@ -114,32 +128,56 @@ class PlaylistDetailViewModel @AssistedInject constructor(
         if (entryIndex < 0) return
         val startIndex = current.take(entryIndex).count { it.resolvedTrack != null }
             .coerceIn(0, resolved.lastIndex)
-        viewModelScope.launch { playerGateway.playTracks(resolved, startIndex) }
+        viewModelScope.launch {
+            runSuspendCatching { playerGateway.playTracks(resolved, startIndex) }
+                .onFailure {
+                    _messages.tryEmit(UiText.StringResource(R.string.message_playback_failed))
+                }
+        }
     }
 
     fun moveEntry(entry: PlaylistEntry, up: Boolean) {
-        if (_reordering.value) return
+        if (_mutating.value) return
         val current = entries.value
-        val entryIndex = current.indexOfFirst { it.position == entry.position }
+        val entryIndex = current.indexOfFirst {
+            it.position == entry.position && it.trackFingerprint == entry.trackFingerprint
+        }
         if (entryIndex < 0) return
         val target = current.getOrNull(if (up) entryIndex - 1 else entryIndex + 1) ?: return
-        _reordering.value = true
+        _mutating.value = true
         viewModelScope.launch {
-            runCatching {
-                libraryRepository.reorderPlaylist(key.playlistId, entry.position, target.position)
-            }.onFailure {
-                _messages.tryEmit(UiText.StringResource(R.string.message_reorder_failed))
+            try {
+                mutationMutex.withLock {
+                    runSuspendCatching {
+                        libraryRepository.reorderPlaylist(
+                            key.playlistId,
+                            entry.position,
+                            target.position
+                        )
+                    }.onFailure {
+                        _messages.tryEmit(UiText.StringResource(R.string.message_reorder_failed))
+                    }
+                }
+            } finally {
+                _mutating.value = false
             }
-            _reordering.value = false
         }
     }
 
     fun removeEntry(entry: PlaylistEntry) {
+        if (_mutating.value) return
+        _mutating.value = true
         viewModelScope.launch {
-            runCatching {
-                libraryRepository.removeTrackFromPlaylist(key.playlistId, entry.position)
-            }.onFailure {
-                _messages.tryEmit(UiText.StringResource(R.string.message_remove_failed))
+            try {
+                mutationMutex.withLock {
+                    runSuspendCatching {
+                        libraryRepository.removeTrackFromPlaylist(key.playlistId, entry.position)
+                    }.onFailure {
+                        _messages.tryEmit(UiText.StringResource(R.string.message_remove_failed))
+                    }
+                }
+            } finally {
+                _mutating.value = false
             }
         }
     }
@@ -148,7 +186,7 @@ class PlaylistDetailViewModel @AssistedInject constructor(
         val trimmed = name.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            runCatching { libraryRepository.renamePlaylist(key.playlistId, trimmed) }
+            runSuspendCatching { libraryRepository.renamePlaylist(key.playlistId, trimmed) }
                 .onSuccess { _messages.tryEmit(UiText.StringResource(R.string.message_renamed)) }
                 .onFailure {
                     _messages.tryEmit(UiText.StringResource(R.string.message_rename_failed))
@@ -158,7 +196,7 @@ class PlaylistDetailViewModel @AssistedInject constructor(
 
     fun delete() {
         viewModelScope.launch {
-            runCatching { libraryRepository.deletePlaylist(key.playlistId) }
+            runSuspendCatching { libraryRepository.deletePlaylist(key.playlistId) }
                 .onSuccess { _deleted.value = true }
                 .onFailure {
                     _messages.tryEmit(UiText.StringResource(R.string.message_delete_failed))
@@ -185,7 +223,7 @@ fun PlaylistDetailScreen(
     val playlist by viewModel.playlist.collectAsStateWithLifecycle()
     val entries by viewModel.entries.collectAsStateWithLifecycle()
     val deleted by viewModel.deleted.collectAsStateWithLifecycle()
-    val reordering by viewModel.reordering.collectAsStateWithLifecycle()
+    val mutating by viewModel.mutating.collectAsStateWithLifecycle()
     val title = playlist?.name ?: stringResource(R.string.playlist_default_name)
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -280,14 +318,29 @@ fun PlaylistDetailScreen(
                 )
             }
         } else {
+            val layoutDirection = LocalLayoutDirection.current
+            val entryKeys = remember(entries) {
+                val seen = HashMap<String, Int>()
+                entries.map { entry ->
+                    val base = entry.trackFingerprint.ifBlank { entry.semanticKey }
+                    val occurrence = seen.getOrDefault(base, 0)
+                    seen[base] = occurrence + 1
+                    "$base#$occurrence"
+                }
+            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding),
+                    .windowInsetsPadding(
+                        WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                    ),
                 contentPadding = PaddingValues(
-                    top = 8.dp,
-                    bottom = LocalMiniPlayerPadding.current + 16.dp
+                    start = innerPadding.calculateStartPadding(layoutDirection),
+                    top = innerPadding.calculateTopPadding() + 8.dp,
+                    end = innerPadding.calculateEndPadding(layoutDirection),
+                    bottom = innerPadding.calculateBottomPadding() +
+                        LocalMiniPlayerPadding.current + 16.dp
                 )
             ) {
                 item(key = "playlist_summary", contentType = "header") {
@@ -318,13 +371,14 @@ fun PlaylistDetailScreen(
                 }
                 itemsIndexed(
                     items = entries,
-                    key = { _, entry -> entry.position },
+                    key = { index, _ -> entryKeys[index] },
                     contentType = { _, _ -> "track" }
                 ) { index, entry ->
                     PlaylistEntryRow(
                         entry = entry,
-                        canMoveUp = !reordering && index > 0,
-                        canMoveDown = !reordering && index < entries.lastIndex,
+                        canMoveUp = !mutating && index > 0,
+                        canMoveDown = !mutating && index < entries.lastIndex,
+                        canRemove = !mutating,
                         onPlay = { viewModel.playEntry(entry) },
                         onMoveUp = { viewModel.moveEntry(entry, up = true) },
                         onMoveDown = { viewModel.moveEntry(entry, up = false) },
@@ -387,6 +441,7 @@ private fun PlaylistEntryRow(
     entry: PlaylistEntry,
     canMoveUp: Boolean,
     canMoveDown: Boolean,
+    canRemove: Boolean,
     onPlay: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
@@ -509,6 +564,7 @@ private fun PlaylistEntryRow(
                         menuExpanded = false
                         onRemove()
                     },
+                    enabled = canRemove,
                     leadingIcon = {
                         Icon(
                             painter = painterResource(DesignR.drawable.ic_delete),
@@ -537,6 +593,10 @@ private fun RenamePlaylistDialog(
                 state = nameState,
                 label = { Text(stringResource(R.string.playlist_name_label)) },
                 lineLimits = TextFieldLineLimits.SingleLine,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                onKeyboardAction = KeyboardActionHandler {
+                    if (name.isNotBlank()) onConfirm(name.trim())
+                },
                 modifier = Modifier.fillMaxWidth()
             )
         },

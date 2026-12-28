@@ -13,6 +13,7 @@
     <string name="theme_dark">深色</string>
     <string name="unrecognized_directory">无法识别所选目录，请选择内部存储或存储卡中的文件夹</string>
     <string name="whitelist_permission_failed">无法获取该目录的长期读取权限，请重试</string>
+    <string name="saf_picker_unavailable">当前设备没有可用的系统文件选择器</string>
     <string name="whitelist_read_failed">读取白名单目录失败</string>
     <string name="whitelist_updated">白名单已更新，正在重新扫描曲库</string>
     <string name="whitelist_update_failed">更新白名单失败：%1$s</string>
@@ -53,6 +54,8 @@
     <string name="whitelist_title">白名单目录</string>
     <string name="whitelist_subtitle">仅扫描这些目录下的本地音频（相对存储根目录）</string>
     <string name="whitelist_empty">尚未添加白名单目录，曲库将为空</string>
+    <string name="whitelist_repaired_warning">偏好设置文件因存储错误已自动修复。请重新确认或重置扫描目录以恢复曲库扫描。</string>
+    <string name="whitelist_confirm_default_button">确认默认目录</string>
     <string name="whitelist_remove_description">移除 %1$s</string>
     <string name="whitelist_add_button">添加目录</string>
     <string name="whitelist_reset_button">重置默认</string>
@@ -101,6 +104,10 @@
     <string name="library_tools_title">曲库与排序</string>
     <string name="library_tools_subtitle">过滤审计、扩展组件与拼音归类</string>
     <string name="audit_entry_subtitle">查看被屏蔽的伴奏/语音，支持单曲豁免</string>
+    <string name="cover_art_permission_title">同目录封面读取权限</string>
+    <string name="cover_art_permission_granted">已授权：可读取同目录 cover.jpg 等外挂封面</string>
+    <string name="cover_art_permission_missing">授予图片读取权限以加载同目录 cover.jpg、folder.png 等外挂封面</string>
+    <string name="cover_art_permission_button">授权</string>
     <string name="pinyin_fallback_title">未标注汉字按拼音归类</string>
     <string name="pinyin_fallback_description">适合华语或中英混排曲库；仅影响展示排序，不改写桥接标记</string>
     <string name="addons_title">扩展</string>
@@ -122,6 +129,7 @@
     <string name="addon_start_failed_permission">无法启动服务：权限被拒绝</string>
     <string name="addon_start_failed_invalid_state">无法启动服务：状态无效</string>
     <string name="addon_start_failed_unknown">无法启动服务</string>
+    <string name="addon_start_failed_with_detail">%1$s（%2$s）</string>
     <string name="playback_title">播放与外观</string>
     <string name="playback_subtitle">主题、音频直通、封面取色与网格密度</string>
     <string name="audio_offload_title">音频 Offload</string>
@@ -152,6 +160,7 @@
     <string name="import_result_merged_playlists">合并歌单</string>
     <string name="import_result_imported_rules">导入过滤规则</string>
     <string name="import_result_relinked_tracks">重新关联本机曲目</string>
+    <string name="import_result_preferences_skipped">注意：部分偏好设置（例如空扫描白名单）未能应用，已保留原有设置。</string>
     <string name="settings_build_commit">提交哈希：%1$s</string>
     <string name="settings_build_commit_time">提交时间：%1$s</string>
     <string name="settings_build_time">构建时间：%1$s</string>

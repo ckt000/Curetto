@@ -22,9 +22,12 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -51,8 +54,13 @@ class AddonDetailViewModel @AssistedInject constructor(
     private val _remainingMs = MutableStateFlow<Long?>(null)
     val remainingMs: StateFlow<Long?> = _remainingMs.asStateFlow()
 
-    private val _isActionInFlight = MutableStateFlow(false)
-    val isActionInFlight: StateFlow<Boolean> = _isActionInFlight.asStateFlow()
+    private val _actionInFlight = MutableStateFlow(false)
+    private val _startingService = MutableStateFlow(false)
+    val isActionInFlight: StateFlow<Boolean> = combine(
+        _actionInFlight,
+        _startingService
+    ) { acting, starting -> acting || starting }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private val _events = Channel<AddonDetailEvent>(Channel.BUFFERED)
     val events: Flow<AddonDetailEvent> = _events.receiveAsFlow()
@@ -60,7 +68,10 @@ class AddonDetailViewModel @AssistedInject constructor(
     private var refreshJob: Job? = null
     private var tickerJob: Job? = null
     private var startServiceJob: Job? = null
+    private var pendingStartJob: Job? = null
     private var resumed: Boolean = false
+    private var statusEpoch: Long = 0L
+    private var pendingStartAfterPermission: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -69,7 +80,18 @@ class AddonDetailViewModel @AssistedInject constructor(
                     addon.packageName == key.packageName && addon.addonId == key.addonId
                 }
                 _addon.value = match
-                val addonStatus = match?.status
+                if (match == null) {
+                    statusEpoch += 1L
+                    _status.value = null
+                    _remainingMs.value = null
+                    tickerJob?.cancel()
+                    tickerJob = null
+                    pendingStartJob?.cancel()
+                    pendingStartJob = null
+                    pendingStartAfterPermission = false
+                    return@collect
+                }
+                val addonStatus = match.status
                 if (_status.value == null && addonStatus != null) {
                     applyStatus(addonStatus)
                 }
@@ -80,7 +102,22 @@ class AddonDetailViewModel @AssistedInject constructor(
 
     fun onResume() {
         resumed = true
-        refresh()
+        if (pendingStartAfterPermission) {
+            pendingStartAfterPermission = false
+            pendingStartJob?.cancel()
+            pendingStartJob = viewModelScope.launch {
+                try {
+                    addonGateway.refreshAddons()
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // Status polling below checks whether the service came up.
+                }
+                awaitServiceRunning()
+            }
+        } else {
+            refresh(force = true)
+        }
         restartTickerIfNeeded()
     }
 
@@ -90,8 +127,15 @@ class AddonDetailViewModel @AssistedInject constructor(
         tickerJob = null
     }
 
-    fun refresh() {
-        if (refreshJob?.isActive == true) return
+    fun onPermissionActivityLaunched(withServiceStart: Boolean) {
+        if (withServiceStart) {
+            pendingStartAfterPermission = true
+        }
+    }
+
+    fun refresh(force: Boolean = false) {
+        if (!force && refreshJob?.isActive == true) return
+        refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             try {
                 addonGateway.refreshAddons()
@@ -105,11 +149,19 @@ class AddonDetailViewModel @AssistedInject constructor(
     }
 
     fun performAction(actionId: String, input: String? = null) {
-        if (_isActionInFlight.value) return
-        _isActionInFlight.value = true
+        if (_actionInFlight.value || _startingService.value) return
+        val currentAddon = _addon.value ?: return
+        val previousRunning = _status.value?.isRunning == true
+        _actionInFlight.value = true
+        statusEpoch += 1L
         viewModelScope.launch {
             try {
-                addonGateway.performAction(key.packageName, key.addonId, actionId, input)
+                addonGateway.performAction(
+                    currentAddon.packageName,
+                    currentAddon.addonId,
+                    actionId,
+                    input
+                )
                     .onSuccess { response ->
                         response.effects.forEach { effect ->
                             _events.send(AddonDetailEvent.Effect(effect))
@@ -130,6 +182,13 @@ class AddonDetailViewModel @AssistedInject constructor(
                             )
                         }
                         syncStatus()
+                        if (response.success &&
+                            previousRunning &&
+                            _status.value?.isRunning == true &&
+                            isStopOrResetAction(actionId)
+                        ) {
+                            awaitServiceTransitionFromRunning()
+                        }
                     }
                     .onFailure { error ->
                         _events.send(
@@ -140,15 +199,19 @@ class AddonDetailViewModel @AssistedInject constructor(
                         )
                     }
             } finally {
-                _isActionInFlight.value = false
+                _actionInFlight.value = false
             }
         }
     }
 
     fun startService(serviceClassName: String) {
         if (startServiceJob?.isActive == true) return
-        val expectedService = _addon.value?.descriptor?.serviceClassName?.takeIf { it.isNotBlank() }
-        if (expectedService == null || expectedService != serviceClassName) {
+        val currentAddon = _addon.value
+        val expectedService = currentAddon?.descriptor?.serviceClassName?.takeIf { it.isNotBlank() }
+        if (currentAddon == null ||
+            expectedService == null ||
+            expectedService != serviceClassName
+        ) {
             viewModelScope.launch {
                 _events.send(
                     AddonDetailEvent.Message(
@@ -159,23 +222,29 @@ class AddonDetailViewModel @AssistedInject constructor(
             }
             return
         }
+        _startingService.value = true
+        statusEpoch += 1L
         startServiceJob = viewModelScope.launch {
-            when (
-                val result = addonGateway.startAddonService(
-                    key.packageName,
-                    serviceClassName,
-                    null
-                )
-            ) {
-                is AddonStartResult.Started -> awaitServiceRunning()
-                is AddonStartResult.Failed -> {
-                    _events.send(
-                        AddonDetailEvent.Message(
-                            messageRes = mapStartFailureRes(result.reason),
-                            detail = result.detail
-                        )
+            try {
+                when (
+                    val result = addonGateway.startAddonService(
+                        currentAddon.packageName,
+                        serviceClassName,
+                        null
                     )
+                ) {
+                    is AddonStartResult.Started -> awaitServiceRunning()
+                    is AddonStartResult.Failed -> {
+                        _events.send(
+                            AddonDetailEvent.Message(
+                                messageRes = mapStartFailureRes(result.reason),
+                                detail = result.detail
+                            )
+                        )
+                    }
                 }
+            } finally {
+                _startingService.value = false
             }
         }
     }
@@ -183,6 +252,7 @@ class AddonDetailViewModel @AssistedInject constructor(
     private suspend fun awaitServiceRunning() {
         val maxAttempts = (SERVICE_START_TIMEOUT_MS / SERVICE_START_POLL_MS).toInt() + 1
         repeat(maxAttempts) { attempt ->
+            if (_addon.value == null) return
             syncStatus()
             if (_status.value?.isRunning == true) {
                 restartTickerIfNeeded()
@@ -194,13 +264,26 @@ class AddonDetailViewModel @AssistedInject constructor(
         }
     }
 
+    private suspend fun awaitServiceTransitionFromRunning() {
+        repeat(STOP_POLL_ATTEMPTS) {
+            delay(STOP_POLL_INTERVAL_MS)
+            if (_addon.value == null) return
+            syncStatus()
+            if (_status.value?.isRunning != true) return
+        }
+    }
+
     private suspend fun syncStatus() {
-        addonGateway.getStatus(key.packageName, key.addonId).onSuccess { status ->
+        val currentAddon = _addon.value ?: return
+        val requestEpoch = statusEpoch
+        addonGateway.getStatus(currentAddon.packageName, currentAddon.addonId).onSuccess { status ->
+            if (_addon.value == null || requestEpoch != statusEpoch) return@onSuccess
             applyStatus(status)
         }
     }
 
     private fun applyStatus(status: AddonStatus) {
+        statusEpoch += 1L
         _status.value = status
         _remainingMs.value = interpolatedRemainingMs(
             countdownRemainingMs = status.countdownRemainingMs,
@@ -211,7 +294,7 @@ class AddonDetailViewModel @AssistedInject constructor(
     }
 
     private fun restartTickerIfNeeded() {
-        if (!resumed || _status.value?.isRunning != true) {
+        if (!resumed || _addon.value == null || _status.value?.isRunning != true) {
             tickerJob?.cancel()
             tickerJob = null
             return
@@ -230,6 +313,7 @@ class AddonDetailViewModel @AssistedInject constructor(
                 _remainingMs.value = remainingMs
                 delay(TICKER_INTERVAL_MS)
                 if (!resumed) break
+                val currentAddon = _addon.value ?: break
                 val latest = _status.value ?: break
                 if (!latest.isRunning) break
                 val now = SystemClock.elapsedRealtime()
@@ -238,8 +322,13 @@ class AddonDetailViewModel @AssistedInject constructor(
                 if (!zeroReached && !periodicSync) continue
                 if (zeroReached) zeroCountdownSynced = true
                 lastSyncElapsedMs = now
-                val updated = addonGateway.getStatus(key.packageName, key.addonId)
-                    .getOrNull() ?: continue
+                val requestEpoch = statusEpoch
+                val updated = addonGateway.getStatus(
+                    currentAddon.packageName,
+                    currentAddon.addonId
+                ).getOrNull() ?: continue
+                if (_addon.value == null || requestEpoch != statusEpoch) continue
+                statusEpoch += 1L
                 _status.value = updated
                 val updatedRemainingMs = interpolatedRemainingMs(
                     countdownRemainingMs = updated.countdownRemainingMs,
@@ -254,6 +343,10 @@ class AddonDetailViewModel @AssistedInject constructor(
             }
         }
     }
+
+    private fun isStopOrResetAction(actionId: String): Boolean =
+        actionId.contains("stop", ignoreCase = true) ||
+            actionId.contains("reset", ignoreCase = true)
 
     @StringRes
     private fun mapStartFailureRes(reason: AddonStartFailureReason): Int = when (reason) {
@@ -274,3 +367,5 @@ private const val TICKER_INTERVAL_MS = 1_000L
 private const val STATUS_SYNC_INTERVAL_MS = 10_000L
 private const val SERVICE_START_POLL_MS = 500L
 private const val SERVICE_START_TIMEOUT_MS = 5_000L
+private const val STOP_POLL_ATTEMPTS = 3
+private const val STOP_POLL_INTERVAL_MS = 300L

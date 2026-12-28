@@ -430,7 +430,7 @@ private fun TextInputDialogView(
                         onAction(element.actionId, AddonCodec.encodeSingleValueInput(input))
                         showDialog = false
                     },
-                    enabled = valid && !isActionInFlight
+                    enabled = element.enabled && valid && !isActionInFlight
                 ) {
                     Text(text = element.confirmLabel.clampedForRender())
                 }
@@ -471,7 +471,7 @@ private fun ConfirmDialogView(
                         onAction(element.actionId, null)
                         showDialog = false
                     },
-                    enabled = !isActionInFlight,
+                    enabled = element.enabled && !isActionInFlight,
                     colors = if (element.destructive) {
                         ButtonDefaults.textButtonColors(
                             contentColor = MaterialTheme.colorScheme.error
@@ -495,9 +495,7 @@ private fun ConfirmDialogView(
 @Composable
 private fun CopyableFieldView(element: CopyableField, onCopy: (CopyableField) -> Unit) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .optionalTestTag(element.testTag)
+        modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -524,7 +522,8 @@ private fun CopyableFieldView(element: CopyableField, onCopy: (CopyableField) ->
             )
             OutlinedButton(
                 onClick = { onCopy(element) },
-                enabled = element.enabled && element.value.isNotEmpty()
+                enabled = element.enabled && element.value.isNotEmpty(),
+                modifier = Modifier.optionalTestTag(element.testTag)
             ) {
                 Text(text = element.copyLabel.clampedForRender())
             }
@@ -579,8 +578,20 @@ private fun LogListView(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
-            element.entries.take(MAX_LOG_ENTRIES).forEach { entry ->
-                LogEntryRow(entry = entry)
+            val cappedEntries = element.entries.take(MAX_LOG_ENTRIES)
+            val keyedLogs = remember(cappedEntries) {
+                val seen = HashMap<String, Int>()
+                cappedEntries.map { entry ->
+                    val base = "${entry.timestampMs}:${entry.title}:${entry.summary}"
+                    val occurrence = seen.getOrDefault(base, 0)
+                    seen[base] = occurrence + 1
+                    "$base#$occurrence" to entry
+                }
+            }
+            keyedLogs.forEach { (stableKey, entry) ->
+                key(stableKey) {
+                    LogEntryRow(entry = entry)
+                }
             }
         }
     }

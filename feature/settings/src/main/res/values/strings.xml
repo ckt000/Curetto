@@ -13,6 +13,7 @@
     <string name="theme_dark">Dark</string>
     <string name="unrecognized_directory">Unable to recognize the selected folder; choose a folder on internal storage or SD card</string>
     <string name="whitelist_permission_failed">Unable to keep read access to this folder; try again</string>
+    <string name="saf_picker_unavailable">No system file picker is available on this device</string>
     <string name="whitelist_read_failed">Failed to read whitelist folders</string>
     <string name="whitelist_updated">Whitelist updated; rescanning library</string>
     <string name="whitelist_update_failed">Failed to update whitelist: %1$s</string>
@@ -55,6 +56,8 @@
     <string name="whitelist_title">Whitelisted Folders</string>
     <string name="whitelist_subtitle">Only local audio under these folders is scanned (relative to storage root)</string>
     <string name="whitelist_empty">No folders added yet; the library will be empty</string>
+    <string name="whitelist_repaired_warning">Preferences were repaired after a storage error. Please confirm or reset your scan folders to resume library scanning.</string>
+    <string name="whitelist_confirm_default_button">Confirm Default</string>
     <string name="whitelist_remove_description">Remove %1$s</string>
     <string name="whitelist_add_button">Add Folder</string>
     <string name="whitelist_reset_button">Reset to Default</string>
@@ -104,6 +107,10 @@
     <string name="library_tools_title">Library and Sorting</string>
     <string name="library_tools_subtitle">Filter audit, add-ons and pinyin sorting</string>
     <string name="audit_entry_subtitle">View blocked instrumentals and voice tracks; exempt single tracks</string>
+    <string name="cover_art_permission_title">Folder cover art access</string>
+    <string name="cover_art_permission_granted">Granted: Curetto can read sibling cover images such as cover.jpg</string>
+    <string name="cover_art_permission_missing">Allow photo access to load sibling cover images such as cover.jpg or folder.png</string>
+    <string name="cover_art_permission_button">Grant</string>
     <string name="pinyin_fallback_title">Sort unmarked Han by pinyin</string>
     <string name="pinyin_fallback_description">Suitable for Mandarin or mixed Chinese/English libraries; affects display sorting only and does not rewrite bridge markers</string>
     <string name="addons_title">Add-ons</string>
@@ -125,6 +132,7 @@
     <string name="addon_start_failed_permission">Unable to start service: permission denied</string>
     <string name="addon_start_failed_invalid_state">Unable to start service: invalid state</string>
     <string name="addon_start_failed_unknown">Unable to start service</string>
+    <string name="addon_start_failed_with_detail">%1$s (%2$s)</string>
     <string name="playback_title">Playback and Appearance</string>
     <string name="playback_subtitle">Theme, audio offload, artwork color mode and grid density</string>
     <string name="audio_offload_title">Audio Offload</string>
@@ -155,6 +163,7 @@
     <string name="import_result_merged_playlists">Merged playlists</string>
     <string name="import_result_imported_rules">Imported filter rules</string>
     <string name="import_result_relinked_tracks">Relinked local tracks</string>
+    <string name="import_result_preferences_skipped">Warning: some preferences (such as an empty whitelist) could not be applied and existing values were kept.</string>
     <string name="settings_build_commit">Commit hash: %1$s</string>
     <string name="settings_build_commit_time">Commit time: %1$s</string>
     <string name="settings_build_time">Build time: %1$s</string>
