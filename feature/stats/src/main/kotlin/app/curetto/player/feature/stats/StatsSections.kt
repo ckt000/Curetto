@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -240,7 +241,11 @@ internal fun SummarySection(report: RecapReport) {
             )
             MetricCard(
                 title = stringResource(R.string.metric_valid_plays),
-                value = stringResource(R.string.plays_count, report.totalValidPlays),
+                value = pluralStringResource(
+                    R.plurals.plays_count,
+                    report.totalValidPlays,
+                    report.totalValidPlays
+                ),
                 modifier = Modifier.weight(1f)
             )
         }
@@ -260,8 +265,9 @@ internal fun SummarySection(report: RecapReport) {
             )
         }
         Text(
-            text = stringResource(
-                R.string.summary_distinct_tracks,
+            text = pluralStringResource(
+                R.plurals.summary_distinct_tracks,
+                report.distinctTracksPlayed,
                 report.distinctTracksPlayed
             ),
             style = MaterialTheme.typography.bodySmall,
@@ -371,7 +377,11 @@ private fun TopTrackRow(rank: Int, stat: RankedTrackStat) {
         Spacer(modifier = Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End) {
             Text(
-                text = stringResource(R.string.plays_count, stat.validPlayCount),
+                text = pluralStringResource(
+                    R.plurals.plays_count,
+                    stat.validPlayCount,
+                    stat.validPlayCount
+                ),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1
@@ -447,8 +457,9 @@ private fun TopArtistRow(rank: Int, stat: RankedArtistStat) {
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = stringResource(
-                    R.string.artist_plays_summary,
+                text = pluralStringResource(
+                    R.plurals.artist_plays_summary,
+                    stat.validPlayCount,
                     stat.validPlayCount,
                     formatDurationMs(stat.totalListenedMs)
                 ),

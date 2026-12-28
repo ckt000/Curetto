@@ -14,10 +14,14 @@
     <string name="empty_stats_body">播放歌曲后，这里会生成你的聆听回顾与分享海报。</string>
     <string name="metric_total_listening">总聆听时长</string>
     <string name="metric_valid_plays">有效播放</string>
-    <string name="plays_count">%1$d 次</string>
+    <plurals name="plays_count">
+        <item quantity="other">%1$d 次</item>
+    </plurals>
     <string name="metric_hires_ratio">Hi-Res 占比</string>
     <string name="metric_peak_hour">最常听时段</string>
-    <string name="summary_distinct_tracks">共播放 %1$d 首不同曲目</string>
+    <plurals name="summary_distinct_tracks">
+        <item quantity="other">共播放 %1$d 首不同曲目</item>
+    </plurals>
     <string name="section_top_tracks">Top 10 单曲</string>
     <string name="section_top_tracks_subtitle">按有效播放次数排序</string>
     <string name="empty_top_tracks">暂无歌曲排行</string>
@@ -25,7 +29,9 @@
     <string name="section_top_artists">Top 10 艺人</string>
     <string name="section_top_artists_subtitle">按作为主艺人的有效播放次数排序</string>
     <string name="empty_top_artists">暂无艺人排行</string>
-    <string name="artist_plays_summary">%1$d 次有效播放 · %2$s</string>
+    <plurals name="artist_plays_summary">
+        <item quantity="other">%1$d 次有效播放 · %2$s</item>
+    </plurals>
     <string name="section_top_albums">Top 10 专辑</string>
     <string name="section_top_albums_subtitle">按累计有效播放时长排序</string>
     <string name="empty_top_albums">暂无专辑排行</string>
@@ -46,7 +52,9 @@
     <string name="poster_section_top_albums">TOP 10 专辑</string>
     <string name="poster_section_top_tracks">TOP 10 单曲</string>
     <string name="poster_section_top_artists">TOP 10 艺人</string>
-    <string name="poster_valid_plays_hires">%1$d 次有效播放 · Hi-Res %2$s</string>
+    <plurals name="poster_valid_plays_hires">
+        <item quantity="other">%1$d 次有效播放 · Hi-Res %2$s</item>
+    </plurals>
     <string name="poster_peak_hour">最常听时段 %1$s</string>
     <string name="poster_empty_rankings">暂无排行数据</string>
     <string name="poster_footer">本地 Hi-Fi 音乐 · 聆听回顾</string>

@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -247,8 +248,9 @@ private fun PosterHero(report: RecapReport) {
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = stringResource(
-                R.string.poster_valid_plays_hires,
+            text = pluralStringResource(
+                R.plurals.poster_valid_plays_hires,
+                report.totalValidPlays,
                 report.totalValidPlays,
                 formatHiResRatio(report.hiResPlayRatio)
             ),
@@ -411,7 +413,11 @@ private fun PosterTrackRow(rank: Int, stat: RankedTrackStat) {
         )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
-            text = stringResource(R.string.plays_count, stat.validPlayCount),
+            text = pluralStringResource(
+                R.plurals.plays_count,
+                stat.validPlayCount,
+                stat.validPlayCount
+            ),
             color = Color.White.copy(alpha = 0.8f),
             fontSize = 8.5.sp,
             lineHeight = 11.sp,
@@ -458,7 +464,11 @@ private fun PosterArtistRow(rank: Int, stat: RankedArtistStat) {
         )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
-            text = stringResource(R.string.plays_count, stat.validPlayCount),
+            text = pluralStringResource(
+                R.plurals.plays_count,
+                stat.validPlayCount,
+                stat.validPlayCount
+            ),
             color = Color.White.copy(alpha = 0.8f),
             fontSize = 8.5.sp,
             lineHeight = 11.sp,
