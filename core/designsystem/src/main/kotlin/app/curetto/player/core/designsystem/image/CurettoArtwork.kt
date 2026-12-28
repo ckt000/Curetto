@@ -35,10 +35,15 @@ fun CurettoArtwork(
     alignment: Alignment = Alignment.Center,
     placeholder: Painter? = null,
     error: Painter? = null,
-    clipToBounds: Boolean = true
+    clipToBounds: Boolean = true,
+    trackScoped: Boolean = false
 ) {
     CurettoArtwork(
-        model = AudioArtwork(contentUri = contentUri, albumKey = albumKey),
+        model = AudioArtwork(
+            contentUri = contentUri,
+            albumKey = albumKey,
+            trackScoped = trackScoped
+        ),
         contentDescription = contentDescription,
         modifier = modifier,
         shape = shape,

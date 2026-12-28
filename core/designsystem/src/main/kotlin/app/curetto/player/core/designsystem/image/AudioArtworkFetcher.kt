@@ -21,6 +21,10 @@ import java.nio.ByteBuffer
 import java.util.LinkedHashMap
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -39,80 +43,93 @@ class AudioArtworkFetcher private constructor(
 ) : Fetcher {
 
     override suspend fun fetch(): FetchResult? = withContext(Dispatchers.IO) {
-        val target = TargetSize.from(options)
-        val audioUri = data.contentUri?.trim()?.takeIf { it.isNotEmpty() }
-        val directFallback = fallbackUri?.takeIf { it.isNotBlank() }
-        val useNegativeCache = audioUri != null && directFallback == null
+        fetchGate.withPermit {
+            val target = TargetSize.from(options)
+            val audioUri = data.contentUri?.trim()?.takeIf { it.isNotEmpty() }
+            val directFallback = fallbackUri?.takeIf { it.isNotBlank() }
+            val useNegativeCache = audioUri != null && directFallback == null
 
-        if (useNegativeCache && audioUri != null && isNegativeCached(audioUri)) {
-            return@withContext null
-        }
-
-        if (audioUri != null) {
-            val embedded = runCatching { readEmbeddedPicture(context, audioUri) }.getOrNull()
-            val image = embedded?.let { decodeBytes(it, target) }
-            if (image != null) {
-                if (useNegativeCache) clearNegativeArtwork(audioUri)
-                return@withContext ImageFetchResult(
-                    image,
-                    isSampled = true,
-                    dataSource = DataSource.DISK
-                )
+            if (useNegativeCache && audioUri != null && isNegativeCached(audioUri)) {
+                return@withPermit null
             }
-        }
 
-        if (directFallback != null) {
-            val image = decodeUri(directFallback, target)
-            if (image != null) {
-                return@withContext ImageFetchResult(
-                    image,
-                    isSampled = true,
-                    dataSource = DataSource.DISK
-                )
-            }
-        }
-
-        if (audioUri != null) {
-            val sibling = runCatching { findSiblingArtworkUri(context, audioUri) }.getOrNull()
-            if (sibling != null) {
-                val image = decodeUri(sibling.toString(), target)
-                if (image != null) {
+            if (audioUri != null) {
+                val embedded = runCatching { readEmbeddedPicture(context, audioUri) }.getOrNull()
+                currentCoroutineContext().ensureActive()
+                val decoded = embedded?.let { decodeBytes(it, target) }
+                currentCoroutineContext().ensureActive()
+                if (decoded != null) {
                     if (useNegativeCache) clearNegativeArtwork(audioUri)
-                    return@withContext ImageFetchResult(
-                        image,
-                        isSampled = true,
+                    return@withPermit ImageFetchResult(
+                        decoded.image,
+                        isSampled = decoded.isSampled,
                         dataSource = DataSource.DISK
                     )
                 }
             }
-        }
 
-        if (useNegativeCache && audioUri != null) {
-            cacheNegativeArtwork(audioUri)
-        }
+            if (directFallback != null) {
+                val decoded = decodeUri(directFallback, target)
+                currentCoroutineContext().ensureActive()
+                if (decoded != null) {
+                    return@withPermit ImageFetchResult(
+                        decoded.image,
+                        isSampled = decoded.isSampled,
+                        dataSource = DataSource.DISK
+                    )
+                }
+            }
 
-        null
+            if (audioUri != null) {
+                val sibling = runCatching { findSiblingArtworkUri(context, audioUri) }.getOrNull()
+                currentCoroutineContext().ensureActive()
+                if (sibling != null) {
+                    val decoded = decodeUri(sibling.toString(), target)
+                    currentCoroutineContext().ensureActive()
+                    if (decoded != null) {
+                        if (useNegativeCache) clearNegativeArtwork(audioUri)
+                        return@withPermit ImageFetchResult(
+                            decoded.image,
+                            isSampled = decoded.isSampled,
+                            dataSource = DataSource.DISK
+                        )
+                    }
+                }
+            }
+
+            if (useNegativeCache && audioUri != null) {
+                cacheNegativeArtwork(audioUri)
+            }
+
+            null
+        }
     }
 
-    private fun decodeBytes(bytes: ByteArray, target: TargetSize): Image? = runCatching {
+    private fun decodeBytes(bytes: ByteArray, target: TargetSize): DecodedArtwork? = runCatching {
         decodeSource(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), target)
     }.getOrNull()
 
-    private fun decodeUri(uriString: String, target: TargetSize): Image? = runCatching {
+    private fun decodeUri(uriString: String, target: TargetSize): DecodedArtwork? = runCatching {
         val uri = Uri.parse(uriString)
         decodeSource(ImageDecoder.createSource(context.contentResolver, uri), target)
     }.getOrNull()
 
-    private fun decodeSource(source: ImageDecoder.Source, target: TargetSize): Image? =
+    private fun decodeSource(source: ImageDecoder.Source, target: TargetSize): DecodedArtwork? =
         runCatching {
+            var sampled = false
             val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
                 // Software bitmaps keep memory accounting simple and can be sampled by Compose.
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 val size = fitWithin(info.size.width, info.size.height, target)
-                if (size != null) decoder.setTargetSize(size.first, size.second)
+                if (size != null) {
+                    decoder.setTargetSize(size.first, size.second)
+                    sampled = true
+                }
             }
-            bitmap.asImage()
+            DecodedArtwork(bitmap.asImage(), sampled)
         }.getOrNull()
+
+    private class DecodedArtwork(val image: Image, val isSampled: Boolean)
 
     class Factory(private val context: Context) : Fetcher.Factory<AudioArtwork> {
         override fun create(
@@ -139,6 +156,12 @@ class AudioArtworkFetcher private constructor(
         /** Hard cap used when the request does not pin a dimension; keeps memory bounded. */
         const val MAX_ARTWORK_SIZE = 1024
 
+        /**
+         * How many fetches may materialise an embedded picture at once. Each in-flight fetch
+         * holds the full picture, so a fast fling must not be able to pile several up.
+         */
+        const val MAX_CONCURRENT_FETCHES = 3
+
         /** Upper bound for the negative artwork cache so missing lookups cannot grow unbounded. */
         const val MAX_NEGATIVE_CACHE_ENTRIES = 256
 
@@ -147,6 +170,9 @@ class AudioArtworkFetcher private constructor(
 
         /** Access-order LRU map of audio URI to the elapsedRealtime() of the failed lookup. */
         private val negativeArtworkCache = LinkedHashMap<String, Long>(64, 0.75f, true)
+
+        /** Bounds how many fetches hold a materialised embedded picture at the same time. */
+        private val fetchGate = Semaphore(MAX_CONCURRENT_FETCHES)
 
         val SIBLING_ART_NAMES = listOf(
             "cover.jpg",

@@ -33,6 +33,39 @@ private val LYRIC_TRANSLATION_SPACING = 2.dp
 private val LYRIC_SLOT_GAP = 6.dp
 
 /**
+ * Start times of a lyric list, kept once per track so a playback tick does not rescan every line.
+ * Sorted lists are searched by binary search; an unsorted list keeps the linear last-match scan.
+ */
+class LyricTimeline(lines: List<LrcLine>) {
+    private val starts = LongArray(lines.size) { index -> lines[index].startTimeMs }
+    private val isSorted = (1 until starts.size).all { index -> starts[index] >= starts[index - 1] }
+
+    /** Index of the last line starting at or before [timeMs], or -1 when all start later. */
+    fun indexAtOrBefore(timeMs: Long): Int {
+        if (!isSorted) {
+            var last = -1
+            for (index in starts.indices) {
+                if (starts[index] <= timeMs) last = index
+            }
+            return last
+        }
+        var low = 0
+        var high = starts.size - 1
+        var result = -1
+        while (low <= high) {
+            val middle = (low + high) ushr 1
+            if (starts[middle] <= timeMs) {
+                result = middle
+                low = middle + 1
+            } else {
+                high = middle - 1
+            }
+        }
+        return result
+    }
+}
+
+/**
  * Two centered lyric lines: the active line is highlighted and, when [showNextLine] is true, the
  * following line is shown as a faded preview. The view does not handle taps itself, so a parent
  * container's click action can treat the whole preview as one target. The active line renders
@@ -67,12 +100,12 @@ fun TwoLineLyricsView(
     emptyText: String = stringResource(R.string.no_lyrics),
     showNextLine: Boolean = true
 ) {
-    val currentIndex = remember(lines, currentTimeMs) {
+    val timeline = remember(lines) { LyricTimeline(lines) }
+    val currentIndex = remember(timeline, currentTimeMs) {
         if (lines.isEmpty()) {
             -1
         } else {
-            val index = lines.indexOfLast { it.startTimeMs <= currentTimeMs }
-            if (index < 0) 0 else index
+            timeline.indexAtOrBefore(currentTimeMs).coerceAtLeast(0)
         }
     }
     val hasTransliteration = remember(lines) {
