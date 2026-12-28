@@ -31,6 +31,16 @@ class FingerprintGeneratorTest {
     }
 
     @Test
+    fun shortAudioFingerprintIgnoresTrailingTagBytes() {
+        val audio = ByteArray(1000) { ((it * 17 + 3) and 0xFF).toByte() }
+        val fileA = audio + ByteArray(500) { 0x11 }
+        val fileB = audio + ByteArray(500) { 0x22 }
+        val first = generate(fileA, 0L, audio.size.toLong())
+        val second = generate(fileB, 0L, audio.size.toLong())
+        assertEquals(first, second)
+    }
+
+    @Test
     fun fingerprintChangesWithAudioMetadata() {
         val file = ByteArray(30_000) { (it and 0xFF).toByte() }
         val base = generate(file, 0L, file.size.toLong(), sampleRate = 44100, bitDepth = 16)

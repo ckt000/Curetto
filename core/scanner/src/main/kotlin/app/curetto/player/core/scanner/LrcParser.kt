@@ -5,21 +5,27 @@ import app.curetto.player.core.model.LrcLine
 /**
  * Parses LRC lyrics, including enhanced LRC inline word timing tags.
  *
- * Supports `[mm:ss.xx]`, `[mm:ss.xxx]` and `[mm:ss]` timestamps, several timestamps on one line,
- * and enhanced LRC inline tags such as `<00:13.54>` inside timed line content. Lines that share a
- * timestamp are merged: the first line becomes [LrcLine.primaryText], a single translated line
- * becomes [LrcLine.secondaryText], and with three or more lines a Latin-dominant line is detected
- * as [LrcLine.transliterationText] while the remaining lines are joined with newlines into
- * [LrcLine.secondaryText]. The `[offset:N]` tag shifts timestamps by N milliseconds (positive
- * values delay the line). Text without any timestamp is returned as a plain (untimed) lyric list
- * with `startTimeMs = 0`.
+ * Supports `[mm:ss.xx]`, `[mm:ss.xxx]`, `[mm:ss]` and `[hh:mm:ss.xx]` timestamps, several
+ * timestamps on one line (with optional whitespace between them), and enhanced LRC inline tags such
+ * as `<00:13.54>` inside timed line content. Lines that share a timestamp are merged: the first
+ * line becomes [LrcLine.primaryText], a single translated line becomes [LrcLine.secondaryText],
+ * and with three or more lines a Latin-dominant line is detected as [LrcLine.transliterationText]
+ * while the remaining lines are joined with newlines into [LrcLine.secondaryText]. The standalone
+ * `[offset:N]` metadata tag follows the mainstream LRC sign convention: positive values advance
+ * lyrics earlier by N milliseconds and negative values delay them. Offset magnitudes are clamped to
+ * one hour. Text without any timestamp is returned as a plain (untimed) lyric list with
+ * `startTimeMs = 0`.
  */
 object LrcParser {
     /** Upper bound for an LRC document, matching the TTML cap. */
     const val MAX_LRC_BYTES: Int = 2 * 1024 * 1024
 
-    private val TIME_TAG = Regex("\\[(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]")
-    private val OFFSET_TAG = Regex("\\[offset\\s*:\\s*([+-]?\\d+)\\s*]", RegexOption.IGNORE_CASE)
+    /** Upper bound for `[offset:N]` magnitude (1 hour) to avoid shifting timestamps wildly. */
+    private const val MAX_OFFSET_MS: Long = 3_600_000L
+
+    private val TIME_TAG =
+        Regex("\\[(?:(\\d{1,2}):)?(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]")
+    private val OFFSET_TAG = Regex("^\\[offset\\s*:\\s*([+-]?\\d+)\\s*]$", RegexOption.IGNORE_CASE)
     private val METADATA_TAG = Regex("^\\[[a-zA-Z#]+:[^\\]]*]$")
     private val ELRC_INLINE_TAG = Regex("<\\d{1,3}:\\d{2}(?::\\d{2})?(?:[.:]\\d{1,3})?>")
 
@@ -31,7 +37,7 @@ object LrcParser {
     fun parse(text: String): List<LrcLine> {
         if (text.isEmpty() || text.length > MAX_LRC_BYTES) return emptyList()
         val cleaned = text.removePrefix("\uFEFF")
-        val offsetMs = OFFSET_TAG.find(cleaned)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+        val offsetMs = parseOffsetMs(cleaned)
         val timed = LinkedHashMap<Long, MutableList<String>>()
         val plainLines = mutableListOf<String>()
         var hasTimed = false
@@ -48,11 +54,12 @@ object LrcParser {
             val content = ELRC_INLINE_TAG.replace(rawContent, "").trim()
             if (content.isEmpty()) continue
             for (match in matches) {
-                val minutes = match.groupValues[1].toLongOrNull() ?: continue
-                val seconds = match.groupValues[2].toLongOrNull() ?: continue
-                val millis = parseMillis(match.groupValues[3])
-                val rawTime = minutes * 60_000L + seconds * 1000L + millis
-                val startTimeMs = (rawTime + offsetMs).coerceAtLeast(0L)
+                val hours = match.groupValues[1].toLongOrNull() ?: 0L
+                val minutes = match.groupValues[2].toLongOrNull() ?: continue
+                val seconds = match.groupValues[3].toLongOrNull() ?: continue
+                val millis = parseMillis(match.groupValues[4])
+                val rawTime = hours * 3_600_000L + minutes * 60_000L + seconds * 1000L + millis
+                val startTimeMs = (rawTime - offsetMs).coerceAtLeast(0L)
                 timed.getOrPut(startTimeMs) { mutableListOf() }.add(content)
             }
         }
@@ -72,9 +79,26 @@ object LrcParser {
         }
     }
 
+    private fun parseOffsetMs(text: String): Long {
+        for (rawLine in text.lineSequence()) {
+            val match = OFFSET_TAG.matchEntire(rawLine.trim()) ?: continue
+            val rawValue = match.groupValues[1]
+            val parsed = rawValue.toLongOrNull()
+            return if (parsed != null) {
+                parsed.coerceIn(-MAX_OFFSET_MS, MAX_OFFSET_MS)
+            } else if (rawValue.startsWith('-')) {
+                -MAX_OFFSET_MS
+            } else {
+                MAX_OFFSET_MS
+            }
+        }
+        return 0L
+    }
+
     /**
-     * Returns the timestamp tags that start the line and directly follow each other. A timestamp
-     * that appears inside the lyric text is content, not a second timed line.
+     * Returns the timestamp tags that start the line and directly follow each other (allowing
+     * optional whitespace between them). A timestamp that appears inside the lyric text is content,
+     * not a second timed line.
      */
     private fun leadingTimeTags(line: String): List<MatchResult> {
         val matches = mutableListOf<MatchResult>()
@@ -83,6 +107,7 @@ object LrcParser {
             val match = TIME_TAG.matchAt(line, index) ?: break
             matches.add(match)
             index = match.range.last + 1
+            while (index < line.length && line[index].isWhitespace()) index++
         }
         return matches
     }
@@ -95,11 +120,7 @@ object LrcParser {
         if (primaryIsLatin && !hasLatinExtra) {
             return extras.joinToString("\n").takeIf { it.isNotBlank() } to null
         }
-        val transliterationIndex = when {
-            looksLikeTransliteration(extras[0]) -> 0
-            looksLikeTransliteration(extras[1]) -> 1
-            else -> -1
-        }
+        val transliterationIndex = extras.indexOfFirst { looksLikeTransliteration(it) }
         if (transliterationIndex < 0) {
             return extras.joinToString("\n").takeIf { it.isNotBlank() } to null
         }

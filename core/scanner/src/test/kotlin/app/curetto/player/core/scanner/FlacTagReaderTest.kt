@@ -128,6 +128,72 @@ class FlacTagReaderTest {
         }
     }
 
+    @Test
+    fun capsStreamInfoReadAndSkipsDeclaredExcessBytes() {
+        val out = ByteArrayOutputStream()
+        out.write("fLaC".toByteArray(Charsets.ISO_8859_1))
+        val oversizedInfo = ByteArray(40)
+        val packed = (44100L shl 44) or (1L shl 41) or (15L shl 36) or 132300L
+        for (index in 0 until 8) {
+            oversizedInfo[10 + index] = (packed ushr (56 - index * 8)).toByte()
+        }
+        writeBlock(out, 0, oversizedInfo, last = false)
+        val comment = ByteArrayOutputStream()
+        writeIntLE(comment, 4)
+        comment.write("test".toByteArray(Charsets.UTF_8))
+        writeIntLE(comment, 1)
+        val entry = "TITLE=After Excess".toByteArray(Charsets.UTF_8)
+        writeIntLE(comment, entry.size)
+        comment.write(entry)
+        writeBlock(out, 4, comment.toByteArray(), last = true)
+
+        val tags = FlacTagReader.read(out.toByteArray())
+        assertNotNull(tags)
+        assertEquals(44100, tags!!.sampleRate)
+        assertEquals("After Excess", tags.title)
+    }
+
+    @Test
+    fun excludesMetadataBytesFromBitRate() {
+        val small = buildFlacWithPictureSize(16)
+        val large = buildFlacWithPictureSize(16_384)
+        val smallTags = FlacTagReader.read(small)
+        val largeTags = FlacTagReader.read(large)
+        assertNotNull(smallTags)
+        assertNotNull(largeTags)
+        assertEquals(smallTags!!.bitRate, largeTags!!.bitRate)
+    }
+
+    @Test
+    fun rejectsExcessiveMetadataBlockCount() {
+        val out = ByteArrayOutputStream()
+        out.write("fLaC".toByteArray(Charsets.ISO_8859_1))
+        val info = ByteArray(34)
+        val packed = (44100L shl 44) or (1L shl 41) or (15L shl 36) or 132300L
+        for (index in 0 until 8) {
+            info[10 + index] = (packed ushr (56 - index * 8)).toByte()
+        }
+        writeBlock(out, 0, info, last = false)
+        repeat(1025) {
+            writeBlock(out, 1, ByteArray(0), last = false)
+        }
+        assertNull(FlacTagReader.read(out.toByteArray()))
+    }
+
+    private fun buildFlacWithPictureSize(pictureSize: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write("fLaC".toByteArray(Charsets.ISO_8859_1))
+        val info = ByteArray(34)
+        val packed = (44100L shl 44) or (1L shl 41) or (15L shl 36) or 132300L
+        for (index in 0 until 8) {
+            info[10 + index] = (packed ushr (56 - index * 8)).toByte()
+        }
+        writeBlock(out, 0, info, last = false)
+        writeBlock(out, 6, ByteArray(pictureSize) { 7 }, last = true)
+        repeat(1024) { out.write(0xAA) }
+        return out.toByteArray()
+    }
+
     private fun buildFlacWithVorbisPayload(vorbisPayload: ByteArray): ByteArray {
         val out = ByteArrayOutputStream()
         out.write("fLaC".toByteArray(Charsets.ISO_8859_1))

@@ -13,7 +13,8 @@ import java.nio.charset.StandardCharsets
  * `id3 ` chunk (delegated to [Id3v2TagReader]). The `data` payload is skipped, never buffered.
  */
 object WavTagReader {
-    private const val MAX_FMT_BYTES = 64
+    private const val MIN_FMT_BYTES = 16L
+    private const val MAX_CHUNKS = 4096
     private const val MAX_LIST_BYTES = 1024 * 1024
     private const val MAX_ID3_CHUNK_BYTES = 8 * 1024 * 1024
     private const val MAX_PLAUSIBLE_SAMPLE_RATE = 768_000
@@ -46,27 +47,38 @@ object WavTagReader {
         var listTrack: Int? = null
         var id3Tags: AudioTags? = null
         var position = 12L
-        while (true) {
+        var chunkCount = 0
+        while (chunkCount < MAX_CHUNKS) {
             val chunkHeader = ByteStreams.readUpTo(input, 8)
             if (chunkHeader.size < 8) break
+            chunkCount++
             val chunkId = String(chunkHeader, 0, 4, StandardCharsets.ISO_8859_1)
             val chunkSize = ByteOps.readIntLE(chunkHeader, 4).toLong() and 0xFFFFFFFFL
             position += 8L
             val payloadStart = position
             when (chunkId) {
                 "fmt " -> {
-                    if (chunkSize in 16L..MAX_FMT_BYTES.toLong()) {
-                        val data = ByteStreams.readUpTo(input, chunkSize.toInt())
-                        if (data.size >= 16) {
+                    if (chunkSize >= MIN_FMT_BYTES) {
+                        val data = ByteStreams.readUpTo(input, MIN_FMT_BYTES.toInt())
+                        position += data.size.toLong()
+                        if (data.size >= MIN_FMT_BYTES.toInt()) {
                             channels = ByteOps.readShortLE(data, 2)
                             sampleRate = ByteOps.readIntLE(data, 4)
                             byteRate = ByteOps.readIntLE(data, 8)
                             bitsPerSample = ByteOps.readShortLE(data, 14)
+                        } else {
+                            break
                         }
-                        position += chunkSize
+                        val remainder = chunkSize - MIN_FMT_BYTES
+                        if (remainder > 0L) {
+                            val skipped = ByteStreams.skipFully(input, remainder)
+                            position += skipped
+                            if (skipped < remainder) break
+                        }
                     } else {
-                        ByteStreams.skipFully(input, chunkSize)
-                        position += chunkSize
+                        val skipped = ByteStreams.skipFully(input, chunkSize)
+                        position += skipped
+                        if (skipped < chunkSize) break
                     }
                 }
                 "data" -> {
@@ -74,13 +86,15 @@ object WavTagReader {
                         dataOffset = payloadStart
                         dataSize = chunkSize
                     }
-                    ByteStreams.skipFully(input, chunkSize)
-                    position += chunkSize
+                    val skipped = ByteStreams.skipFully(input, chunkSize)
+                    position += skipped
+                    if (skipped < chunkSize) break
                 }
                 "LIST" -> {
                     if (chunkSize > MAX_LIST_BYTES.toLong()) {
-                        ByteStreams.skipFully(input, chunkSize)
-                        position += chunkSize
+                        val skipped = ByteStreams.skipFully(input, chunkSize)
+                        position += skipped
+                        if (skipped < chunkSize) break
                     } else {
                         val data = ByteStreams.readUpTo(input, chunkSize.toInt())
                         val info = parseListInfo(data)
@@ -90,32 +104,37 @@ object WavTagReader {
                         if (listGenre == null) listGenre = info.genre
                         if (listYear == null) listYear = info.year
                         if (listTrack == null) listTrack = info.track
-                        position += chunkSize
+                        position += data.size.toLong()
+                        if (data.size.toLong() < chunkSize) break
                     }
                 }
-                "id3 " -> {
+                "id3 ", "ID3 " -> {
                     if (chunkSize > MAX_ID3_CHUNK_BYTES.toLong()) {
-                        ByteStreams.skipFully(input, chunkSize)
-                        position += chunkSize
+                        val skipped = ByteStreams.skipFully(input, chunkSize)
+                        position += skipped
+                        if (skipped < chunkSize) break
                     } else {
                         val data = ByteStreams.readUpTo(input, chunkSize.toInt())
-                        id3Tags = Id3v2TagReader.read(data)
-                        position += chunkSize
+                        Id3v2TagReader.read(data)?.let { id3Tags = it }
+                        position += data.size.toLong()
+                        if (data.size.toLong() < chunkSize) break
                     }
                 }
                 else -> {
-                    ByteStreams.skipFully(input, chunkSize)
-                    position += chunkSize
+                    val skipped = ByteStreams.skipFully(input, chunkSize)
+                    position += skipped
+                    if (skipped < chunkSize) break
                 }
             }
             if ((chunkSize and 1L) == 1L) {
-                ByteStreams.skipFully(input, 1L)
-                position += 1L
+                val skippedPad = ByteStreams.skipFully(input, 1L)
+                position += skippedPad
+                if (skippedPad < 1L) break
             }
         }
         val effectiveDataSize = when {
             dataOffset < 0L -> 0L
-            fileLength > dataOffset -> minOf(dataSize, fileLength - dataOffset)
+            fileLength > 0L -> minOf(dataSize, (fileLength - dataOffset).coerceAtLeast(0L))
             else -> dataSize
         }
         // Header values outside these bounds cannot describe real PCM; deriving a duration or
@@ -123,15 +142,18 @@ object WavTagReader {
         val plausibleFmt = sampleRate in 1..MAX_PLAUSIBLE_SAMPLE_RATE &&
             channels in 1..MAX_PLAUSIBLE_CHANNELS &&
             bitsPerSample in 1..MAX_PLAUSIBLE_BITS_PER_SAMPLE
+        val safeSampleRate = if (plausibleFmt) sampleRate else 0
+        val safeBitDepth = if (plausibleFmt) bitsPerSample else 0
+        val safeByteRate = if (plausibleFmt && byteRate > 0) byteRate else 0
         val durationMs = when {
-            byteRate > 0 && effectiveDataSize > 0L -> runCatching {
-                Math.multiplyExact(effectiveDataSize, 1000L) / byteRate
+            safeByteRate > 0 && effectiveDataSize > 0L -> runCatching {
+                Math.multiplyExact(effectiveDataSize, 1000L) / safeByteRate
             }.getOrDefault(0L)
             plausibleFmt && effectiveDataSize > 0L -> {
                 val bitsPerSecond = runCatching {
                     Math.multiplyExact(
-                        Math.multiplyExact(sampleRate.toLong(), channels.toLong()),
-                        bitsPerSample.toLong()
+                        Math.multiplyExact(safeSampleRate.toLong(), channels.toLong()),
+                        safeBitDepth.toLong()
                     )
                 }.getOrNull()
                 if (bitsPerSecond != null && bitsPerSecond > 0L) {
@@ -145,11 +167,11 @@ object WavTagReader {
             else -> 0L
         }
         val resolvedByteRate: Long = when {
-            byteRate > 0 -> byteRate.toLong()
+            safeByteRate > 0 -> safeByteRate.toLong()
             plausibleFmt -> runCatching {
                 Math.multiplyExact(
-                    Math.multiplyExact(sampleRate.toLong(), channels.toLong()),
-                    (bitsPerSample / 8).toLong()
+                    Math.multiplyExact(safeSampleRate.toLong(), channels.toLong()),
+                    (safeBitDepth / 8).toLong()
                 )
             }.getOrDefault(0L)
             else -> 0L
@@ -173,8 +195,8 @@ object WavTagReader {
             lyrics = id3Tags?.lyrics,
             hasArtwork = id3Tags?.hasArtwork ?: false,
             durationMs = durationMs,
-            sampleRate = sampleRate,
-            bitDepth = bitsPerSample,
+            sampleRate = safeSampleRate,
+            bitDepth = safeBitDepth,
             bitRate = (resolvedByteRate * 8L).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
             format = "WAV",
             audioStartOffset = if (dataOffset >= 0L) dataOffset else 0L,

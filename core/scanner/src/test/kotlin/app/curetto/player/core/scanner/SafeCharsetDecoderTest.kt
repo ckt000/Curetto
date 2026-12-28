@@ -42,4 +42,20 @@ class SafeCharsetDecoderTest {
     fun fallsBackToIso88591WhenEveryTrialFails() {
         assertEquals("\u00FF", SafeCharsetDecoder.decode(byteArrayOf(0xFF.toByte())))
     }
+
+    @Test
+    fun usesReplacementCharsetForTruncatedUtf16WithBom() {
+        val truncatedUtf16Le = byteArrayOf(0xFF.toByte(), 0xFE.toByte(), 0x41, 0x00, 0x42)
+        val decoded = SafeCharsetDecoder.decode(truncatedUtf16Le)
+        assertTrue(decoded.startsWith("A"))
+        assertTrue(decoded.contains('\uFFFD'))
+    }
+
+    @Test
+    fun preservesIso88591AccentedLatinOverNegativeScoreTrialDecodes() {
+        for (sample in listOf("Über", "Björk", "François")) {
+            val bytes = sample.toByteArray(Charsets.ISO_8859_1)
+            assertEquals(sample, SafeCharsetDecoder.decode(bytes))
+        }
+    }
 }

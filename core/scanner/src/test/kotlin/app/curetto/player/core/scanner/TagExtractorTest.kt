@@ -2,8 +2,10 @@ package app.curetto.player.core.scanner
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.FilterInputStream
 import java.nio.charset.StandardCharsets
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TagExtractorTest {
@@ -94,6 +96,110 @@ class TagExtractorTest {
         assertEquals("OGG", tags.format)
         assertEquals(64L, tags.audioStartOffset)
         assertEquals(bytes.size.toLong(), tags.audioEndOffset)
+    }
+
+    @Test
+    fun parsesFlacWithLeadingId3v2Tag() {
+        val id3 = id3WithArtworkAndTitle("ID3 Title")
+        val flac = flacBytes(audioBytes = 8)
+        val combined = id3 + flac
+        val tags = extract(combined, "song.flac")
+
+        assertEquals("FLAC", tags.format)
+        assertEquals("ID3 Title", tags.title)
+        assertTrue(tags.hasArtwork)
+        assertEquals(48000, tags.sampleRate)
+        assertEquals(id3.size.toLong() + 42L, tags.audioStartOffset)
+        assertEquals(combined.size.toLong(), tags.audioEndOffset)
+    }
+
+    @Test
+    fun supportsZeroSizedMp4MdatExtendingToEof() {
+        val out = ByteArrayOutputStream()
+        writeIntBE(out, 16)
+        out.write("ftyp".toByteArray(StandardCharsets.ISO_8859_1))
+        out.write("M4A ".toByteArray(StandardCharsets.ISO_8859_1))
+        writeIntBE(out, 0)
+        writeIntBE(out, 0)
+        out.write("mdat".toByteArray(StandardCharsets.ISO_8859_1))
+        repeat(20) { out.write(0x33) }
+        val bytes = out.toByteArray()
+        val tags = extract(bytes, "song.m4a")
+
+        assertEquals("M4A", tags.format)
+        assertEquals(24L, tags.audioStartOffset)
+        assertEquals(bytes.size.toLong(), tags.audioEndOffset)
+    }
+
+    @Test
+    fun zeroesBitRateForXingVbrHeaderFrame() {
+        val out = ByteArrayOutputStream()
+        val id3 = ByteArray(10)
+        id3[0] = 'I'.code.toByte()
+        id3[1] = 'D'.code.toByte()
+        id3[2] = '3'.code.toByte()
+        id3[3] = 3
+        out.write(id3)
+        val frame = ByteArray(417)
+        frame[0] = 0xFF.toByte()
+        frame[1] = 0xFB.toByte()
+        frame[2] = 0x90.toByte()
+        frame[3] = 0x00
+        "Xing".toByteArray(StandardCharsets.ISO_8859_1).copyInto(frame, 36)
+        out.write(frame)
+        val secondFrame = ByteArray(417)
+        secondFrame[0] = 0xFF.toByte()
+        secondFrame[1] = 0xFB.toByte()
+        secondFrame[2] = 0x90.toByte()
+        secondFrame[3] = 0x00
+        out.write(secondFrame)
+        val bytes = out.toByteArray()
+        val tags = extract(bytes, "song.mp3")
+
+        assertEquals("MP3", tags.format)
+        assertEquals(44100, tags.sampleRate)
+        assertEquals(0, tags.bitRate)
+    }
+
+    @Test
+    fun delegatesSkipThroughPrefixedInputStream() {
+        val bytes = wavBytes(dataSize = 4096)
+        var skipCalls = 0
+        val recording = object : FilterInputStream(ByteArrayInputStream(bytes)) {
+            override fun skip(n: Long): Long {
+                skipCalls++
+                return super.skip(n)
+            }
+        }
+        val tags = TagExtractor.extract(recording, "song.wav", bytes.size.toLong())
+
+        assertEquals("WAV", tags.format)
+        assertTrue(skipCalls > 0)
+    }
+
+    private fun id3WithArtworkAndTitle(title: String): ByteArray {
+        val body = ByteArrayOutputStream()
+        val titlePayload = byteArrayOf(3) + title.toByteArray(StandardCharsets.UTF_8)
+        body.write("TIT2".toByteArray(StandardCharsets.ISO_8859_1))
+        writeIntBE(body, titlePayload.size)
+        body.write(byteArrayOf(0, 0))
+        body.write(titlePayload)
+        val apicPayload = byteArrayOf(0, 'i'.code.toByte(), 0, 3, 0, 1, 2)
+        body.write("APIC".toByteArray(StandardCharsets.ISO_8859_1))
+        writeIntBE(body, apicPayload.size)
+        body.write(byteArrayOf(0, 0))
+        body.write(apicPayload)
+        val frames = body.toByteArray()
+        val header = ByteArray(10)
+        header[0] = 'I'.code.toByte()
+        header[1] = 'D'.code.toByte()
+        header[2] = '3'.code.toByte()
+        header[3] = 3
+        header[6] = ((frames.size ushr 21) and 0x7F).toByte()
+        header[7] = ((frames.size ushr 14) and 0x7F).toByte()
+        header[8] = ((frames.size ushr 7) and 0x7F).toByte()
+        header[9] = (frames.size and 0x7F).toByte()
+        return header + frames
     }
 
     private fun extract(bytes: ByteArray, fileName: String): AudioTags =

@@ -38,18 +38,27 @@ internal object ByteStreams {
         return minOf(length.toLong(), remaining).toInt()
     }
 
+    fun clampLongToRemaining(length: Long, fileLength: Long, consumed: Long): Long {
+        if (length <= 0L) return 0L
+        if (fileLength <= 0L) return length
+        val remaining = fileLength - consumed
+        if (remaining <= 0L) return 0L
+        return minOf(length, remaining)
+    }
+
     fun skipFully(input: InputStream, length: Long): Long {
         if (length <= 0L) return 0L
         var remaining = length
-        val scratch = ByteArray(8192)
+        var scratch: ByteArray? = null
         while (remaining > 0L) {
             val skipped = input.skip(remaining)
             if (skipped > 0L) {
                 remaining -= skipped
                 continue
             }
-            val request = minOf(scratch.size.toLong(), remaining).toInt()
-            val read = input.read(scratch, 0, request)
+            val buffer = scratch ?: ByteArray(8192).also { scratch = it }
+            val request = minOf(buffer.size.toLong(), remaining).toInt()
+            val read = input.read(buffer, 0, request)
             if (read < 0) break
             remaining -= read.toLong()
         }
@@ -108,12 +117,14 @@ internal fun parseLeadingInt(value: String?): Int? {
             if (char.isDigit()) append(char) else break
         }
     }
-    return digits.toIntOrNull()
+    return digits.toIntOrNull()?.takeIf { it > 0 }
 }
+
+private val YEAR_REGEX = Regex("(\\d{4})")
 
 internal fun parseYear(value: String?): Int? {
     if (value == null) return null
-    val match = Regex("(\\d{4})").find(value) ?: return null
+    val match = YEAR_REGEX.find(value) ?: return null
     return match.groupValues[1].toIntOrNull()
 }
 

@@ -1,6 +1,7 @@
 package app.curetto.player.core.scanner
 
 import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.nio.charset.Charset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -119,6 +120,74 @@ class Id3v2TagReaderTest {
         val tags = Id3v2TagReader.read(buildTag(3, frames))
         assertNotNull(tags)
         assertEquals("夜に駆ける", tags!!.title)
+    }
+
+    @Test
+    fun readsId3v24NonSynchsafeFrameSizesWithMsbSetAndClear() {
+        val msbTitle = "A".repeat(139)
+        val msbPayload = textPayload(3, msbTitle)
+        val msbFrame = rawFrame("TIT2", msbPayload)
+        val nextAlbum = frame("TALB", textPayload(3, "After Msb"), 4)
+        val msbTags = Id3v2TagReader.read(buildTag(4, listOf(msbFrame, nextAlbum)))
+        assertNotNull(msbTags)
+        assertEquals(msbTitle, msbTags!!.title)
+        assertEquals("After Msb", msbTags.album)
+
+        val clearTitle = "B".repeat(255)
+        val clearPayload = textPayload(3, clearTitle)
+        val clearFrame = rawFrame("TIT2", clearPayload)
+        val afterClear = frame("TALB", textPayload(3, "After Clear"), 4)
+        val clearTags = Id3v2TagReader.read(buildTag(4, listOf(clearFrame, afterClear)))
+        assertNotNull(clearTags)
+        assertEquals(clearTitle, clearTags!!.title)
+        assertEquals("After Clear", clearTags.album)
+    }
+
+    @Test
+    fun propagatesUtf16BomFromUsltDescriptorToLyricsBody() {
+        val out = ByteArrayOutputStream()
+        out.write(1)
+        out.write("eng".toByteArray(Charsets.ISO_8859_1))
+        out.write(byteArrayOf(0xFF.toByte(), 0xFE.toByte()))
+        out.write("d".toByteArray(Charsets.UTF_16LE))
+        out.write(byteArrayOf(0, 0))
+        out.write("歌詞".toByteArray(Charsets.UTF_16LE))
+        val tags = Id3v2TagReader.read(buildTag(3, listOf(frame("USLT", out.toByteArray(), 3))))
+        assertNotNull(tags)
+        assertEquals("歌詞", tags!!.lyrics)
+    }
+
+    @Test
+    fun skipsOversizedTagBodyWithoutBuffering() {
+        val tagSize = 33 * 1024 * 1024
+        val header = ByteArray(10)
+        header[0] = 'I'.code.toByte()
+        header[1] = 'D'.code.toByte()
+        header[2] = '3'.code.toByte()
+        header[3] = 4
+        synchsafe(tagSize).copyInto(header, 6)
+        var skippedTotal = 0L
+        var position = 0
+        val stream = object : InputStream() {
+            override fun read(): Int =
+                if (position < header.size) header[position++].toInt() and 0xFF else -1
+
+            override fun skip(n: Long): Long {
+                skippedTotal += n
+                return n
+            }
+        }
+        val tags = Id3v2TagReader.read(stream, fileLength = -1L)
+        assertNotNull(tags)
+        assertEquals(10L + tagSize.toLong(), tags!!.audioStartOffset)
+        assertEquals(tagSize.toLong(), skippedTotal)
+    }
+
+    private fun rawFrame(id: String, payload: ByteArray): ByteArray {
+        val header = ByteArray(10)
+        id.toByteArray(Charsets.ISO_8859_1).copyInto(header, 0)
+        intBE(payload.size).copyInto(header, 4)
+        return header + payload
     }
 
     private fun textPayload(encoding: Int, text: String): ByteArray {

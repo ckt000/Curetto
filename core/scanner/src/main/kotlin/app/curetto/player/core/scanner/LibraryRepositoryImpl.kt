@@ -150,6 +150,14 @@ class LibraryRepositoryImpl @Inject constructor(
             replay = 1
         )
 
+    private val allTrackIndex: SharedFlow<TrackIndex> = allTrackProjections
+        .map { projections -> TrackIndex(projections) }
+        .shareIn(
+            scope = computationScope,
+            started = SharingStarted.WhileSubscribed(CACHE_TTL_MS),
+            replay = 1
+        )
+
     override fun observeVisibleTracks(query: String): Flow<List<TrackSummary>> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return visibleTrackSummaries
@@ -162,18 +170,41 @@ class LibraryRepositoryImpl @Inject constructor(
 
     override fun observeGenres(): Flow<List<GenreSummary>> =
         trackDao.observeVisibleGenres().map { rows ->
-            val counts = LinkedHashMap<String, Int>()
+            val counts = LinkedHashMap<String, Pair<String, Int>>()
             for (row in rows) {
-                row.genres.asSequence()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .distinct()
-                    .forEach { genre -> counts[genre] = (counts[genre] ?: 0) + 1 }
+                val seenInTrack = HashSet<String>()
+                for (rawGenre in row.genres) {
+                    val trimmed = rawGenre.trim()
+                    if (trimmed.isEmpty()) continue
+                    val normalized = trimmed.lowercase(Locale.ROOT)
+                    if (!seenInTrack.add(normalized)) continue
+                    val existing = counts[normalized]
+                    counts[normalized] = if (existing == null) {
+                        trimmed to 1
+                    } else {
+                        existing.first to (existing.second + 1)
+                    }
+                }
             }
             counts.entries
-                .sortedBy { it.key.lowercase(Locale.ROOT) }
-                .map { (name, trackCount) -> GenreSummary(name = name, trackCount = trackCount) }
+                .sortedBy { it.key }
+                .map { (_, pair) -> GenreSummary(name = pair.first, trackCount = pair.second) }
         }.flowOn(Dispatchers.Default)
+
+    override suspend fun getGenreTracks(genreName: String): List<TrackSummary> {
+        val target = genreName.trim().lowercase(Locale.ROOT)
+        if (target.isEmpty()) return emptyList()
+        val sort = trackSortPreference.first()
+        return withContext(Dispatchers.Default) {
+            trackDao.getVisibleTracksFiltered(
+                escapedQuery = "",
+                sortField = sort.field.name,
+                ascending = sort.ascending
+            ).filter { track ->
+                track.genres.any { it.trim().lowercase(Locale.ROOT) == target }
+            }.toSortedSummaries(sort)
+        }
+    }
 
     override fun observeVisibleTracksChanged(): Flow<Unit> =
         database.invalidationTracker.createFlow("tracks").map { }
@@ -383,11 +414,21 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     override fun observeArtistTracks(artistName: String): Flow<List<TrackSummary>> =
-        combine(visibleTrackProjections, pinyinFallbackForHan) { projections, pinyinFallback ->
-            projections.filter { artistName in it.artists }
-                .toSummaries(pinyinFallback)
+        observeArtistDetailTracks(artistName, albumArtistOnly = false)
+
+    override fun observeArtistDetailTracks(
+        artistName: String,
+        albumArtistOnly: Boolean
+    ): Flow<List<TrackSummary>> {
+        val target = artistName.trim()
+        return combine(visibleTrackProjections, pinyinFallbackForHan) { projections, fallback ->
+            projections.filter { track ->
+                val names = if (albumArtistOnly) track.albumArtists else track.artists
+                names.any { it.trim().equals(target, ignoreCase = true) }
+            }.toSummaries(fallback)
                 .sortedWith { left, right -> SortKeyGenerator.compareTracks(left, right) }
         }.flowOn(Dispatchers.Default)
+    }
 
     override fun observeFolders(): Flow<List<FolderSummary>> =
         visibleTrackProjections.map { projections ->
@@ -397,7 +438,7 @@ class LibraryRepositoryImpl @Inject constructor(
                     folderName = folderDisplayName(relativePath),
                     trackCount = tracks.size
                 )
-            }.sortedBy { it.relativePath.lowercase() }
+            }.sortedBy { it.relativePath.lowercase(Locale.ROOT) }
         }.flowOn(Dispatchers.Default)
 
     override fun observeFolderTracks(relativePath: String): Flow<List<TrackSummary>> =
@@ -407,10 +448,9 @@ class LibraryRepositoryImpl @Inject constructor(
     override fun observePlaylists(): Flow<List<PlaylistSummary>> = combine(
         playlistDao.observePlaylists(),
         playlistDao.observeAllEntries(),
-        allTrackProjections,
+        allTrackIndex,
         playlistSortPreference
-    ) { playlists, entries, tracks, sort ->
-        val index = TrackIndex(tracks)
+    ) { playlists, entries, index, sort ->
         val entriesByPlaylist = entries.groupBy { it.playlistId }
         playlists.map { playlist ->
             val playlistEntries = entriesByPlaylist[playlist.id].orEmpty()
@@ -436,9 +476,8 @@ class LibraryRepositoryImpl @Inject constructor(
 
     override fun observePlaylistEntries(playlistId: Long): Flow<List<PlaylistEntry>> = combine(
         playlistDao.observeEntries(playlistId),
-        allTrackProjections
-    ) { entries, tracks ->
-        val index = TrackIndex(tracks)
+        allTrackIndex
+    ) { entries, index ->
         entries.map { entry ->
             PlaylistEntry(
                 position = entry.position,
@@ -477,12 +516,12 @@ class LibraryRepositoryImpl @Inject constructor(
      */
     override suspend fun getTrackLyrics(fileId: Long): List<LrcLine> = withContext(Dispatchers.IO) {
         val entity = trackDao.getEntity(fileId) ?: return@withContext emptyList()
-        LyricsResolver.resolve(
+        LyricsResolver.resolveLines(
             externalLrcUri = entity.externalLrcUri,
             embeddedLyrics = entity.embeddedLyrics,
             readExternalBytes = ::readExternalLyricsBytes,
             preferredLocale = effectiveAppLocale()
-        ).lines
+        )
     }
 
     override suspend fun createPlaylist(name: String): Long {
@@ -588,9 +627,10 @@ class LibraryRepositoryImpl @Inject constructor(
 
     private fun readExternalLyricsBytes(uriString: String): ByteArray? = try {
         val uri = uriString.toUri()
+        val maxBytes = maxOf(LrcParser.MAX_LRC_BYTES, TtmlParser.MAX_TTML_BYTES)
         context.contentResolver.openInputStream(uri)?.use { input ->
-            val bytes = ByteStreams.readUpTo(input, LrcParser.MAX_LRC_BYTES + 1)
-            bytes.takeIf { it.size <= LrcParser.MAX_LRC_BYTES }
+            val bytes = ByteStreams.readUpTo(input, maxBytes + 1)
+            bytes.takeIf { it.size <= maxBytes }
         }
     } catch (e: IOException) {
         null

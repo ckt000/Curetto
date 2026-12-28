@@ -6,12 +6,18 @@ import android.content.Context
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.provider.MediaStore
+import androidx.core.net.toUri
+import app.curetto.player.core.datastore.LocalDeviceStateStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 /** One audio row read from MediaStore; optional columns are null on API 29. */
 data class MediaStoreTrack(
@@ -58,7 +64,10 @@ internal fun parseMediaStoreTrackAndDisc(rawTrack: Int?, rawDisc: Int?): Pair<In
  * are added only on API 30+ where they exist (and remain optional/tag-derived on API 29).
  */
 @Singleton
-class MediaStoreScanner @Inject constructor(@ApplicationContext private val context: Context) {
+class MediaStoreScanner @Inject constructor(
+    @ApplicationContext private val context: Context,
+    private val localDeviceStateStore: LocalDeviceStateStore
+) {
     fun queryTracks(whitelistPaths: List<String>): List<MediaStoreTrack> {
         val prefixes = whitelistPaths
             .mapNotNull { LibraryPathMatcher.normalizeDirectoryPrefix(it) }
@@ -130,76 +139,245 @@ class MediaStoreScanner @Inject constructor(@ApplicationContext private val cont
     }
 
     /**
-     * Finds `.lrc` and `.ttml` files under the whitelist folders. Returns a map of
-     * `directory|basename` (lowercase basename without extension) to content URI, or null when the
-     * Files collection could not be queried (for example missing permission), so the caller keeps
-     * old bindings. When a song has both formats, the highest priority entry wins: published
-     * `.ttml`, published `.lrc`, pending `.ttml`, then pending `.lrc`.
+     * Finds `.lrc` and `.ttml` files under the whitelist folders via `MediaStore.Files` and any
+     * persisted SAF `treeUri` grants. Returns a map of `directory|basename` (lowercase directory
+     * and basename without extension) to content URI, or null when `MediaStore.Files` could not
+     * be queried and SAF discovery yielded no entries, so the caller keeps old bindings. When a
+     * song has both formats, the highest priority entry wins: published `.ttml`, published `.lrc`,
+     * pending `.ttml`, then pending `.lrc`.
      */
-    fun queryLrcFiles(whitelistPaths: List<String>): Map<String, String>? {
+    suspend fun queryLrcFiles(whitelistPaths: List<String>): Map<String, String>? {
         val prefixes = whitelistPaths
             .mapNotNull { LibraryPathMatcher.normalizeDirectoryPrefix(it) }
             .distinct()
         if (prefixes.isEmpty()) return emptyMap()
-        return try {
-            val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
-            val projection = arrayOf(
-                "_id",
-                "_display_name",
-                "relative_path",
-                MediaStore.MediaColumns.IS_PENDING,
-                MediaStore.MediaColumns.DATE_EXPIRES
+        val result = HashMap<String, String>()
+        val priorities = HashMap<String, Int>()
+        val mediaStoreFailed = queryMediaStoreLrcFiles(prefixes, result, priorities)
+        querySafLrcFiles(prefixes, result, priorities)
+        if (mediaStoreFailed && result.isEmpty()) return null
+        return result
+    }
+
+    private fun queryMediaStoreLrcFiles(
+        prefixes: List<String>,
+        result: MutableMap<String, String>,
+        priorities: MutableMap<String, Int>
+    ): Boolean = try {
+        val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        val projection = arrayOf(
+            "_id",
+            "_display_name",
+            "relative_path",
+            MediaStore.MediaColumns.IS_PENDING,
+            MediaStore.MediaColumns.DATE_EXPIRES
+        )
+        val allMatch = prefixes.any { it.isEmpty() }
+        val pathClause: String
+        val args: Array<String>
+        if (allMatch) {
+            pathClause = "1=1"
+            args = emptyArray()
+        } else {
+            pathClause = prefixes.joinToString(" OR ") {
+                "relative_path LIKE ? ESCAPE '\\'"
+            }
+            args = prefixes.map { LibraryPathMatcher.likePattern(it) }.toTypedArray()
+        }
+        val extensionClause =
+            "(LOWER(_display_name) LIKE '%.lrc' OR LOWER(_display_name) LIKE '%.ttml')"
+        val selection = "$extensionClause AND ($pathClause)"
+        val cursor = queryLrcCursor(collection, projection, selection, args) ?: return true
+        cursor.use { activeCursor ->
+            val idIndex = activeCursor.getColumnIndexOrThrow("_id")
+            val nameIndex = activeCursor.getColumnIndexOrThrow("_display_name")
+            val pathIndex = activeCursor.getColumnIndexOrThrow("relative_path")
+            val pendingIndex = activeCursor.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
+            val expiresIndex = activeCursor.getColumnIndex(MediaStore.MediaColumns.DATE_EXPIRES)
+            while (activeCursor.moveToNext()) {
+                val id = activeCursor.getLong(idIndex)
+                val name = activeCursor.getStringOrNull(nameIndex) ?: continue
+                val path = activeCursor.getStringOrNull(pathIndex) ?: continue
+                val isPending = (activeCursor.getIntOrNull(pendingIndex) ?: 0) != 0
+                val expiresSec = activeCursor.getLongOrNull(expiresIndex)
+                // Skip in-progress MediaStore-API pending rows (which carry DATE_EXPIRES)
+                // while keeping FUSE-created pending rows (whose DATE_EXPIRES is null).
+                if (shouldSkipPendingLrc(isPending, expiresSec)) {
+                    continue
+                }
+                val isTtml = name.lowercase(Locale.ROOT).endsWith(".ttml")
+                val priority = externalLyricsPriority(isTtml = isTtml, isPending = isPending)
+                val key = lrcKey(path, name)
+                val uri = ContentUris.withAppendedId(collection, id).toString()
+                recordExternalLyrics(result, priorities, key, uri, priority)
+            }
+        }
+        false
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: RuntimeException) {
+        true
+    }
+
+    private suspend fun querySafLrcFiles(
+        prefixes: List<String>,
+        result: MutableMap<String, String>,
+        priorities: MutableMap<String, Int>
+    ) {
+        val safTrees = try {
+            localDeviceStateStore.getSafTreeUris()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return
+        }
+        if (safTrees.isEmpty()) return
+        val visitedDocs = HashSet<String>()
+        var remainingDocs = MAX_SAF_DOCUMENTS
+        for ((rawRoot, rawTreeUri) in safTrees) {
+            currentCoroutineContext().ensureActive()
+            val rootPrefix = LibraryPathMatcher.normalizeDirectoryPrefix(rawRoot) ?: continue
+            val overlapsWhitelist = prefixes.any { prefix ->
+                prefix.isEmpty() ||
+                    rootPrefix.startsWith(prefix, ignoreCase = true) ||
+                    prefix.startsWith(rootPrefix, ignoreCase = true)
+            }
+            if (!overlapsWhitelist) continue
+            val treeUri = try {
+                rawTreeUri.toUri()
+            } catch (_: RuntimeException) {
+                continue
+            }
+            val rootDocId = try {
+                DocumentsContract.getTreeDocumentId(treeUri)
+            } catch (_: RuntimeException) {
+                continue
+            }
+            remainingDocs = traverseSafTree(
+                treeUri = treeUri,
+                parentDocId = rootDocId,
+                relativeDir = rootPrefix,
+                depth = 0,
+                prefixes = prefixes,
+                visitedDocs = visitedDocs,
+                remainingBudget = remainingDocs,
+                result = result,
+                priorities = priorities
             )
-            val allMatch = prefixes.any { it.isEmpty() }
-            val pathClause: String
-            val args: Array<String>
-            if (allMatch) {
-                pathClause = "1=1"
-                args = emptyArray()
-            } else {
-                pathClause = prefixes.joinToString(" OR ") {
-                    "relative_path LIKE ? ESCAPE '\\'"
-                }
-                args = prefixes.map { LibraryPathMatcher.likePattern(it) }.toTypedArray()
-            }
-            val extensionClause =
-                "(LOWER(_display_name) LIKE '%.lrc' OR LOWER(_display_name) LIKE '%.ttml')"
-            val selection = "$extensionClause AND ($pathClause)"
-            val result = HashMap<String, String>()
-            val priorities = HashMap<String, Int>()
-            queryLrcCursor(collection, projection, selection, args)?.use { cursor ->
-                val idIndex = cursor.getColumnIndexOrThrow("_id")
-                val nameIndex = cursor.getColumnIndexOrThrow("_display_name")
-                val pathIndex = cursor.getColumnIndexOrThrow("relative_path")
-                val pendingIndex = cursor.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
-                val expiresIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_EXPIRES)
-                while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idIndex)
-                    val name = cursor.getStringOrNull(nameIndex) ?: continue
-                    val path = cursor.getStringOrNull(pathIndex) ?: continue
-                    val isPending = (cursor.getIntOrNull(pendingIndex) ?: 0) != 0
-                    val expiresSec = cursor.getLongOrNull(expiresIndex)
-                    // Skip in-progress MediaStore-API pending rows (which carry DATE_EXPIRES)
-                    // while keeping FUSE-created pending rows (whose DATE_EXPIRES is null).
-                    if (shouldSkipPendingLrc(isPending, expiresSec)) {
-                        continue
+            if (remainingDocs <= 0) break
+        }
+    }
+
+    private suspend fun traverseSafTree(
+        treeUri: Uri,
+        parentDocId: String,
+        relativeDir: String,
+        depth: Int,
+        prefixes: List<String>,
+        visitedDocs: MutableSet<String>,
+        remainingBudget: Int,
+        result: MutableMap<String, String>,
+        priorities: MutableMap<String, Int>
+    ): Int {
+        if (depth > MAX_SAF_DEPTH || remainingBudget <= 0) return remainingBudget
+        if (!visitedDocs.add("$treeUri|$parentDocId")) return remainingBudget
+        val childrenUri = try {
+            DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+        } catch (_: RuntimeException) {
+            return remainingBudget
+        }
+        val projection = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        val subDirs = ArrayList<Pair<String, String>>()
+        var budget = remainingBudget
+        try {
+            context.contentResolver.query(childrenUri, projection, null, null, null)
+                ?.use { cursor ->
+                    val idIndex = cursor.getColumnIndex(
+                        DocumentsContract.Document.COLUMN_DOCUMENT_ID
+                    )
+                    val nameIndex = cursor.getColumnIndex(
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME
+                    )
+                    val mimeIndex = cursor.getColumnIndex(
+                        DocumentsContract.Document.COLUMN_MIME_TYPE
+                    )
+                    while (cursor.moveToNext() && budget > 0) {
+                        currentCoroutineContext().ensureActive()
+                        budget--
+                        val docId = cursor.getStringOrNull(idIndex) ?: continue
+                        val name = cursor.getStringOrNull(nameIndex) ?: continue
+                        if (name.isBlank() || name == "." || name == ".." ||
+                            name.contains('/') || name.contains('\\')
+                        ) {
+                            continue
+                        }
+                        val mime = cursor.getStringOrNull(mimeIndex)
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            if (depth < MAX_SAF_DEPTH) {
+                                subDirs.add(docId to "$relativeDir$name/")
+                            }
+                            continue
+                        }
+                        val lower = name.lowercase(Locale.ROOT)
+                        val isTtml = lower.endsWith(".ttml")
+                        val isLrc = lower.endsWith(".lrc")
+                        if (!isTtml && !isLrc) continue
+                        val inWhitelist = prefixes.any { prefix ->
+                            prefix.isEmpty() || relativeDir.startsWith(prefix, ignoreCase = true)
+                        }
+                        if (!inWhitelist) continue
+                        val docUri = try {
+                            DocumentsContract.buildDocumentUriUsingTree(treeUri, docId).toString()
+                        } catch (_: RuntimeException) {
+                            continue
+                        }
+                        val priority = externalLyricsPriority(isTtml = isTtml, isPending = false)
+                        recordExternalLyrics(
+                            result = result,
+                            priorities = priorities,
+                            key = lrcKey(relativeDir, name),
+                            uri = docUri,
+                            priority = priority
+                        )
                     }
-                    val isTtml = name.lowercase(Locale.ROOT).endsWith(".ttml")
-                    val priority = externalLyricsPriority(isTtml = isTtml, isPending = isPending)
-                    val key = lrcKey(path, name)
-                    val existingPriority = priorities[key]
-                    if (existingPriority == null || priority > existingPriority) {
-                        val uri = ContentUris.withAppendedId(collection, id).toString()
-                        result[key] = uri
-                        priorities[key] = priority
-                    }
                 }
-            }
-            result
-        } catch (e: SecurityException) {
-            null
-        } catch (e: IllegalArgumentException) {
-            null
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: RuntimeException) {
+            return budget
+        }
+        for ((docId, childDir) in subDirs) {
+            if (budget <= 0) break
+            budget = traverseSafTree(
+                treeUri = treeUri,
+                parentDocId = docId,
+                relativeDir = childDir,
+                depth = depth + 1,
+                prefixes = prefixes,
+                visitedDocs = visitedDocs,
+                remainingBudget = budget,
+                result = result,
+                priorities = priorities
+            )
+        }
+        return budget
+    }
+
+    private fun recordExternalLyrics(
+        result: MutableMap<String, String>,
+        priorities: MutableMap<String, Int>,
+        key: String,
+        uri: String,
+        priority: Int
+    ) {
+        val existingPriority = priorities[key]
+        if (existingPriority == null || priority > existingPriority) {
+            result[key] = uri
+            priorities[key] = priority
         }
     }
 
@@ -221,6 +399,7 @@ class MediaStoreScanner @Inject constructor(@ApplicationContext private val cont
 
     fun lrcKey(relativePath: String, displayName: String): String {
         val directory = LibraryPathMatcher.normalizeRelativePath(relativePath)
+            .lowercase(Locale.ROOT)
         val baseName = displayName.substringBeforeLast('.').lowercase(Locale.ROOT)
         return "$directory|$baseName"
     }
@@ -269,6 +448,11 @@ class MediaStoreScanner @Inject constructor(@ApplicationContext private val cont
 
     private fun Cursor.getIntOrNull(index: Int): Int? =
         if (index < 0 || isNull(index)) null else getInt(index)
+
+    companion object {
+        private const val MAX_SAF_DEPTH = 8
+        private const val MAX_SAF_DOCUMENTS = 10_000
+    }
 }
 
 /**

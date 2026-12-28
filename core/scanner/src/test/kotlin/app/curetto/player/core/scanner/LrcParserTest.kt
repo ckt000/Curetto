@@ -44,11 +44,42 @@ class LrcParserTest {
 
     @Test
     fun appliesOffsetTagAndIgnoresMetadata() {
-        val text = "[ti:Song]\n[ar:Artist]\n[offset:+500]\n[00:01.00]Line"
+        val earlier = "[ti:Song]\n[ar:Artist]\n[offset:+500]\n[00:01.00]Line"
+        val earlierLines = LrcParser.parse(earlier)
+        assertEquals(1, earlierLines.size)
+        assertEquals(500L, earlierLines[0].startTimeMs)
+        assertEquals("Line", earlierLines[0].primaryText)
+
+        val later = "[offset:-500]\n[00:01.00]Line"
+        val laterLines = LrcParser.parse(later)
+        assertEquals(1, laterLines.size)
+        assertEquals(1500L, laterLines[0].startTimeMs)
+
+        val clampedZero = "[offset:+5000]\n[00:01.00]Line"
+        assertEquals(0L, LrcParser.parse(clampedZero).single().startTimeMs)
+    }
+
+    @Test
+    fun clampsExtremeOffsetAndIgnoresInlineOffset() {
+        val hugePositive = "[offset:+99999999999999999999]\n[00:10.00]Line"
+        assertEquals(0L, LrcParser.parse(hugePositive).single().startTimeMs)
+
+        val hugeNegative = "[offset:-99999999999999999999]\n[00:10.00]Line"
+        assertEquals(3_610_000L, LrcParser.parse(hugeNegative).single().startTimeMs)
+
+        val inlineOffset = "[00:10.00]Hello [offset:+5000]\n[00:12.00]World"
+        assertEquals(listOf(10_000L, 12_000L), LrcParser.parse(inlineOffset).map { it.startTimeMs })
+    }
+
+    @Test
+    fun parsesHourTimestampsAndWhitespaceBetweenLeadingTags() {
+        val text = "[01:02:03.45]Hour line\n[00:05.00] [00:15.00]Spaced tags"
         val lines = LrcParser.parse(text)
-        assertEquals(1, lines.size)
-        assertEquals(1500L, lines[0].startTimeMs)
-        assertEquals("Line", lines[0].primaryText)
+        assertEquals(listOf(5_000L, 15_000L, 3_723_450L), lines.map { it.startTimeMs })
+        assertEquals(
+            listOf("Spaced tags", "Spaced tags", "Hour line"),
+            lines.map { it.primaryText }
+        )
     }
 
     @Test

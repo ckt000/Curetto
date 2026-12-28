@@ -84,7 +84,10 @@ object ArtistSplitter {
                 return true
             }
         }
-        return left in PROTECTED_GROUP_NAMES || right in PROTECTED_GROUP_NAMES
+        val before = text.getOrNull(index - 1) ?: return false
+        val after = text.getOrNull(index + 1) ?: return false
+        if (before.isWhitespace() || after.isWhitespace()) return false
+        return "$left$char$right" in PROTECTED_GROUP_NAMES
     }
 
     /**
@@ -113,13 +116,31 @@ object ArtistSplitter {
 
     private fun leftToken(text: String, index: Int): String {
         var start = index
-        while (start > 0 && text[start - 1] !in SEPARATOR_CHARS) start--
+        var depth = 0
+        while (start > 0) {
+            val prev = text[start - 1]
+            when {
+                prev in CLOSE_BRACKETS -> depth++
+                prev in OPEN_BRACKETS -> if (depth > 0) depth--
+                depth == 0 && prev in SEPARATOR_CHARS -> break
+            }
+            start--
+        }
         return text.substring(start, index).trim().lowercase(Locale.ROOT)
     }
 
     private fun rightToken(text: String, index: Int): String {
         var end = index + 1
-        while (end < text.length && text[end] !in SEPARATOR_CHARS) end++
+        var depth = 0
+        while (end < text.length) {
+            val current = text[end]
+            when {
+                current in OPEN_BRACKETS -> depth++
+                current in CLOSE_BRACKETS -> if (depth > 0) depth--
+                depth == 0 && current in SEPARATOR_CHARS -> break
+            }
+            end++
+        }
         return text.substring(index + 1, end).trim().lowercase(Locale.ROOT)
     }
 

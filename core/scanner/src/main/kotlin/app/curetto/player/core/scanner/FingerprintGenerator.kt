@@ -32,7 +32,8 @@ object FingerprintGenerator {
         val end = if (audioEndOffset > start) audioEndOffset else maxOf(fileSize, start)
         val audioLength = (end - start).coerceAtLeast(0L)
         ByteStreams.skipFully(input, start)
-        val first = ByteStreams.readUpTo(input, SLICE_SIZE)
+        val firstLimit = minOf(SLICE_SIZE.toLong(), audioLength).toInt()
+        val first = ByteStreams.readUpTo(input, firstLimit)
         val middleOffset = start + audioLength / 2L
         val middle: ByteArray = if (middleOffset < start + first.size) {
             val relative = (middleOffset - start).toInt().coerceIn(0, first.size)
@@ -41,7 +42,11 @@ object FingerprintGenerator {
         } else {
             val consumed = start + first.size
             ByteStreams.skipFully(input, middleOffset - consumed)
-            ByteStreams.readUpTo(input, SLICE_SIZE)
+            val middleLimit = minOf(
+                SLICE_SIZE.toLong(),
+                (end - middleOffset).coerceAtLeast(0L)
+            ).toInt()
+            ByteStreams.readUpTo(input, middleLimit)
         }
         return hashSlices(first, middle, sampleRate, bitDepth, durationMs)
     }

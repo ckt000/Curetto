@@ -150,6 +150,58 @@ class WavTagReaderTest {
         assertTrue(tags.artists.isEmpty())
     }
 
+    @Test
+    fun readsUppercaseId3ChunkAndLargeFmtChunk() {
+        val out = ByteArrayOutputStream()
+        out.write("RIFF".toByteArray(Charsets.ISO_8859_1))
+        out.write(byteArrayOf(0, 0, 0, 0))
+        out.write("WAVE".toByteArray(Charsets.ISO_8859_1))
+        writeChunk(out, "fmt ", fmtPayload() + ByteArray(64))
+        writeChunk(out, "ID3 ", buildId3Tag())
+        writeChunk(out, "data", ByteArray(44100) { 1 })
+
+        val tags = WavTagReader.read(out.toByteArray())
+        assertNotNull(tags)
+        tags!!
+        assertEquals(44100, tags.sampleRate)
+        assertEquals(16, tags.bitDepth)
+        assertEquals(250L, tags.durationMs)
+        assertEquals("ID3 Title", tags.title)
+        assertTrue(tags.hasArtwork)
+    }
+
+    @Test
+    fun clampsTruncatedDataSizeAndGuardsImplausibleFmt() {
+        val truncated = ByteArrayOutputStream()
+        truncated.write("RIFF".toByteArray(Charsets.ISO_8859_1))
+        truncated.write(byteArrayOf(0, 0, 0, 0))
+        truncated.write("WAVE".toByteArray(Charsets.ISO_8859_1))
+        writeChunk(truncated, "fmt ", fmtPayload())
+        truncated.write("data".toByteArray(Charsets.ISO_8859_1))
+        truncated.write(intLE(88200))
+        truncated.write(ByteArray(44100) { 1 })
+        assertEquals(250L, WavTagReader.read(truncated.toByteArray())!!.durationMs)
+
+        val badFmt = ByteArrayOutputStream()
+        badFmt.write("RIFF".toByteArray(Charsets.ISO_8859_1))
+        badFmt.write(byteArrayOf(0, 0, 0, 0))
+        badFmt.write("WAVE".toByteArray(Charsets.ISO_8859_1))
+        val badFmtBytes = ByteArrayOutputStream()
+        badFmtBytes.write(shortLE(1))
+        badFmtBytes.write(shortLE(2))
+        badFmtBytes.write(intLE(9_999_999))
+        badFmtBytes.write(intLE(176400))
+        badFmtBytes.write(shortLE(4))
+        badFmtBytes.write(shortLE(16))
+        writeChunk(badFmt, "fmt ", badFmtBytes.toByteArray())
+        writeChunk(badFmt, "data", ByteArray(44100) { 1 })
+        val badTags = WavTagReader.read(badFmt.toByteArray())!!
+        assertEquals(0, badTags.sampleRate)
+        assertEquals(0, badTags.bitDepth)
+        assertEquals(0, badTags.bitRate)
+        assertEquals(0L, badTags.durationMs)
+    }
+
     private fun fmtPayload(): ByteArray {
         val out = ByteArrayOutputStream()
         out.write(shortLE(1))

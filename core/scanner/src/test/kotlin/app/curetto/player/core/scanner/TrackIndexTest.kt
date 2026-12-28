@@ -137,11 +137,50 @@ class TrackIndexTest {
         assertEquals(31L, index.resolve("", "title|artist|100")?.fileId)
     }
 
+    @Test
+    fun prefersVisibleThenArtworkWhenBreakingTies() {
+        val excludedWithArt = projection(
+            fileId = 1L,
+            fingerprint = "fp-dup",
+            semanticKey = "dup|artist|100",
+            durationMs = 100_000L,
+            hasArtwork = true,
+            isExcluded = true
+        )
+        val visibleNoArt = projection(
+            fileId = 2L,
+            fingerprint = "fp-dup",
+            semanticKey = "dup|artist|100",
+            durationMs = 100_000L,
+            hasArtwork = false,
+            isExcluded = false
+        )
+        val visibleWithArt = projection(
+            fileId = 3L,
+            fingerprint = "fp-dup",
+            semanticKey = "dup|artist|100",
+            durationMs = 100_000L,
+            hasArtwork = true,
+            isExcluded = false
+        )
+        val index = TrackIndex(listOf(excludedWithArt, visibleNoArt, visibleWithArt))
+        assertEquals(3L, index.resolve("fp-dup", "dup|artist|100")?.fileId)
+        assertEquals(3L, index.resolve("", "dup|artist|100")?.fileId)
+        assertEquals(3L, index.resolve("", "dup|artist|101")?.fileId)
+
+        val forceIncluded = excludedWithArt.copy(fileId = 4L, isForceIncluded = true)
+        val forceIndex = TrackIndex(listOf(visibleNoArt, forceIncluded))
+        assertEquals(4L, forceIndex.resolve("fp-dup", "dup|artist|100")?.fileId)
+    }
+
     private fun projection(
         fileId: Long,
         fingerprint: String,
         semanticKey: String,
-        durationMs: Long
+        durationMs: Long,
+        hasArtwork: Boolean = false,
+        isExcluded: Boolean = false,
+        isForceIncluded: Boolean = false
     ): TrackSummaryProjection = TrackSummaryProjection(
         fileId = fileId,
         trackFingerprint = fingerprint,
@@ -165,10 +204,10 @@ class TrackIndexTest {
         sampleRate = 44_100,
         bitRate = 1_000_000,
         bitDepth = 16,
-        hasArtwork = false,
+        hasArtwork = hasArtwork,
         isHiRes = false,
         dateAddedMs = 0L,
-        isExcluded = false,
-        isForceIncluded = false
+        isExcluded = isExcluded,
+        isForceIncluded = isForceIncluded
     )
 }

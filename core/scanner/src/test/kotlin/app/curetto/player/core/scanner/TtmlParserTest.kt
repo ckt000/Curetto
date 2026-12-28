@@ -486,4 +486,70 @@ class TtmlParserTest {
         """.trimIndent()
         assertTrue(TtmlParser.parse(xxe).isEmpty())
     }
+
+    @Test
+    fun prefersMatchingChineseScriptOverDocumentOrder() {
+        val xml = """
+            <tt xmlns="http://www.w3.org/ns/ttml"
+                xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+              <head><metadata>
+                <itunes:translations>
+                  <itunes:translation xml:lang="zh-Hant">
+                    <itunes:text for="L1">繁體中文</itunes:text>
+                  </itunes:translation>
+                  <itunes:translation xml:lang="zh-Hans">
+                    <itunes:text for="L1">简体中文</itunes:text>
+                  </itunes:translation>
+                </itunes:translations>
+              </metadata></head>
+              <body><div>
+                <p begin="1.000" end="2.000" itunes:key="L1">日本語</p>
+              </div></body>
+            </tt>
+        """.trimIndent()
+        assertEquals(
+            "简体中文",
+            TtmlParser.parse(xml, preferredLocale = Locale.forLanguageTag("zh-CN"))
+                .single().secondaryText
+        )
+        assertEquals(
+            "繁體中文",
+            TtmlParser.parse(xml, preferredLocale = Locale.forLanguageTag("zh-TW"))
+                .single().secondaryText
+        )
+    }
+
+    @Test
+    fun handlesBrSpacingInvalidEndTimeInlineLangAndPrefixedSniff() {
+        val xml = """
+            <t:tt xmlns:t="http://www.w3.org/ns/ttml"
+                xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <t:body><t:div>
+                <t:p begin="5.000" end="2.000">
+                  Hello<t:br/>world
+                  <t:span ttm:role="x-translation" xml:lang="zh-Hant">繁體</t:span>
+                  <t:span ttm:role="x-translation" xml:lang="zh-Hans">简体</t:span>
+                </t:p>
+              </t:div></t:body>
+            </t:tt>
+        """.trimIndent()
+        assertTrue(TtmlParser.looksLikeTtml(xml))
+        val line = TtmlParser.parse(
+            xml,
+            preferredLocale = Locale.forLanguageTag("zh-CN")
+        ).single()
+        assertEquals("Hello world", line.primaryText)
+        assertNull(line.endTimeMs)
+        assertEquals("简体", line.secondaryText)
+    }
+
+    @Test
+    fun rejectsExcessivelyNestedXml() {
+        val depth = 70
+        val open = "<div>".repeat(depth)
+        val close = "</div>".repeat(depth)
+        val xml = "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body>$open" +
+            "<p begin=\"1.000\" end=\"2.000\">Deep</p>$close</body></tt>"
+        assertTrue(TtmlParser.parse(xml).isEmpty())
+    }
 }

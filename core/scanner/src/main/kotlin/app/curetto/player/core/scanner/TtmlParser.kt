@@ -25,9 +25,14 @@ object TtmlParser {
     private const val ITUNES_NAMESPACE = "http://music.apple.com/lyric-ttml-internal"
     private const val TTM_NAMESPACE = "http://www.w3.org/ns/ttml#metadata"
     private const val XML_NAMESPACE = "http://www.w3.org/XML/1998/namespace"
+    private const val MAX_XML_DEPTH = 64
     private const val LOOKAHEAD_BYTES = 512
     private const val LATN_MARKER = "-latn"
     private val WHITESPACE_RUN = Regex("\\s+")
+    private val TTML_ROOT_TAG =
+        Regex("^<(?:[a-zA-Z0-9_.-]+:)?tt(?:\\s|>|/)", RegexOption.IGNORE_CASE)
+    private val HANS_REGIONS = setOf("zh-cn", "zh-sg", "zh-my")
+    private val HANT_REGIONS = setOf("zh-tw", "zh-hk", "zh-mo")
 
     @Volatile
     internal var parserFactory: () -> XmlPullParser = { Xml.newPullParser() }
@@ -93,7 +98,7 @@ object TtmlParser {
     fun looksLikeTtml(text: String): Boolean {
         val content = text.dropWhile { it == '\uFEFF' || it.isWhitespace() }
         return content.startsWith("<?xml", ignoreCase = true) ||
-            content.startsWith("<tt", ignoreCase = true)
+            TTML_ROOT_TAG.containsMatchIn(content)
     }
 
     fun parseTtmlTimeMs(raw: String): Long? = parseTtmlTimeMsInternal(raw)
@@ -166,10 +171,12 @@ object TtmlParser {
         private var activeLine: LineAccumulator? = null
         private var inlineRole: InlineRole? = null
         private var inlineRoleDepth = -1
+        private var inlineRoleLang = ""
         private var inlineRoleBuffer: StringBuilder? = null
 
         fun onStartTag(parser: XmlPullParser): Boolean {
             val depth = parser.depth
+            if (depth > MAX_XML_DEPTH) return false
             val localName = localNameLower(parser)
             if (!sawRoot) {
                 if (localName != "tt") return false
@@ -179,6 +186,11 @@ object TtmlParser {
 
             val line = activeLine
             if (line != null) {
+                if (localName == "br") {
+                    val target = inlineRoleBuffer ?: line.primary
+                    if (target.isNotEmpty() && !target.last().isWhitespace()) target.append(' ')
+                    return true
+                }
                 if (inlineRole == null) {
                     val role = when (inlineRoleAttr(parser)) {
                         "x-translation" -> InlineRole.TRANSLATION
@@ -188,6 +200,9 @@ object TtmlParser {
                     if (role != null) {
                         inlineRole = role
                         inlineRoleDepth = depth
+                        inlineRoleLang = getAttribute(parser, "lang", XML_NAMESPACE)
+                            ?.trim()
+                            .orEmpty()
                         inlineRoleBuffer = StringBuilder()
                     }
                 }
@@ -272,13 +287,16 @@ object TtmlParser {
                     val value = normalizeLyricText(inlineRoleBuffer?.toString().orEmpty())
                     if (value.isNotEmpty()) {
                         when (inlineRole) {
-                            InlineRole.TRANSLATION -> line.inlineTranslations.add(value)
+                            InlineRole.TRANSLATION -> {
+                                line.inlineTranslations.add(InlineText(inlineRoleLang, value))
+                            }
                             InlineRole.ROMAN -> line.inlineTransliterations.add(value)
                             null -> Unit
                         }
                     }
                     inlineRole = null
                     inlineRoleDepth = -1
+                    inlineRoleLang = ""
                     inlineRoleBuffer = null
                 }
                 if (depth == line.depth) {
@@ -341,7 +359,8 @@ object TtmlParser {
             return parsedLines.map { line ->
                 val metadataTranslation = line.key?.let { selectedTranslations?.get(it) }
                 val metadataTransliteration = line.key?.let { selectedTransliterations?.get(it) }
-                val rawSecondary = metadataTranslation ?: joinInline(line.inlineTranslations)
+                val rawSecondary = metadataTranslation
+                    ?: selectInlineTranslation(line.inlineTranslations, preferredLocale)
                 val secondary = rawSecondary?.takeIf { it.isNotBlank() && it != line.primary }
                 val rawTransliteration = metadataTransliteration
                     ?: joinInline(line.inlineTransliterations)
@@ -390,7 +409,8 @@ object TtmlParser {
     private fun resolveEndTime(parser: XmlPullParser, beginMs: Long): Long? {
         val endRaw = getAttribute(parser, "end")
         if (endRaw != null) {
-            return parseTtmlTimeMsInternal(endRaw)
+            val end = parseTtmlTimeMsInternal(endRaw) ?: return null
+            return end.takeIf { it >= beginMs }
         }
         val durRaw = getAttribute(parser, "dur") ?: return null
         val duration = parseTtmlTimeMsInternal(durRaw) ?: return null
@@ -412,13 +432,64 @@ object TtmlParser {
         }
         val language = preferredLocale.language.lowercase(Locale.ROOT)
         if (language.isNotEmpty() && language != "und") {
-            val languageMatch = maps.firstOrNull {
+            val targetScript = preferredScript(preferredLocale)
+            if (targetScript != null) {
+                val scriptMatch = maps.firstOrNull {
+                    val tag = normalizeLanguage(it.language)
+                    isSameLanguage(tag, language) && scriptOf(tag) == targetScript
+                }
+                if (scriptMatch != null) return scriptMatch.texts
+            }
+            val neutralMatch = maps.firstOrNull {
                 val tag = normalizeLanguage(it.language)
-                tag == language || tag.startsWith("$language-")
+                isSameLanguage(tag, language) && scriptOf(tag) == null
+            }
+            if (neutralMatch != null) return neutralMatch.texts
+            val languageMatch = maps.firstOrNull {
+                isSameLanguage(normalizeLanguage(it.language), language)
             }
             if (languageMatch != null) return languageMatch.texts
         }
         return maps.first().texts
+    }
+
+    private fun selectInlineTranslation(
+        entries: List<InlineText>,
+        preferredLocale: Locale
+    ): String? {
+        val nonBlank = entries.filter { it.text.isNotBlank() }
+        if (nonBlank.isEmpty()) return null
+        if (nonBlank.none { it.language.isNotEmpty() }) {
+            return nonBlank.joinToString("\n") { it.text }
+        }
+        val grouped = LinkedHashMap<String, MutableList<String>>()
+        for (entry in nonBlank) {
+            grouped.getOrPut(entry.language) { mutableListOf() }.add(entry.text)
+        }
+        val maps = grouped.map { (lang, texts) ->
+            LocalizedMap(lang, mapOf("inline" to texts.joinToString("\n")))
+        }
+        return selectTranslation(maps, preferredLocale)?.get("inline")
+    }
+
+    private fun isSameLanguage(normalizedTag: String, language: String): Boolean =
+        normalizedTag == language || normalizedTag.startsWith("$language-")
+
+    private fun preferredScript(locale: Locale): String? {
+        val explicit = locale.script.lowercase(Locale.ROOT)
+        if (explicit.isNotEmpty()) return explicit
+        if (!locale.language.equals("zh", ignoreCase = true)) return null
+        return when (locale.country.uppercase(Locale.ROOT)) {
+            "TW", "HK", "MO" -> "hant"
+            "CN", "SG", "MY" -> "hans"
+            else -> null
+        }
+    }
+
+    private fun scriptOf(normalizedTag: String): String? = when {
+        normalizedTag.contains("-hans") || normalizedTag in HANS_REGIONS -> "hans"
+        normalizedTag.contains("-hant") || normalizedTag in HANT_REGIONS -> "hant"
+        else -> null
     }
 
     private fun selectTransliteration(maps: List<LocalizedMap>): Map<String, String>? {
@@ -434,12 +505,6 @@ object TtmlParser {
 
     private fun inlineRoleAttr(parser: XmlPullParser): String? =
         getAttribute(parser, "role", TTM_NAMESPACE)?.trim()?.lowercase(Locale.ROOT)
-
-    private fun joinInline(values: List<String>): String? {
-        val nonBlank = values.filter { it.isNotBlank() }
-        if (nonBlank.isEmpty()) return null
-        return nonBlank.joinToString("\n")
-    }
 
     private fun normalizeLyricText(raw: String): String = WHITESPACE_RUN.replace(raw, " ").trim()
 
@@ -477,13 +542,15 @@ object TtmlParser {
 
     private data class LocalizedMap(val language: String, val texts: Map<String, String>)
 
+    private data class InlineText(val language: String, val text: String)
+
     private class LineAccumulator(
         val depth: Int,
         val beginMs: Long,
         val endMs: Long?,
         val key: String?,
         val primary: StringBuilder = StringBuilder(),
-        val inlineTranslations: MutableList<String> = mutableListOf(),
+        val inlineTranslations: MutableList<InlineText> = mutableListOf(),
         val inlineTransliterations: MutableList<String> = mutableListOf()
     )
 
@@ -492,7 +559,7 @@ object TtmlParser {
         val endMs: Long?,
         val key: String?,
         val primary: String,
-        val inlineTranslations: List<String>,
+        val inlineTranslations: List<InlineText>,
         val inlineTransliterations: List<String>
     )
 }

@@ -25,7 +25,12 @@ object SafeCharsetDecoder {
         if (bytes.isEmpty()) return ""
         val bom = detectBom(bytes)
         if (bom != null) {
-            decodeStrict(bytes, bom.first, bytes.size - bom.first, bom.second)?.let { return it }
+            val offset = bom.first
+            val charset = bom.second
+            decodeStrict(bytes, offset, bytes.size - offset, charset)?.let { return it }
+            if (charset == UTF16_LE || charset == UTF16_BE) {
+                return decodeWithReplacement(bytes, offset, bytes.size - offset, charset)
+            }
         }
         return decodeWithFallback(bytes)
     }
@@ -41,12 +46,16 @@ object SafeCharsetDecoder {
         decodeStrict(bytes, 0, bytes.size, UTF8)?.let { return it }
         val windows31j = decodeStrict(bytes, 0, bytes.size, WINDOWS_31J)
         val gb18030 = decodeStrict(bytes, 0, bytes.size, GB18030)
+        val sjisScore = windows31j?.let { score(it) + shiftJisLatinPenalty(bytes) }
+        val gbScore = gb18030?.let { score(it) + gb18030LatinPenalty(bytes) }
         return when {
-            windows31j != null && gb18030 != null -> {
-                if (score(windows31j) >= score(gb18030)) windows31j else gb18030
+            sjisScore != null && gbScore != null -> when {
+                sjisScore < 0 && gbScore < 0 -> String(bytes, StandardCharsets.ISO_8859_1)
+                sjisScore >= gbScore -> windows31j
+                else -> gb18030
             }
-            windows31j != null -> windows31j
-            gb18030 != null -> gb18030
+            sjisScore != null && sjisScore >= 0 -> windows31j
+            gbScore != null && gbScore >= 0 -> gb18030
             else -> String(bytes, StandardCharsets.ISO_8859_1)
         }
     }
@@ -79,6 +88,67 @@ object SafeCharsetDecoder {
         null
     } catch (e: IllegalArgumentException) {
         null
+    }
+
+    private fun decodeWithReplacement(
+        bytes: ByteArray,
+        offset: Int,
+        length: Int,
+        charset: Charset
+    ): String {
+        val decoder = charset.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPLACE)
+            .onUnmappableCharacter(CodingErrorAction.REPLACE)
+        return decoder.decode(ByteBuffer.wrap(bytes, offset, length)).toString()
+    }
+
+    /**
+     * Penalizes Shift_JIS level-2 pairs (0xE0..0xFC) whose trail byte is lowercase ASCII, which
+     * typically represent ISO-8859-1 accented letters (e.g. "François", "Renée", "Björk").
+     */
+    private fun shiftJisLatinPenalty(bytes: ByteArray): Int {
+        var index = 0
+        var penalty = 0
+        while (index < bytes.size) {
+            val lead = bytes[index].toInt() and 0xFF
+            if (lead < 0x80 || lead in 0xA1..0xDF) {
+                index++
+            } else if (index + 1 < bytes.size) {
+                val trail = bytes[index + 1].toInt() and 0xFF
+                if (lead in 0xE0..0xFC && trail in 0x61..0x7A) penalty -= 2
+                index += 2
+            } else {
+                break
+            }
+        }
+        return penalty
+    }
+
+    /**
+     * Penalizes GB18030 2-byte pairs whose trail byte is lowercase ASCII (outside GB2312's
+     * 0xA1..0xFE range), preventing Western European ISO-8859-1 text like "Über" or "Björk"
+     * from being decoded as rare GBK ideographs.
+     */
+    private fun gb18030LatinPenalty(bytes: ByteArray): Int {
+        var index = 0
+        var penalty = 0
+        while (index < bytes.size) {
+            val lead = bytes[index].toInt() and 0xFF
+            if (lead < 0x80) {
+                index++
+            } else if (index + 1 < bytes.size) {
+                val trail = bytes[index + 1].toInt() and 0xFF
+                if (trail in 0x30..0x39 && index + 3 < bytes.size) {
+                    index += 4
+                } else {
+                    if (trail in 0x61..0x7A) penalty -= 2
+                    index += 2
+                }
+            } else {
+                break
+            }
+        }
+        return penalty
     }
 
     private fun score(text: String): Int {

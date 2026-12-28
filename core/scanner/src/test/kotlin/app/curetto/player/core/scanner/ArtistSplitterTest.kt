@@ -65,6 +65,16 @@ class ArtistSplitterTest {
     }
 
     @Test
+    fun splitsCollaborationsInvolvingProtectedGroupNames() {
+        assertEquals(listOf("Aqours", "Liella!"), ArtistSplitter.split("Aqours / Liella!"))
+        assertEquals(listOf("Aqours", "米津玄師"), ArtistSplitter.split("Aqours / 米津玄師"))
+        assertEquals(
+            listOf("Aqours (伊波杏樹・逢田梨香子)", "Liella!"),
+            ArtistSplitter.split("Aqours (伊波杏樹・逢田梨香子) / Liella!")
+        )
+    }
+
+    @Test
     fun trimsDeduplicatesAndHandlesBlank() {
         assertEquals(listOf("A", "B"), ArtistSplitter.split("  A , A , B  "))
         assertEquals(emptyList<String>(), ArtistSplitter.split("   "))

@@ -1,8 +1,6 @@
 package app.curetto.player.core.scanner
 
-import java.io.ByteArrayInputStream
 import java.io.InputStream
-import java.io.SequenceInputStream
 import java.nio.charset.StandardCharsets
 import java.util.Locale
 
@@ -19,7 +17,7 @@ object TagExtractor {
 
     fun extract(input: InputStream, fileName: String, fileLength: Long = -1L): AudioTags {
         val header = ByteStreams.readUpTo(input, 12)
-        val stream = SequenceInputStream(ByteArrayInputStream(header), input)
+        val stream = PrefixedInputStream(header, input)
         val extension = fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)
         val extensionFormat = formatForExtension(extension)
         val parsed: AudioTags? = when {
@@ -31,10 +29,23 @@ object TagExtractor {
         }
         if (parsed != null) {
             if (parsed.format != null) return parsed
+            val postId3Probe = ByteStreams.readUpTo(stream, 4)
+            val postId3Stream = PrefixedInputStream(postId3Probe, stream)
+            if (startsWith(postId3Probe, 0, "fLaC")) {
+                val remaining = if (fileLength > 0L) {
+                    (fileLength - parsed.audioStartOffset).coerceAtLeast(0L)
+                } else {
+                    -1L
+                }
+                val flac = FlacTagReader.read(postId3Stream, remaining)
+                if (flac != null) {
+                    return mergeId3AndFlac(parsed, flac, fileLength)
+                }
+            }
             val resolvedFormat = extensionFormat ?: "MP3"
             var tags = parsed.copy(format = resolvedFormat)
             if (resolvedFormat == "MP3") {
-                val info = findMpegInfo(stream)
+                val info = findMpegInfo(postId3Stream)
                 if (info != null) {
                     tags = tags.copy(
                         sampleRate = if (tags.sampleRate > 0) tags.sampleRate else info.sampleRate,
@@ -64,7 +75,7 @@ object TagExtractor {
             }
             isMp4Header(header) || format == "M4A" -> {
                 format = "M4A"
-                val range = findMp4AudioRange(stream)
+                val range = findMp4AudioRange(stream, fileLength)
                 tags = if (range != null) {
                     tags.copy(
                         format = format,
@@ -175,8 +186,56 @@ object TagExtractor {
             val nextSync = buffer[next].toInt() and 0xFF
             val nextByte1 = buffer[next + 1].toInt() and 0xFF
             if (nextSync != 0xFF || (nextByte1 and 0xE0) != 0xE0) return null
+        } else if (buffer.size >= MPEG_SCAN_BYTES) {
+            return null
         }
-        return MpegInfo(index.toLong(), sampleRate, kbps * 1000)
+        val isVbrHeader = layer == 3 && isVbrHeaderFrame(buffer, index, version)
+        return MpegInfo(index.toLong(), sampleRate, if (isVbrHeader) 0 else kbps * 1000)
+    }
+
+    private fun isVbrHeaderFrame(buffer: ByteArray, index: Int, version: Int): Boolean {
+        val channelMode = (buffer[index + 3].toInt() ushr 6) and 0x03
+        val isMono = channelMode == 3
+        val sideInfoSize = when {
+            version == 1 && isMono -> 17
+            version == 1 -> 32
+            isMono -> 9
+            else -> 17
+        }
+        val xingOffset = index + 4 + sideInfoSize
+        return startsWith(buffer, xingOffset, "Xing") ||
+            startsWith(buffer, xingOffset, "Info") ||
+            startsWith(buffer, index + 36, "VBRI")
+    }
+
+    private fun mergeId3AndFlac(
+        id3: AudioTags,
+        flac: AudioTags,
+        fileLength: Long
+    ): AudioTags {
+        val audioStart = id3.audioStartOffset + flac.audioStartOffset
+        val audioEnd = if (fileLength > 0L) {
+            fileLength
+        } else {
+            flac.audioEndOffset?.let { id3.audioStartOffset + it }
+        }
+        return flac.copy(
+            title = flac.title ?: id3.title,
+            album = flac.album ?: id3.album,
+            artists = flac.artists.ifEmpty { id3.artists },
+            albumArtists = flac.albumArtists.ifEmpty { id3.albumArtists },
+            genres = flac.genres.ifEmpty { id3.genres },
+            year = flac.year ?: id3.year,
+            trackNumber = flac.trackNumber ?: id3.trackNumber,
+            discNumber = flac.discNumber ?: id3.discNumber,
+            titleSort = flac.titleSort ?: id3.titleSort,
+            artistSort = flac.artistSort ?: id3.artistSort,
+            contentGroup = flac.contentGroup ?: id3.contentGroup,
+            lyrics = flac.lyrics ?: id3.lyrics,
+            hasArtwork = flac.hasArtwork || id3.hasArtwork,
+            audioStartOffset = audioStart,
+            audioEndOffset = audioEnd
+        )
     }
 
     private fun bitrateTable(version: Int, layer: Int): IntArray? {
@@ -201,7 +260,7 @@ object TagExtractor {
         else -> intArrayOf(11025, 12000, 8000)
     }
 
-    private fun findMp4AudioRange(input: InputStream): Pair<Long, Long>? {
+    private fun findMp4AudioRange(input: InputStream, fileLength: Long): Pair<Long, Long>? {
         var offset = 0L
         repeat(MAX_MP4_BOXES) {
             val header = ByteStreams.readUpTo(input, 8)
@@ -215,9 +274,12 @@ object TagExtractor {
                 boxSize = ByteOps.readLongBE(large, 0)
                 headerSize = 16L
             } else if (boxSize == 0L) {
-                return null
+                if (type != "mdat") return null
+                val payloadStart = offset + headerSize
+                return if (fileLength > payloadStart) payloadStart to fileLength else null
             }
             if (boxSize < headerSize) return null
+            if (offset > Long.MAX_VALUE - boxSize) return null
             val payloadStart = offset + headerSize
             val payloadSize = boxSize - headerSize
             if (type == "mdat") {
@@ -257,4 +319,54 @@ object TagExtractor {
     }
 
     private data class MpegInfo(val offset: Long, val sampleRate: Int, val bitRate: Int)
+
+    /**
+     * Prepends already-read header bytes while forwarding [skip] directly to [delegate], avoiding
+     * SequenceInputStream's byte-by-byte read fallback on large skips.
+     */
+    private class PrefixedInputStream(
+        private val prefix: ByteArray,
+        private val delegate: InputStream
+    ) : InputStream() {
+        private var position = 0
+
+        override fun read(): Int {
+            if (position < prefix.size) return prefix[position++].toInt() and 0xFF
+            return delegate.read()
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (len == 0) return 0
+            if (position < prefix.size) {
+                val count = minOf(len, prefix.size - position)
+                System.arraycopy(prefix, position, b, off, count)
+                position += count
+                return count
+            }
+            return delegate.read(b, off, len)
+        }
+
+        override fun skip(n: Long): Long {
+            if (n <= 0L) return 0L
+            val remainingPrefix = (prefix.size - position).toLong()
+            if (remainingPrefix <= 0L) return delegate.skip(n)
+            val fromPrefix = minOf(n, remainingPrefix)
+            position += fromPrefix.toInt()
+            val rest = n - fromPrefix
+            if (rest <= 0L) return fromPrefix
+            return fromPrefix + delegate.skip(rest).coerceAtLeast(0L)
+        }
+
+        override fun available(): Int {
+            val remainingPrefix = prefix.size - position
+            val delegateAvailable = delegate.available().coerceAtLeast(0)
+            return (remainingPrefix.toLong() + delegateAvailable.toLong())
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+                .toInt()
+        }
+
+        override fun close() {
+            delegate.close()
+        }
+    }
 }

@@ -41,6 +41,13 @@ interface LibraryRepository {
 
     fun observeArtistTracks(artistName: String): Flow<List<TrackSummary>>
 
+    fun observeArtistDetailTracks(
+        artistName: String,
+        albumArtistOnly: Boolean = false
+    ): Flow<List<TrackSummary>>
+
+    suspend fun getGenreTracks(genreName: String): List<TrackSummary>
+
     fun observeFolders(): Flow<List<FolderSummary>>
 
     fun observeFolderTracks(relativePath: String): Flow<List<TrackSummary>>

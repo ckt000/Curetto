@@ -18,6 +18,7 @@ object FlacTagReader {
     private const val BLOCK_VORBIS_COMMENT = 4
     private const val BLOCK_PICTURE = 6
     private const val STREAMINFO_LENGTH = 34
+    private const val MAX_METADATA_BLOCKS = 1024
     private const val MAX_VORBIS_COMMENT_BYTES = 8 * 1024 * 1024
     private val FLAC_MAGIC =
         byteArrayOf('f'.code.toByte(), 'L'.code.toByte(), 'a'.code.toByte(), 'C'.code.toByte())
@@ -42,7 +43,9 @@ object FlacTagReader {
         var audioMd5: ByteArray? = null
         val fields = FlacTagFields()
         var last = false
+        var blockCount = 0
         while (!last) {
+            if (++blockCount > MAX_METADATA_BLOCKS) return null
             val header = ByteStreams.readUpTo(input, 4)
             if (header.size < 4) return null
             val headerByte = header[0].toInt() and 0xFF
@@ -52,38 +55,45 @@ object FlacTagReader {
             offset += 4L
             when (blockType) {
                 BLOCK_STREAMINFO -> {
-                    val data = ByteStreams.readUpTo(
-                        input,
-                        ByteStreams.clampToRemaining(length, fileLength, offset)
-                    )
+                    if (length < STREAMINFO_LENGTH) return null
+                    val data = ByteStreams.readUpTo(input, STREAMINFO_LENGTH)
+                    offset += data.size.toLong()
                     if (data.size < STREAMINFO_LENGTH) return null
                     val packed = ByteOps.readLongBE(data, 10)
                     sampleRate = ((packed ushr 44) and 0xFFFFF).toInt()
                     bitDepth = (((packed ushr 36) and 0x1F).toInt()) + 1
                     totalSamples = packed and ((1L shl 36) - 1L)
                     audioMd5 = data.copyOfRange(18, 34)
-                    offset += length
+                    val excess = (length - STREAMINFO_LENGTH).toLong()
+                    if (excess > 0L) {
+                        val skipped = ByteStreams.skipFully(input, excess)
+                        offset += skipped
+                        if (skipped < excess) break
+                    }
                 }
                 BLOCK_VORBIS_COMMENT -> {
                     if (length > MAX_VORBIS_COMMENT_BYTES) {
-                        ByteStreams.skipFully(input, length.toLong())
+                        val skipped = ByteStreams.skipFully(input, length.toLong())
+                        offset += skipped
+                        if (skipped < length.toLong()) break
                     } else {
-                        val data = ByteStreams.readUpTo(
-                            input,
-                            ByteStreams.clampToRemaining(length, fileLength, offset)
-                        )
+                        val clamped = ByteStreams.clampToRemaining(length, fileLength, offset)
+                        val data = ByteStreams.readUpTo(input, clamped)
+                        offset += data.size.toLong()
                         parseVorbisComment(data, fields)
+                        if (data.size < length) break
                     }
-                    offset += length
                 }
                 BLOCK_PICTURE -> {
                     if (length > 0) fields.hasArtwork = true
-                    ByteStreams.skipFully(input, length.toLong())
-                    offset += length
+                    val skipped = ByteStreams.skipFully(input, length.toLong())
+                    offset += skipped
+                    if (skipped < length.toLong()) break
                 }
                 else -> {
-                    ByteStreams.skipFully(input, length.toLong())
-                    offset += length
+                    val skipped = ByteStreams.skipFully(input, length.toLong())
+                    offset += skipped
+                    if (skipped < length.toLong()) break
                 }
             }
         }
@@ -92,9 +102,10 @@ object FlacTagReader {
         } else {
             0L
         }
-        val bitRate = if (durationMs > 0L && fileLength > 0L) {
+        val audioBytes = if (fileLength > 0L) (fileLength - offset).coerceAtLeast(0L) else 0L
+        val bitRate = if (durationMs > 0L && audioBytes > 0L) {
             val totalBits = runCatching {
-                Math.multiplyExact(Math.multiplyExact(fileLength, 8L), 1000L)
+                Math.multiplyExact(Math.multiplyExact(audioBytes, 8L), 1000L)
             }.getOrNull()
             if (totalBits == null) {
                 0

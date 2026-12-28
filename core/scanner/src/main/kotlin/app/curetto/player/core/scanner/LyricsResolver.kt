@@ -58,6 +58,38 @@ object LyricsResolver {
         )
     }
 
+    /**
+     * Resolves only the display lines, skipping embedded lyrics parsing when an external file
+     * already produced lines.
+     */
+    fun resolveLines(
+        externalLrcUri: String?,
+        embeddedLyrics: String?,
+        readExternalBytes: (String) -> ByteArray?,
+        preferredLocale: Locale = Locale.getDefault()
+    ): List<LrcLine> {
+        val external = resolveExternal(externalLrcUri, readExternalBytes, preferredLocale)
+        if (external != null) return external.lines
+        return embeddedLyrics
+            ?.takeIf { it.isNotBlank() }
+            ?.let { parseEmbedded(it, preferredLocale) }
+            .orEmpty()
+    }
+
+    private fun resolveExternal(
+        externalLrcUri: String?,
+        readExternalBytes: (String) -> ByteArray?,
+        preferredLocale: Locale
+    ): ParsedLyrics? {
+        val externalUri = externalLrcUri?.takeIf { it.isNotBlank() } ?: return null
+        val bytes = readExternalBytes(externalUri)
+        return if (bytes != null && bytes.isNotEmpty()) {
+            parseExternal(bytes, preferredLocale)
+        } else {
+            null
+        }
+    }
+
     private fun parseExternal(bytes: ByteArray, preferredLocale: Locale): ParsedLyrics? =
         if (TtmlParser.looksLikeTtml(bytes)) {
             val lines = TtmlParser.parse(bytes, preferredLocale)

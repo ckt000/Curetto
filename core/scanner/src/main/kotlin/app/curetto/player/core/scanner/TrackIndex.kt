@@ -13,7 +13,8 @@ import kotlin.math.abs
 class TrackIndex(projections: List<TrackSummaryProjection>) {
     private val byFingerprint: Map<String, TrackSummaryProjection> = projections
         .filter { it.trackFingerprint.isNotEmpty() }
-        .associateBy({ it.trackFingerprint }, { it })
+        .groupBy { it.trackFingerprint }
+        .mapValues { (_, candidates) -> candidates.preferredCandidate() }
 
     private val bySemanticKey: Map<String, List<TrackSummaryProjection>> = projections
         .filter { it.semanticKey.isNotEmpty() }
@@ -31,17 +32,33 @@ class TrackIndex(projections: List<TrackSummaryProjection>) {
         val expectedDurationMs = SemanticKeys.durationMs(semanticKey)
         val exact = bySemanticKey[semanticKey]
         if (!exact.isNullOrEmpty()) {
-            if (expectedDurationMs == null) return exact.first()
-            return exact.minByOrNull { abs(it.durationMs - expectedDurationMs) }
+            return exact.bestMatch(expectedDurationMs)
         }
         val base = SemanticKeys.baseKey(semanticKey) ?: return null
         if (expectedDurationMs == null) return null
         return bySemanticBase[base].orEmpty()
             .filter { abs(it.durationMs - expectedDurationMs) <= DURATION_TOLERANCE_MS }
-            .minByOrNull { abs(it.durationMs - expectedDurationMs) }
+            .bestMatch(expectedDurationMs)
+    }
+
+    private fun List<TrackSummaryProjection>.preferredCandidate(): TrackSummaryProjection =
+        minWith(PREFERRED_ORDER)
+
+    private fun List<TrackSummaryProjection>.bestMatch(
+        expectedDurationMs: Long?
+    ): TrackSummaryProjection? {
+        if (expectedDurationMs == null) return minWithOrNull(PREFERRED_ORDER)
+        return minWithOrNull(
+            compareBy<TrackSummaryProjection> { abs(it.durationMs - expectedDurationMs) }
+                .then(PREFERRED_ORDER)
+        )
     }
 
     companion object {
         const val DURATION_TOLERANCE_MS: Long = SemanticKeys.DURATION_TOLERANCE_MS
+
+        private val PREFERRED_ORDER: Comparator<TrackSummaryProjection> =
+            compareByDescending<TrackSummaryProjection> { !it.isExcluded || it.isForceIncluded }
+                .thenByDescending { it.hasArtwork }
     }
 }
