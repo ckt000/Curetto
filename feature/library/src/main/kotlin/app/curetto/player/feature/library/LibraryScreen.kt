@@ -341,6 +341,7 @@ fun LibraryScreen(
                                     genres = genres,
                                     query = query,
                                     onLoadGenreTracks = viewModel::loadGenreTracks,
+                                    onLoadGenreTracksFailed = viewModel::onGenreTracksLoadFailed,
                                     onPlayTracks = viewModel::playTracks,
                                     onScrollableChange = { canScroll ->
                                         tabScrollable[LibraryTab.GENRES] = canScroll

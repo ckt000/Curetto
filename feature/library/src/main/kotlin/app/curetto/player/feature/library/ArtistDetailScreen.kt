@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,7 +60,6 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.util.Locale
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -93,11 +91,7 @@ class ArtistDetailViewModel @AssistedInject constructor(
                 merged[track.fileId] = track
             }
         }
-        merged.values.sortedWith(
-            compareBy<TrackSummary> { it.albumName.lowercase(Locale.ROOT) }
-                .thenBy { it.discNumber ?: 0 }
-                .thenBy { it.trackNumber ?: 0 }
-        )
+        merged.values.toList()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val playlists: StateFlow<List<PlaylistSummary>> = libraryRepository.observePlaylists()
@@ -167,7 +161,6 @@ class ArtistDetailViewModel @AssistedInject constructor(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ArtistDetailScreen(
     key: ArtistDetailKey,

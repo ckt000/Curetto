@@ -74,6 +74,8 @@
     <string name="message_renamed">Playlist renamed</string>
     <string name="message_rename_failed">Could not rename playlist</string>
     <string name="message_delete_failed">Could not delete playlist</string>
+    <string name="message_playback_failed">Could not start playback</string>
+    <string name="message_library_action_failed">Could not complete the library action</string>
     <string name="sort_by">Sort by</string>
     <string name="sort_ascending">Ascending</string>
     <string name="sort_descending">Descending</string>
@@ -88,4 +90,5 @@
     <string name="sort_field_album_count">Album count</string>
     <string name="sort_field_updated_at">Recently updated</string>
     <string name="unknown_album">Unknown album</string>
+    <string name="fast_index_jump_to">Jump to section %1$s</string>
 </resources>

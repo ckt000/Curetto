@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -84,8 +85,7 @@ class LibraryViewModel @Inject constructor(
         .map { current ->
             SongSortPreference(
                 field = current.trackSortField,
-                direction = current.trackSortDirection,
-                pinyinFallbackForHan = current.pinyinFallbackForHan
+                direction = current.trackSortDirection
             )
         }
         .distinctUntilChanged()
@@ -179,7 +179,7 @@ class LibraryViewModel @Inject constructor(
     val sectionStarts: StateFlow<Map<String, Int>> = combine(
         trimmedQuery,
         songSortPreference,
-        libraryRepository.observeVisibleTracksChanged()
+        libraryRepository.observeVisibleTracksChanged().onStart { emit(Unit) }
     ) { search, sort, _ -> search to sort }
         .flatMapLatest { (search, sort) ->
             if (sort.field == TrackSortField.TITLE || sort.field == TrackSortField.ARTIST) {
@@ -232,11 +232,18 @@ class LibraryViewModel @Inject constructor(
     fun requestLocateCurrentTrack() {
         val playing = playerGateway.playbackState.value.currentTrack ?: return
         viewModelScope.launch {
-            val target = libraryRepository.locateVisibleTrack(
-                fileId = playing.fileId,
-                trackFingerprint = playing.trackFingerprint,
-                sortField = preferences.value.trackSortField
-            )
+            val located = runCatching {
+                libraryRepository.locateVisibleTrack(
+                    fileId = playing.fileId,
+                    trackFingerprint = playing.trackFingerprint,
+                    sortField = preferences.value.trackSortField
+                )
+            }
+            if (located.isFailure) {
+                _messages.tryEmit(UiText.StringResource(R.string.message_library_action_failed))
+                return@launch
+            }
+            val target = located.getOrNull()
             if (target == null) {
                 _messages.tryEmit(UiText.StringResource(R.string.message_locate_not_visible))
                 return@launch
@@ -261,28 +268,40 @@ class LibraryViewModel @Inject constructor(
     /** Plays the currently displayed (query-filtered, sorted) song list at [track]. */
     fun playAt(track: TrackSummary) {
         viewModelScope.launch {
-            val list = libraryRepository.getPlayableVisibleTracks(trimmedQuery.value)
-            val index = list.indexOfFirst { it.fileId == track.fileId }
-            if (index < 0) return@launch
-            playerGateway.playTracks(list, index)
+            runCatching {
+                val list = libraryRepository.getPlayableVisibleTracks(trimmedQuery.value)
+                val index = list.indexOfFirst { it.fileId == track.fileId }
+                if (index < 0) return@launch
+                playerGateway.playTracks(list, index)
+            }.onFailure {
+                _messages.tryEmit(UiText.StringResource(R.string.message_playback_failed))
+            }
         }
     }
 
     /** Plays tracks[index] of the currently displayed song list (kept for positional callers). */
     fun playAt(index: Int) {
         viewModelScope.launch {
-            val list = libraryRepository.getPlayableVisibleTracks(trimmedQuery.value)
-            if (index !in list.indices) return@launch
-            playerGateway.playTracks(list, index)
+            runCatching {
+                val list = libraryRepository.getPlayableVisibleTracks(trimmedQuery.value)
+                if (index !in list.indices) return@launch
+                playerGateway.playTracks(list, index)
+            }.onFailure {
+                _messages.tryEmit(UiText.StringResource(R.string.message_playback_failed))
+            }
         }
     }
 
     /** Plays the whole currently displayed song list in its visible order. */
     fun playAll() {
         viewModelScope.launch {
-            val list = libraryRepository.getPlayableVisibleTracks(trimmedQuery.value)
-            if (list.isEmpty()) return@launch
-            playerGateway.playTracks(list, startIndex = 0)
+            runCatching {
+                val list = libraryRepository.getPlayableVisibleTracks(trimmedQuery.value)
+                if (list.isEmpty()) return@launch
+                playerGateway.playTracks(list, startIndex = 0)
+            }.onFailure {
+                _messages.tryEmit(UiText.StringResource(R.string.message_playback_failed))
+            }
         }
     }
 
@@ -297,7 +316,12 @@ class LibraryViewModel @Inject constructor(
         } else {
             field.defaultDirection
         }
-        viewModelScope.launch { preferencesRepository.setTrackSort(field, direction) }
+        viewModelScope.launch {
+            runCatching { preferencesRepository.setTrackSort(field, direction) }
+                .onFailure {
+                    _messages.tryEmit(UiText.StringResource(R.string.message_library_action_failed))
+                }
+        }
     }
 
     fun setAlbumSort(field: AlbumSortField) {
@@ -307,7 +331,12 @@ class LibraryViewModel @Inject constructor(
         } else {
             field.defaultDirection
         }
-        viewModelScope.launch { preferencesRepository.setAlbumSort(field, direction) }
+        viewModelScope.launch {
+            runCatching { preferencesRepository.setAlbumSort(field, direction) }
+                .onFailure {
+                    _messages.tryEmit(UiText.StringResource(R.string.message_library_action_failed))
+                }
+        }
     }
 
     fun setArtistSort(field: ArtistSortField) {
@@ -317,7 +346,12 @@ class LibraryViewModel @Inject constructor(
         } else {
             field.defaultDirection
         }
-        viewModelScope.launch { preferencesRepository.setArtistSort(field, direction) }
+        viewModelScope.launch {
+            runCatching { preferencesRepository.setArtistSort(field, direction) }
+                .onFailure {
+                    _messages.tryEmit(UiText.StringResource(R.string.message_library_action_failed))
+                }
+        }
     }
 
     fun setPlaylistSort(field: PlaylistSortField) {
@@ -327,15 +361,24 @@ class LibraryViewModel @Inject constructor(
         } else {
             field.defaultDirection
         }
-        viewModelScope.launch { preferencesRepository.setPlaylistSort(field, direction) }
+        viewModelScope.launch {
+            runCatching { preferencesRepository.setPlaylistSort(field, direction) }
+                .onFailure {
+                    _messages.tryEmit(UiText.StringResource(R.string.message_library_action_failed))
+                }
+        }
     }
 
     /** Plays a random pick (or smart pick) from the currently displayed tracks. */
     fun playRandom(smartPick: Boolean) {
         viewModelScope.launch {
-            val list = libraryRepository.getPlayableVisibleTracks(trimmedQuery.value)
-            if (list.isEmpty()) return@launch
-            playerGateway.playRandom(list, smartPick = smartPick)
+            runCatching {
+                val list = libraryRepository.getPlayableVisibleTracks(trimmedQuery.value)
+                if (list.isEmpty()) return@launch
+                playerGateway.playRandom(list, smartPick = smartPick)
+            }.onFailure {
+                _messages.tryEmit(UiText.StringResource(R.string.message_playback_failed))
+            }
         }
     }
 
@@ -350,12 +393,25 @@ class LibraryViewModel @Inject constructor(
     fun playTracks(tracks: List<TrackSummary>, startIndex: Int) {
         if (tracks.isEmpty()) return
         viewModelScope.launch {
-            playerGateway.playTracks(tracks, startIndex.coerceIn(0, tracks.lastIndex))
+            runCatching {
+                playerGateway.playTracks(tracks, startIndex.coerceIn(0, tracks.lastIndex))
+            }.onFailure {
+                _messages.tryEmit(UiText.StringResource(R.string.message_playback_failed))
+            }
         }
     }
 
     fun enqueueNext(track: TrackSummary) {
-        viewModelScope.launch { playerGateway.enqueueNext(track) }
+        viewModelScope.launch {
+            runCatching { playerGateway.enqueueNext(track) }
+                .onFailure {
+                    _messages.tryEmit(UiText.StringResource(R.string.message_playback_failed))
+                }
+        }
+    }
+
+    fun onGenreTracksLoadFailed() {
+        _messages.tryEmit(UiText.StringResource(R.string.message_library_action_failed))
     }
 
     fun addToPlaylist(playlistId: Long, playlistName: String, track: TrackSummary) {
@@ -428,8 +484,7 @@ private fun SortDirection.toggled(): SortDirection =
 
 private data class SongSortPreference(
     val field: TrackSortField,
-    val direction: SortDirection,
-    val pinyinFallbackForHan: Boolean
+    val direction: SortDirection
 )
 
 private fun PagingData<TrackSummary>.toSongItems(

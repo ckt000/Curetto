@@ -16,10 +16,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -99,6 +100,9 @@ class PlaylistDetailViewModel @AssistedInject constructor(
     private val _deleted = MutableStateFlow(false)
     val deleted: StateFlow<Boolean> = _deleted.asStateFlow()
 
+    private val _reordering = MutableStateFlow(false)
+    val reordering: StateFlow<Boolean> = _reordering.asStateFlow()
+
     /** Plays the resolved tracks of the playlist starting at the clicked entry. */
     fun playEntry(entry: PlaylistEntry) {
         if (entry.resolvedTrack == null) return
@@ -113,16 +117,19 @@ class PlaylistDetailViewModel @AssistedInject constructor(
     }
 
     fun moveEntry(entry: PlaylistEntry, up: Boolean) {
+        if (_reordering.value) return
         val current = entries.value
         val entryIndex = current.indexOfFirst { it.position == entry.position }
         if (entryIndex < 0) return
         val target = current.getOrNull(if (up) entryIndex - 1 else entryIndex + 1) ?: return
+        _reordering.value = true
         viewModelScope.launch {
             runCatching {
                 libraryRepository.reorderPlaylist(key.playlistId, entry.position, target.position)
             }.onFailure {
                 _messages.tryEmit(UiText.StringResource(R.string.message_reorder_failed))
             }
+            _reordering.value = false
         }
     }
 
@@ -164,7 +171,6 @@ class PlaylistDetailViewModel @AssistedInject constructor(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlaylistDetailScreen(
     key: PlaylistDetailKey,
@@ -178,6 +184,7 @@ fun PlaylistDetailScreen(
     val playlist by viewModel.playlist.collectAsStateWithLifecycle()
     val entries by viewModel.entries.collectAsStateWithLifecycle()
     val deleted by viewModel.deleted.collectAsStateWithLifecycle()
+    val reordering by viewModel.reordering.collectAsStateWithLifecycle()
     val title = playlist?.name ?: stringResource(R.string.playlist_default_name)
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -314,8 +321,8 @@ fun PlaylistDetailScreen(
                 ) { index, entry ->
                     PlaylistEntryRow(
                         entry = entry,
-                        canMoveUp = index > 0,
-                        canMoveDown = index < entries.lastIndex,
+                        canMoveUp = !reordering && index > 0,
+                        canMoveDown = !reordering && index < entries.lastIndex,
                         onPlay = { viewModel.playEntry(entry) },
                         onMoveUp = { viewModel.moveEntry(entry, up = true) },
                         onMoveDown = { viewModel.moveEntry(entry, up = false) },
@@ -518,16 +525,16 @@ private fun RenamePlaylistDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
-    var name by rememberSaveable { mutableStateOf(currentName) }
+    val nameState = rememberTextFieldState(currentName)
+    val name = nameState.text.toString()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.playlist_rename_title)) },
         text = {
             OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
+                state = nameState,
                 label = { Text(stringResource(R.string.playlist_name_label)) },
-                singleLine = true,
+                lineLimits = TextFieldLineLimits.SingleLine,
                 modifier = Modifier.fillMaxWidth()
             )
         },

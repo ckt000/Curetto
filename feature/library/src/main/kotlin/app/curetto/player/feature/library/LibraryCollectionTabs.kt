@@ -29,8 +29,9 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -306,6 +307,7 @@ internal fun FoldersTab(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onOpenFolder(folder.relativePath) }
+                    .heightIn(min = 48.dp)
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -451,14 +453,19 @@ internal fun GenresTab(
     genres: List<GenreSummary>,
     query: String,
     onLoadGenreTracks: suspend (String) -> List<TrackSummary>,
+    onLoadGenreTracksFailed: () -> Unit,
     onPlayTracks: (List<TrackSummary>, Int) -> Unit,
     onScrollableChange: (Boolean) -> Unit
 ) {
     var pendingGenre by remember { mutableStateOf<GenreSummary?>(null) }
     var sheetGenre by remember { mutableStateOf<GenreSummary?>(null) }
     var sheetTracks by remember { mutableStateOf<List<TrackSummary>?>(null) }
+    var sheetGeneration by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
     val listState = rememberLazyListState()
     val canScroll by remember(listState) {
         derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
@@ -469,15 +476,25 @@ internal fun GenresTab(
     val pending = pendingGenre
     LaunchedEffect(pending) {
         if (pending != null) {
-            sheetTracks = onLoadGenreTracks(pending.name)
+            sheetGeneration += 1
+            val loaded = runCatching { onLoadGenreTracks(pending.name) }
+            if (loaded.isFailure) {
+                pendingGenre = null
+                onLoadGenreTracksFailed()
+                return@LaunchedEffect
+            }
+            sheetTracks = loaded.getOrNull()
             sheetGenre = pending
             pendingGenre = null
         }
     }
     val hideSheet: () -> Unit = {
+        val generation = sheetGeneration
         scope.launch { sheetState.hide() }.invokeOnCompletion {
-            sheetGenre = null
-            sheetTracks = null
+            if (sheetGeneration == generation) {
+                sheetGenre = null
+                sheetTracks = null
+            }
         }
     }
     if (genres.isEmpty()) {

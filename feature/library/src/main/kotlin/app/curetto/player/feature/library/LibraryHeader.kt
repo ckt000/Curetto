@@ -21,8 +21,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -39,6 +42,7 @@ import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -56,7 +60,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.curetto.player.core.designsystem.R as DesignR
@@ -65,6 +68,7 @@ import app.curetto.player.core.model.SortDirection
 import app.curetto.player.core.model.TrackSortField
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.snapshotFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -227,7 +231,6 @@ internal fun LibraryPinnedHeader(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibrarySearchField(
     query: String,
@@ -245,75 +248,85 @@ internal fun LibrarySearchField(
         focusedBorderColor = MaterialTheme.colorScheme.primary,
         unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant
     )
+    val searchState = rememberTextFieldState(query)
+    val currentOnQueryChange by rememberUpdatedState(onQueryChange)
+    LaunchedEffect(searchState) {
+        snapshotFlow { searchState.text.toString() }.collect { currentOnQueryChange(it) }
+    }
+    // Locating the playing track clears the query in the view model; mirror that reset back into
+    // the field. Typing is the only other writer and it flows the other way.
+    LaunchedEffect(query) {
+        if (query.isEmpty() && searchState.text.isNotEmpty()) searchState.clearText()
+    }
+    val hasQuery = searchState.text.isNotEmpty()
 
     BasicTextField(
-        value = query,
-        onValueChange = onQueryChange,
+        state = searchState,
         modifier = modifier
             .fillMaxWidth()
             .minimumInteractiveComponentSize()
             .height(fieldHeight)
             .testTag("library_search_input"),
-        singleLine = true,
         textStyle = MaterialTheme.typography.bodyLarge.copy(
             color = MaterialTheme.colorScheme.onSurface
         ),
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
+        onKeyboardAction = KeyboardActionHandler { focusManager.clearFocus() },
         interactionSource = interactionSource,
-        decorationBox = { innerTextField ->
-            OutlinedTextFieldDefaults.DecorationBox(
-                value = query,
-                innerTextField = innerTextField,
-                enabled = true,
-                singleLine = true,
-                visualTransformation = VisualTransformation.None,
-                interactionSource = interactionSource,
-                placeholder = {
-                    Text(
-                        text = stringResource(R.string.library_search_placeholder),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        painter = painterResource(DesignR.drawable.ic_search),
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
-                },
-                trailingIcon = if (query.isNotEmpty()) {
-                    {
-                        IconButton(
-                            onClick = { onQueryChange("") },
-                            modifier = Modifier.testTag("library_search_clear_button")
-                        ) {
-                            Icon(
-                                painter = painterResource(DesignR.drawable.ic_close),
-                                contentDescription = stringResource(R.string.library_clear_search),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+        lineLimits = TextFieldLineLimits.SingleLine,
+        decorator = OutlinedTextFieldDefaults.decorator(
+            state = searchState,
+            enabled = true,
+            lineLimits = TextFieldLineLimits.SingleLine,
+            outputTransformation = null,
+            interactionSource = interactionSource,
+            placeholder = {
+                Text(
+                    text = stringResource(R.string.library_search_placeholder),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    painter = painterResource(DesignR.drawable.ic_search),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+            },
+            trailingIcon = if (hasQuery) {
+                {
+                    IconButton(
+                        onClick = {
+                            searchState.clearText()
+                            onQueryChange("")
+                        },
+                        modifier = Modifier.testTag("library_search_clear_button")
+                    ) {
+                        Icon(
+                            painter = painterResource(DesignR.drawable.ic_close),
+                            contentDescription = stringResource(R.string.library_clear_search),
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
-                } else {
-                    null
-                },
-                colors = colors,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                container = {
-                    OutlinedTextFieldDefaults.Container(
-                        enabled = true,
-                        isError = false,
-                        interactionSource = interactionSource,
-                        colors = colors,
-                        shape = shape
-                    )
                 }
-            )
-        }
+            } else {
+                null
+            },
+            colors = colors,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+            container = {
+                OutlinedTextFieldDefaults.Container(
+                    enabled = true,
+                    isError = false,
+                    interactionSource = interactionSource,
+                    colors = colors,
+                    shape = shape
+                )
+            }
+        )
     )
 }
 

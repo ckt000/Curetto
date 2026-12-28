@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
@@ -29,17 +30,31 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.curetto.player.core.model.JapaneseSortText
+import app.curetto.player.feature.library.R
 import kotlinx.coroutines.launch
 
 private val RAIL_WIDTH = 24.dp
 private val BUBBLE_SIZE = 56.dp
 private val BUBBLE_GAP = 4.dp
 private val SLOT_HEIGHT = 15.dp
+
+/**
+ * Touch target of the rail. The labels keep the narrow [RAIL_WIDTH] footprint: the extra width is
+ * taken as a leading inset, so the drawn rail does not move while the hit area reaches 48dp.
+ */
+private val RAIL_TOUCH_WIDTH = 48.dp
+private val RAIL_TOUCH_INSET = RAIL_TOUCH_WIDTH - RAIL_WIDTH
 private val RAIL_OVERLAY_WIDTH = BUBBLE_SIZE + BUBBLE_GAP + RAIL_WIDTH
 internal const val SKIPPED_LABEL = "·"
 private const val UNSET_SECTION = -1
@@ -80,6 +95,14 @@ internal fun DraggableFastIndexBar(
     val railWidthPx = with(density) { RAIL_WIDTH.roundToPx() }
     val bubbleGapPx = with(density) { BUBBLE_GAP.roundToPx() }
     val bubbleSizePx = with(density) { BUBBLE_SIZE.roundToPx() }
+    // Accessibility actions cannot go through the gesture detector, so each row also jumps through
+    // the same section lookup the drag uses.
+    val scrollToSection: (Int) -> Unit = remember(listState, sections, sectionStarts) {
+        { sectionIndex: Int ->
+            val target = sectionStarts[sections.getOrNull(sectionIndex)] ?: 0
+            scope.launch { listState.scrollToItem(target) }
+        }
+    }
 
     Box(
         modifier = modifier
@@ -115,7 +138,7 @@ internal fun DraggableFastIndexBar(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .fillMaxHeight()
-                .width(RAIL_WIDTH)
+                .width(RAIL_TOUCH_WIDTH)
                 .pointerInput(sections, sectionStarts, rows, railHeightPx) {
                     if (railHeightPx <= 0) return@pointerInput
                     awaitEachGesture {
@@ -149,11 +172,15 @@ internal fun DraggableFastIndexBar(
                             lastScrolledSection = -1
                         }
                     }
-                },
+                }
+                // Applied after the gesture modifier so the whole 48dp strip stays draggable while
+                // the labels keep their original narrow, right-aligned footprint.
+                .padding(start = RAIL_TOUCH_INSET),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceEvenly
         ) {
             rows.forEach { row ->
+                val jumpDescription = stringResource(R.string.fast_index_jump_to, row.bubbleLabel)
                 Text(
                     text = row.label,
                     style = MaterialTheme.typography.labelSmall.copy(
@@ -162,7 +189,15 @@ internal fun DraggableFastIndexBar(
                     ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    maxLines = 1
+                    maxLines = 1,
+                    modifier = Modifier.semantics {
+                        role = Role.Button
+                        contentDescription = jumpDescription
+                        onClick {
+                            scrollToSection(row.sectionIndex)
+                            true
+                        }
+                    }
                 )
             }
         }

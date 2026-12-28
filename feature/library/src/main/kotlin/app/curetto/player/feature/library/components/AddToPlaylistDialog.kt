@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -41,8 +44,9 @@ internal fun AddToPlaylistDialog(
     onSelectPlaylist: (Long) -> Unit,
     onCreatePlaylist: (String) -> Unit
 ) {
-    var newName by rememberSaveable { mutableStateOf("") }
     var creating by rememberSaveable { mutableStateOf(false) }
+    val newNameState = rememberTextFieldState()
+    val newName = newNameState.text.toString()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.add_to_playlist)) },
@@ -86,10 +90,9 @@ internal fun AddToPlaylistDialog(
                 }
                 if (creating) {
                     OutlinedTextField(
-                        value = newName,
-                        onValueChange = { newName = it },
+                        state = newNameState,
                         label = { Text(stringResource(R.string.playlist_name_label)) },
-                        singleLine = true,
+                        lineLimits = TextFieldLineLimits.SingleLine,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 8.dp)
@@ -109,7 +112,7 @@ internal fun AddToPlaylistDialog(
                 TextButton(
                     onClick = {
                         creating = true
-                        newName = ""
+                        newNameState.clearText()
                     }
                 ) {
                     Text(stringResource(R.string.playlists_create))
@@ -127,16 +130,16 @@ internal fun AddToPlaylistDialog(
 /** Small dialog asking for a name for a new empty playlist. */
 @Composable
 internal fun CreatePlaylistDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
-    var name by rememberSaveable { mutableStateOf("") }
+    val nameState = rememberTextFieldState()
+    val name = nameState.text.toString()
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.playlists_create)) },
         text = {
             OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
+                state = nameState,
                 label = { Text(stringResource(R.string.playlist_name_label)) },
-                singleLine = true,
+                lineLimits = TextFieldLineLimits.SingleLine,
                 modifier = Modifier.fillMaxWidth()
             )
         },
