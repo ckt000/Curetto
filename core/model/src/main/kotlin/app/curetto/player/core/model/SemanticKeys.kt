@@ -1,4 +1,4 @@
-package app.curetto.player.core.scanner
+package app.curetto.player.core.model
 
 import java.text.Normalizer
 import java.util.Locale
@@ -6,10 +6,13 @@ import java.util.Locale
 /**
  * Fallback semantic identity of a track: `normalize(title)|normalize(firstArtist)|durationSec`.
  * Used to relink playlists and backups when the audio fingerprint does not match (for example
- * after re-encoding). The duration part is also read back by [TrackIndex] for the 2 second
- * duration tolerance.
+ * after re-encoding). TrackIndex and library relinking read back the duration part with
+ * [durationMs] and allow [DURATION_TOLERANCE_MS] of duration tolerance.
  */
 object SemanticKeys {
+    /** Duration slack for relinking after re-encoding when matching by semantic base key. */
+    const val DURATION_TOLERANCE_MS: Long = 2000L
+
     private val WHITESPACE = Regex("\\s+")
 
     fun generate(title: String, artists: List<String>, durationMs: Long): String {

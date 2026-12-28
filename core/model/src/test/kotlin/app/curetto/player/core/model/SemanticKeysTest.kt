@@ -1,4 +1,4 @@
-package app.curetto.player.core.scanner
+package app.curetto.player.core.model
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

@@ -1,6 +1,7 @@
 package app.curetto.player.core.scanner
 
 import app.curetto.player.core.database.model.TrackSummaryProjection
+import app.curetto.player.core.model.SemanticKeys
 import kotlin.math.abs
 
 /**
@@ -41,6 +42,6 @@ class TrackIndex(projections: List<TrackSummaryProjection>) {
     }
 
     companion object {
-        const val DURATION_TOLERANCE_MS: Long = 2000L
+        const val DURATION_TOLERANCE_MS: Long = SemanticKeys.DURATION_TOLERANCE_MS
     }
 }
