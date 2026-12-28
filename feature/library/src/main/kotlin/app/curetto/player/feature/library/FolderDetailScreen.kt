@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -147,8 +148,8 @@ class FolderDetailViewModel @AssistedInject constructor(
 @Composable
 fun FolderDetailScreen(
     key: FolderDetailKey,
-    onBack: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onBack: () -> Unit = {}
 ) {
     val viewModel: FolderDetailViewModel =
         hiltViewModel<FolderDetailViewModel, FolderDetailViewModel.Factory>(
@@ -234,7 +235,11 @@ fun FolderDetailScreen(
                             modifier = Modifier.padding(top = 4.dp)
                         )
                         Text(
-                            text = stringResource(R.string.track_count, tracks.size),
+                            text = pluralStringResource(
+                                R.plurals.track_count,
+                                tracks.size,
+                                tracks.size
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 2.dp)

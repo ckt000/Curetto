@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -168,7 +170,11 @@ private fun AlbumCard(album: AlbumSummary, contentPadding: PaddingValues, onClic
                     }
                 }
                 Text(
-                    text = stringResource(R.string.track_count, album.trackCount),
+                    text = pluralStringResource(
+                        R.plurals.track_count,
+                        album.trackCount,
+                        album.trackCount
+                    ),
                     style = labelSmallStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -259,8 +265,9 @@ private fun ArtistCard(artist: ArtistSummary, contentPadding: PaddingValues, onC
                     .fixedLineHeightSlot(titleStyle)
             )
             Text(
-                text = stringResource(
-                    R.string.artist_summary,
+                text = pluralStringResource(
+                    R.plurals.artist_summary,
+                    artist.trackCount,
                     artist.trackCount,
                     artist.albumCount
                 ),
@@ -337,7 +344,11 @@ internal fun FoldersTab(
                     )
                 }
                 Text(
-                    text = stringResource(R.string.track_count, folder.trackCount),
+                    text = pluralStringResource(
+                        R.plurals.track_count,
+                        folder.trackCount,
+                        folder.trackCount
+                    ),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -436,7 +447,11 @@ private fun PlaylistCard(
                     )
                 }
                 Text(
-                    text = stringResource(R.string.track_count, playlist.trackCount),
+                    text = pluralStringResource(
+                        R.plurals.track_count,
+                        playlist.trackCount,
+                        playlist.trackCount
+                    ),
                     style = labelSmallStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -461,7 +476,7 @@ internal fun GenresTab(
     var pendingGenre by remember { mutableStateOf<GenreSummary?>(null) }
     var sheetGenre by remember { mutableStateOf<GenreSummary?>(null) }
     var sheetTracks by remember { mutableStateOf<List<TrackSummary>?>(null) }
-    var sheetGeneration by remember { mutableStateOf(0) }
+    var sheetGeneration by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -542,7 +557,11 @@ internal fun GenresTab(
                         .padding(horizontal = 12.dp)
                 )
                 Text(
-                    text = stringResource(R.string.track_count, genre.trackCount),
+                    text = pluralStringResource(
+                        R.plurals.track_count,
+                        genre.trackCount,
+                        genre.trackCount
+                    ),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

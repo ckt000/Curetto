@@ -22,8 +22,14 @@
     <string name="library_reselect_folders">Choose music folders again</string>
     <string name="library_scan_progress">Scanned %1$d / %2$d</string>
     <string name="library_scan_failed">Scan failed: %1$s</string>
-    <string name="track_count">%1$d songs</string>
-    <string name="artist_summary">%1$d songs · %2$d albums</string>
+    <plurals name="track_count">
+        <item quantity="one">%1$d song</item>
+        <item quantity="other">%1$d songs</item>
+    </plurals>
+    <plurals name="artist_summary">
+        <item quantity="one">%1$d song · %2$d albums</item>
+        <item quantity="other">%1$d songs · %2$d albums</item>
+    </plurals>
     <string name="play_all">Play all</string>
     <string name="play_random">Shuffle play</string>
     <string name="songs_play_smart">Smart pick</string>
@@ -38,7 +44,10 @@
     <string name="genre_sheet_title">Genre · %1$s</string>
     <string name="genre_sheet_empty">No playable tracks in this genre</string>
     <string name="album_empty">No local tracks in this album</string>
-    <string name="album_summary_with_year">%1$s · %2$d songs</string>
+    <plurals name="album_summary_with_year">
+        <item quantity="one">%1$s · %2$d song</item>
+        <item quantity="other">%1$s · %2$d songs</item>
+    </plurals>
     <string name="artist_empty">No local tracks for this artist</string>
     <string name="folder_fallback_name">Folder</string>
     <string name="folder_empty">No local tracks in this folder</string>
@@ -50,7 +59,10 @@
     <string name="playlist_rename_title">Rename playlist</string>
     <string name="playlist_name_label">Playlist name</string>
     <string name="playlist_empty">No songs in this playlist yet. Add songs from the overflow menu in the song list.</string>
-    <string name="playlist_summary">%1$d songs · %2$d playable · %3$s total</string>
+    <plurals name="playlist_summary">
+        <item quantity="one">%1$d song · %2$d playable · %3$s total</item>
+        <item quantity="other">%1$d songs · %2$d playable · %3$s total</item>
+    </plurals>
     <string name="playlist_missing_file">File not found on this device</string>
     <string name="playlist_entry_actions">Item actions</string>
     <string name="playlist_move_up">Move up</string>

@@ -22,8 +22,12 @@
     <string name="library_reselect_folders">重新选择音乐目录</string>
     <string name="library_scan_progress">已扫描 %1$d / %2$d</string>
     <string name="library_scan_failed">扫描失败：%1$s</string>
-    <string name="track_count">%1$d 首</string>
-    <string name="artist_summary">%1$d 首 · %2$d 张专辑</string>
+    <plurals name="track_count">
+        <item quantity="other">%1$d 首</item>
+    </plurals>
+    <plurals name="artist_summary">
+        <item quantity="other">%1$d 首 · %2$d 张专辑</item>
+    </plurals>
     <string name="play_all">播放全部</string>
     <string name="play_random">随机播放</string>
     <string name="songs_play_smart">优选播放</string>
@@ -38,7 +42,9 @@
     <string name="genre_sheet_title">流派 · %1$s</string>
     <string name="genre_sheet_empty">这个流派下没有可播放的曲目</string>
     <string name="album_empty">专辑中暂无本地曲目</string>
-    <string name="album_summary_with_year">%1$s · %2$d 首</string>
+    <plurals name="album_summary_with_year">
+        <item quantity="other">%1$s · %2$d 首</item>
+    </plurals>
     <string name="artist_empty">该艺人暂无本地曲目</string>
     <string name="folder_fallback_name">文件夹</string>
     <string name="folder_empty">文件夹中暂无本地曲目</string>
@@ -50,7 +56,9 @@
     <string name="playlist_rename_title">重命名歌单</string>
     <string name="playlist_name_label">歌单名称</string>
     <string name="playlist_empty">歌单里还没有歌曲。到曲库的歌曲列表里，用更多菜单把歌曲添加进来。</string>
-    <string name="playlist_summary">%1$d 首 · 可播放 %2$d 首 · 共 %3$s</string>
+    <plurals name="playlist_summary">
+        <item quantity="other">%1$d 首 · 可播放 %2$d 首 · 共 %3$s</item>
+    </plurals>
     <string name="playlist_missing_file">本地未找到该文件</string>
     <string name="playlist_entry_actions">条目操作</string>
     <string name="playlist_move_up">上移</string>

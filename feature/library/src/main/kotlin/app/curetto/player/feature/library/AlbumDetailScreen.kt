@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -150,9 +151,9 @@ class AlbumDetailViewModel @AssistedInject constructor(
 @Composable
 fun AlbumDetailScreen(
     key: AlbumDetailKey,
+    modifier: Modifier = Modifier,
     onBack: () -> Unit = {},
-    onOpenArtist: (String) -> Unit = {},
-    modifier: Modifier = Modifier
+    onOpenArtist: (String) -> Unit = {}
 ) {
     val viewModel: AlbumDetailViewModel =
         hiltViewModel<AlbumDetailViewModel, AlbumDetailViewModel.Factory>(
@@ -259,13 +260,18 @@ fun AlbumDetailScreen(
                         }
                         Text(
                             text = if (header.year != null) {
-                                stringResource(
-                                    R.string.album_summary_with_year,
+                                pluralStringResource(
+                                    R.plurals.album_summary_with_year,
+                                    tracks.size,
                                     header.year.toString(),
                                     tracks.size
                                 )
                             } else {
-                                stringResource(R.string.track_count, tracks.size)
+                                pluralStringResource(
+                                    R.plurals.track_count,
+                                    tracks.size,
+                                    tracks.size
+                                )
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

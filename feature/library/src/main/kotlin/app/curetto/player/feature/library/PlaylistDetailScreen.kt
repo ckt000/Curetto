@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -174,8 +175,8 @@ class PlaylistDetailViewModel @AssistedInject constructor(
 @Composable
 fun PlaylistDetailScreen(
     key: PlaylistDetailKey,
-    onBack: () -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onBack: () -> Unit = {}
 ) {
     val viewModel: PlaylistDetailViewModel =
         hiltViewModel<PlaylistDetailViewModel, PlaylistDetailViewModel.Factory>(
@@ -303,8 +304,9 @@ fun PlaylistDetailScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = stringResource(
-                                R.string.playlist_summary,
+                            text = pluralStringResource(
+                                R.plurals.playlist_summary,
+                                header.entryCount,
                                 header.entryCount,
                                 header.resolvedCount,
                                 formatDurationMs(header.totalDurationMs)
