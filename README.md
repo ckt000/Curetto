@@ -109,14 +109,18 @@ factory.
 - Sort keys prefer the AI/manual `track_sort_keys` table, then embedded
   `TITLESORT`/`ARTISTSORT` (`TSOT`/`TSOP`) tags, then local character normalization.
   Kanji titles without a reading stay `sortKey = null` with `needsSortKey = true` for
-  the MCP Bridge add-on to resolve. Final comparisons and sections use the Japanese ICU
-  collator at PRIMARY strength; hiragana-only titles are converted to full-width
-  katakana by code-point offset. Pinyin transliteration is off by default and is opt-in
-  through the `Sort unmarked Han by pinyin` setting (`pinyinFallbackForHan`, under
-  Settings -> Library tools): when it is on, titles whose resolved sort key is still `null`
-  (no AI/manual key, no embedded tag and no local normalization), and album and artist
-  labels, are transliterated with the ICU `"Han-Latin; Latin-ASCII"` rule for display
-  ordering only, and nothing is written back to Room.
+  the MCP Bridge add-on to resolve. In-memory track comparisons use the Japanese ICU
+  collator at PRIMARY strength (hiragana local sort keys are converted to full-width
+  katakana by code-point offset), while section labels come from
+  `JapaneseSortText.sectionKey` (`A-Z`, base-hiragana kana rows, Hangul, or fixed
+  kanji/other buckets). `TrackDao` paged SQL queries instead order by first-code-point
+  script category buckets (`CASE`) plus `COLLATE NOCASE` text comparison. Pinyin
+  transliteration is off by default and is opt-in through the
+  `Sort unmarked Han by pinyin` setting (`pinyinFallbackForHan`, under
+  Settings -> Library and Sorting): when it is on, titles whose resolved sort key is
+  still `null` (no AI/manual key, no embedded tag and no local normalization), and
+  album and artist labels, are transliterated with the ICU `"Han-Latin; Latin-ASCII"`
+  rule for display ordering only, and nothing is written back to Room.
 - Legacy text payloads in ID3v2 tags and `.lrc` files are decoded by the
   zero-dependency `SafeCharsetDecoder` (BOM for UTF-8/UTF-16LE/UTF-16BE, strict UTF-8,
   then Windows-31J and GB18030 trial decodes that are scored against each other with
@@ -161,19 +165,29 @@ annotations so models survive R8 full mode.
 declarative schema renderer. Add-on actions return `AddonEffect`s that the host executes
 locally: clipboard copies (marked with `ClipDescription.EXTRA_IS_SENSITIVE` on API 33+),
 explicit `startForegroundService` starts, system settings intents, and launches of the
-add-on's transparent permission activity. The host deep-links to a specific add-on
-through `AddonContract.EXTRA_OPEN_ADDON_PACKAGE` and
+add-on's transparent permission activity (`LaunchAddonPermissionActivity`). For that
+activity the host forwards the notification, battery-optimization and local-network
+flags (`AddonContract.EXTRA_REQUEST_LOCAL_NETWORK`, etc.), and forwards a non-null
+`startServiceClassName` as `AddonContract.EXTRA_START_SERVICE_CLASS`. The host deep-links
+to a specific add-on through `AddonContract.EXTRA_OPEN_ADDON_PACKAGE` and
 `AddonContract.EXTRA_OPEN_ADDON_ID`, landing on `Settings -> Add-ons -> detail`.
 
 ### Android 17 notes
 
 - `ACCESS_LOCAL_NETWORK` (API 37, dangerous runtime permission) is declared by
-  `:bridge-app` and requested at runtime before the loopback server binds: the `start`
-  action answers with a `LaunchAddonPermissionActivity` effect while the permission is
-  missing, the transparent activity prompts for it, and `BridgeMcpService` refuses to bind
-  the socket without it. Hosts forward `AddonContract.EXTRA_REQUEST_LOCAL_NETWORK`, and
-  the activity also prompts whenever the permission is missing, so a host that predates
-  the extra still works.
+  `:bridge-app` and required before the loopback server binds. While it is missing,
+  the bridge's `start` action reports handled success (`success = true`, `message = null`,
+  so no error snackbar) with a `LaunchAddonPermissionActivity` effect carrying
+  `requestLocalNetwork = true` and `startServiceClassName` set to `BridgeMcpService`'s
+  class name. The transparent activity requests notifications (if needed) and then
+  local network sequentially via `ActivityResultContracts.RequestPermission`. Only
+  when local network is actually granted and the requested service class name exactly
+  matches `BridgeMcpService` does it call `ContextCompat.startForegroundService` to
+  start the service (a denied permission never starts it); it then continues the
+  original battery-optimization exemption flow or calls `finish()`. `BridgeMcpService`
+  itself still refuses to bind the socket without permission, and the activity still
+  prompts whenever local network is missing even if the host did not forward
+  `AddonContract.EXTRA_REQUEST_LOCAL_NETWORK`, so a host that predates the extra works.
 - Android 17 blocks cross-profile loopback traffic, so MCP clients must run in the same
   profile as `app.curetto.addons`.
 - The bridge foreground service is `specialUse` (`FOREGROUND_SERVICE_SPECIAL_USE` plus the
