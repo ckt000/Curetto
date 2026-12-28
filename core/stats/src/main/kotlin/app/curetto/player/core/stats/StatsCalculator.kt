@@ -9,6 +9,7 @@ import app.curetto.player.core.model.SemanticKeys
 import app.curetto.player.core.model.StatsPeriod
 import app.curetto.player.core.model.TrackSummary
 import app.curetto.player.core.model.UNKNOWN_ARTIST
+import java.text.Normalizer
 import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
@@ -25,6 +26,9 @@ import kotlinx.coroutines.flow.combine
  * Artist rankings credit each valid play once to the lead (first) credited artist. Splitting
  * a multi-artist credit across every name would let a single group or duet play count for the
  * group and each of its members at once, crowding the ranking with the same songs.
+ *
+ * Album keys are normalized on read for aggregation (trim, NFKC, lowercase, collapsed whitespace)
+ * so casing or whitespace variations unify without mutating historical `albumKeySnapshot` rows.
  */
 object StatsCalculator {
     const val NO_PEAK_HOUR_LABEL: String = "—"
@@ -34,6 +38,13 @@ object StatsCalculator {
     private const val TOP_ALBUMS_LIMIT = 10
     private const val PEAK_WINDOW_HOURS = 3
     private const val HOURS_PER_DAY = 24
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
+    private val trackPreferenceComparator: Comparator<TrackSummary> = compareBy(
+        { it.isExcluded && !it.isForceIncluded },
+        { !it.hasArtwork || it.contentUri.isBlank() },
+        { it.fileId }
+    )
 
     fun calculate(
         period: StatsPeriod,
@@ -44,52 +55,92 @@ object StatsCalculator {
         topArtistsLimit: Int = TOP_ARTISTS_LIMIT,
         topAlbumsLimit: Int = TOP_ALBUMS_LIMIT
     ): RecapReport {
-        val validEvents = events.filter { it.isValidPlay }
         // Both whole-library indexes are built once per calculation and dropped with it. They used
         // to live in a process-wide single-entry memo, which pinned the latest List<TrackSummary>
         // for the lifetime of the process; a caller that emitted only new events kept re-deriving
         // the same indexes, which a per-calculation build also does, without the retained list.
         val resolution = TrackResolution(currentTracks)
         val libraryAlbumTrackCounts = libraryAlbumTrackCounts(currentTracks)
-        val totalValidPlays = validEvents.size
+
+        var totalValidPlays = 0
+        var hiResPlayCount = 0
+        var totalListenedMs = 0L
+        var countedHourEvents = 0
+        val hourBuckets = IntArray(HOURS_PER_DAY)
+        val distinctTrackKeys = HashSet<String>()
+        val trackAggregates = LinkedHashMap<String, TrackAggregate>()
+        val artistAggregates = LinkedHashMap<String, ArtistAggregate>()
+        val albumAggregates = LinkedHashMap<String, AlbumAggregate>()
+
+        // Single pass: resolve each valid event once and update every metric and ranking.
+        for (event in events) {
+            if (!event.isValidPlay) continue
+            totalValidPlays += 1
+            if (event.isHiRes) hiResPlayCount += 1
+            val listenedMs = event.listenedMs.coerceAtLeast(0L)
+            totalListenedMs = saturatingAdd(totalListenedMs, listenedMs)
+            val hour = event.hourOfDay
+            if (hour in 0 until HOURS_PER_DAY) {
+                hourBuckets[hour] += 1
+                countedHourEvents += 1
+            }
+
+            val resolved = resolution.resolve(event)
+            val artworkUri = artworkUriOf(resolved)
+            val resolvedTrackKey = canonicalTrackKey(event, resolved)
+            val uniqueTrackKey = resolvedTrackKey ?: anonymousTrackKey(event, totalValidPlays)
+            distinctTrackKeys.add(uniqueTrackKey)
+
+            updateTrackAggregate(trackAggregates, uniqueTrackKey, event, resolved, listenedMs)
+            updateArtistAggregate(
+                artistAggregates,
+                event,
+                resolved,
+                artworkUri,
+                listenedMs
+            )
+            updateAlbumAggregate(
+                albumAggregates,
+                event,
+                resolved,
+                artworkUri,
+                uniqueTrackKey,
+                listenedMs
+            )
+        }
+
         val hiResPlayRatio = if (totalValidPlays == 0) {
             0f
         } else {
-            validEvents.count { it.isHiRes }.toFloat() / totalValidPlays
+            hiResPlayCount.toFloat() / totalValidPlays
         }
         return RecapReport(
             period = period,
             generatedAtMs = generatedAtMs,
-            totalListenedMs = validEvents.sumOf { it.listenedMs },
+            totalListenedMs = totalListenedMs,
             totalValidPlays = totalValidPlays,
-            distinctTracksPlayed = validEvents
-                .mapTo(HashSet()) { event -> canonicalTrackKey(event, resolution.resolve(event)) }
-                .size,
+            distinctTracksPlayed = distinctTrackKeys.size,
             hiResPlayRatio = hiResPlayRatio,
-            peakHourRangeLabel = peakHourLabel(validEvents),
-            topTracks = buildTopTracks(validEvents, resolution, topTracksLimit),
-            topArtists = buildTopArtists(validEvents, resolution, topArtistsLimit),
-            topAlbums = buildTopAlbums(
-                validEvents,
-                libraryAlbumTrackCounts,
-                resolution,
-                topAlbumsLimit
-            )
+            peakHourRangeLabel = peakHourLabel(hourBuckets, countedHourEvents),
+            topTracks = buildTopTracks(trackAggregates, topTracksLimit),
+            topArtists = buildTopArtists(artistAggregates, topArtistsLimit),
+            topAlbums = buildTopAlbums(albumAggregates, libraryAlbumTrackCounts, topAlbumsLimit)
         )
     }
 
     /**
      * Cold flow that recomputes the report whenever either query emits. [nowMs] supplies the
-     * report timestamp; tests can inject a fixed clock.
+     * report timestamp and [zoneIdProvider] resolves the active timezone on each recomputation.
      */
     internal fun observe(
         events: Flow<List<PlayEventRecord>>,
         currentTracks: Flow<List<TrackSummary>>,
         period: StatsPeriod,
         nowMs: () -> Long = { System.currentTimeMillis() },
-        zoneId: ZoneId = ZoneId.systemDefault()
+        zoneIdProvider: () -> ZoneId
     ): Flow<RecapReport> = combine(events, currentTracks) { eventList, trackList ->
         val now = nowMs()
+        val zoneId = zoneIdProvider()
         val scopedEvents = when (period) {
             StatsPeriod.Last7Days,
             StatsPeriod.ThisMonth,
@@ -104,11 +155,34 @@ object StatsCalculator {
         calculate(period, scopedEvents, trackList, now)
     }
 
-    private fun trackKey(event: PlayEventRecord): String =
-        event.trackFingerprint.ifBlank { event.semanticKey }
+    /** Overload keeping fixed-[ZoneId] injection convenient and unambiguous for callers/tests. */
+    internal fun observe(
+        events: Flow<List<PlayEventRecord>>,
+        currentTracks: Flow<List<TrackSummary>>,
+        period: StatsPeriod,
+        nowMs: () -> Long = { System.currentTimeMillis() },
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): Flow<RecapReport> = observe(
+        events = events,
+        currentTracks = currentTracks,
+        period = period,
+        nowMs = nowMs,
+        zoneIdProvider = { zoneId }
+    )
 
-    private fun canonicalTrackKey(event: PlayEventRecord, resolved: TrackSummary?): String =
-        resolved?.trackFingerprint?.takeIf { it.isNotBlank() } ?: trackKey(event)
+    private fun canonicalTrackKey(event: PlayEventRecord, resolved: TrackSummary?): String? =
+        resolved?.trackFingerprint?.takeIf { it.isNotBlank() }
+            ?: event.trackFingerprint.takeIf { it.isNotBlank() }
+            ?: event.semanticKey.takeIf { it.isNotBlank() }
+
+    private fun anonymousTrackKey(event: PlayEventRecord, sequence: Int): String =
+        if (event.eventUuid.isNotBlank()) "\u0000${event.eventUuid}" else "\u0000#$sequence"
+
+    private fun normalizeAlbumKey(rawKey: String): String =
+        Normalizer.normalize(rawKey.trim(), Normalizer.Form.NFKC)
+            .lowercase(Locale.ROOT)
+            .replace(WHITESPACE_REGEX, " ")
+            .trim()
 
     private fun artistNames(artists: List<String>): List<String> = artists.map { it.trim() }
         .filter { it.isNotEmpty() }
@@ -121,161 +195,182 @@ object StatsCalculator {
     private fun artworkUriOf(track: TrackSummary?): String? =
         track?.takeIf { it.hasArtwork && it.contentUri.isNotBlank() }?.contentUri
 
+    private fun saturatingAdd(a: Long, b: Long): Long {
+        val sum = a + b
+        return if (b > 0L && sum < a) Long.MAX_VALUE else sum
+    }
+
+    private fun updateTrackAggregate(
+        aggregates: MutableMap<String, TrackAggregate>,
+        key: String,
+        event: PlayEventRecord,
+        resolved: TrackSummary?,
+        listenedMs: Long
+    ) {
+        val existing = aggregates[key]
+        if (existing == null) {
+            aggregates[key] = TrackAggregate(
+                latestEvent = event,
+                latestResolvedTrack = resolved,
+                validPlayCount = 1,
+                totalListenedMs = listenedMs
+            )
+        } else {
+            existing.validPlayCount += 1
+            existing.totalListenedMs = saturatingAdd(existing.totalListenedMs, listenedMs)
+            if (event.startedAtMs >= existing.latestEvent.startedAtMs) {
+                existing.latestEvent = event
+                existing.latestResolvedTrack = resolved
+            }
+        }
+    }
+
+    private fun updateArtistAggregate(
+        aggregates: MutableMap<String, ArtistAggregate>,
+        event: PlayEventRecord,
+        resolved: TrackSummary?,
+        artworkUri: String?,
+        listenedMs: Long
+    ) {
+        val resolvedArtists = resolved?.artists?.takeIf { list ->
+            list.firstOrNull { it.isNotBlank() } != null
+        }
+        val effectiveArtists = resolvedArtists ?: event.artistsSnapshot
+        val artist = artistNames(effectiveArtists).first()
+        val aggregate = aggregates.getOrPut(artist) { ArtistAggregate(latestEvent = event) }
+        aggregate.validPlayCount += 1
+        aggregate.totalListenedMs = saturatingAdd(aggregate.totalListenedMs, listenedMs)
+        if (event.startedAtMs >= aggregate.latestEvent.startedAtMs) {
+            aggregate.latestEvent = event
+        }
+        if (artworkUri != null &&
+            (!aggregate.hasArtwork || event.startedAtMs >= aggregate.latestArtworkAtMs)
+        ) {
+            aggregate.hasArtwork = true
+            aggregate.latestArtworkAtMs = event.startedAtMs
+            aggregate.latestArtworkUri = artworkUri
+        }
+    }
+
+    private fun updateAlbumAggregate(
+        aggregates: MutableMap<String, AlbumAggregate>,
+        event: PlayEventRecord,
+        resolved: TrackSummary?,
+        artworkUri: String?,
+        trackKey: String,
+        listenedMs: Long
+    ) {
+        val rawAlbumKey = resolved?.albumKey?.takeIf { it.isNotBlank() }
+            ?: event.albumKeySnapshot.takeIf { it.isNotBlank() }
+            ?: return
+        val normalizedKey = normalizeAlbumKey(rawAlbumKey)
+        val aggregate = aggregates.getOrPut(normalizedKey) {
+            AlbumAggregate(latestEvent = event, displayAlbumKey = rawAlbumKey)
+        }
+        aggregate.validPlayCount += 1
+        aggregate.totalListenedMs = saturatingAdd(aggregate.totalListenedMs, listenedMs)
+        aggregate.trackKeys.add(trackKey)
+        if (event.startedAtMs >= aggregate.latestEvent.startedAtMs) {
+            aggregate.latestEvent = event
+            if (!aggregate.hasResolved) {
+                aggregate.displayAlbumKey = rawAlbumKey
+            }
+        }
+        if (resolved != null &&
+            (!aggregate.hasResolved || event.startedAtMs >= aggregate.latestResolvedAtMs)
+        ) {
+            aggregate.hasResolved = true
+            aggregate.latestResolvedAtMs = event.startedAtMs
+            aggregate.latestResolvedTrack = resolved
+            aggregate.displayAlbumKey = resolved.albumKey.ifBlank { rawAlbumKey }
+        }
+        if (artworkUri != null &&
+            (!aggregate.hasArtwork || event.startedAtMs >= aggregate.latestArtworkAtMs)
+        ) {
+            aggregate.hasArtwork = true
+            aggregate.latestArtworkAtMs = event.startedAtMs
+            aggregate.latestArtworkUri = artworkUri
+        }
+    }
+
     private fun buildTopTracks(
-        validEvents: List<PlayEventRecord>,
-        resolution: TrackResolution,
+        aggregates: Map<String, TrackAggregate>,
         limit: Int
-    ): List<RankedTrackStat> {
-        val aggregates = LinkedHashMap<String, TrackAggregate>()
-        for (event in validEvents) {
-            val key = canonicalTrackKey(event, resolution.resolve(event))
-            val existing = aggregates[key]
-            if (existing == null) {
-                aggregates[key] = TrackAggregate(
-                    latestEvent = event,
-                    validPlayCount = 1,
-                    totalListenedMs = event.listenedMs
-                )
-            } else {
-                existing.validPlayCount += 1
-                existing.totalListenedMs += event.listenedMs
-                if (event.startedAtMs >= existing.latestEvent.startedAtMs) {
-                    existing.latestEvent = event
-                }
-            }
-        }
-        return aggregates.values
-            .map { aggregate ->
-                val latest = aggregate.latestEvent
-                val resolved = resolution.resolve(latest)
-                RankedTrackStat(
-                    trackFingerprint = latest.trackFingerprint,
-                    semanticKey = latest.semanticKey,
-                    title = resolved?.title ?: latest.titleSnapshot,
-                    artistDisplay = artistDisplay(resolved?.artists ?: latest.artistsSnapshot),
-                    albumName = resolved?.albumName ?: latest.albumNameSnapshot,
-                    validPlayCount = aggregate.validPlayCount,
-                    totalListenedMs = aggregate.totalListenedMs,
-                    resolvedTrack = resolved
-                )
-            }
-            .sortedWith(
-                compareByDescending<RankedTrackStat> { it.validPlayCount }
-                    .thenByDescending { it.totalListenedMs }
-                    .thenBy { it.title }
-                    .thenBy { it.trackFingerprint }
-                    .thenBy { it.semanticKey }
-            )
-            .take(limit.coerceAtLeast(0))
-    }
-
-    private fun buildTopArtists(
-        validEvents: List<PlayEventRecord>,
-        resolution: TrackResolution,
-        limit: Int
-    ): List<RankedArtistStat> {
-        val aggregates = LinkedHashMap<String, ArtistAggregate>()
-        for (event in validEvents) {
-            val resolved = resolution.resolve(event)
-            val effectiveArtists = if (resolved != null && resolved.artists.isNotEmpty()) {
-                resolved.artists
-            } else {
-                event.artistsSnapshot
-            }
-            val artist = artistNames(effectiveArtists).first()
-            val aggregate = aggregates.getOrPut(artist) {
-                ArtistAggregate(
-                    latestEvent = event,
-                    latestResolvedTrack = resolved
-                )
-            }
-            aggregate.validPlayCount += 1
-            aggregate.totalListenedMs += event.listenedMs
-            if (event.startedAtMs >= aggregate.latestEvent.startedAtMs) {
-                aggregate.latestEvent = event
-                aggregate.latestResolvedTrack = resolved
-            }
-        }
-        return aggregates.map { (artistName, aggregate) ->
-            RankedArtistStat(
-                artistName = artistName,
-                validPlayCount = aggregate.validPlayCount,
-                totalListenedMs = aggregate.totalListenedMs,
-                artworkUri = artworkUriOf(aggregate.latestResolvedTrack)
-            )
-        }.sortedWith(
-            compareByDescending<RankedArtistStat> { it.validPlayCount }
-                .thenByDescending { it.totalListenedMs }
-                .thenBy { it.artistName }
-        ).take(limit.coerceAtLeast(0))
-    }
-
-    private fun buildTopAlbums(
-        validEvents: List<PlayEventRecord>,
-        libraryAlbumTrackCounts: Map<String, Int>,
-        resolution: TrackResolution,
-        limit: Int
-    ): List<RankedAlbumStat> {
-        val aggregates = LinkedHashMap<String, AlbumAggregate>()
-        for (event in validEvents) {
-            val resolved = resolution.resolve(event)
-            val albumKey = resolved?.albumKey?.takeIf { it.isNotBlank() }
-                ?: event.albumKeySnapshot
-            val aggregate = aggregates.getOrPut(albumKey) {
-                AlbumAggregate(
-                    latestEvent = event,
-                    latestResolvedTrack = resolved
-                )
-            }
-            aggregate.validPlayCount += 1
-            aggregate.totalListenedMs += event.listenedMs
-            aggregate.trackKeys.add(canonicalTrackKey(event, resolved))
-            if (event.startedAtMs >= aggregate.latestEvent.startedAtMs) {
-                aggregate.latestEvent = event
-                aggregate.latestResolvedTrack = resolved
-            }
-        }
-        return aggregates.mapNotNull { (albumKey, aggregate) ->
-            val distinctTracksPlayed = aggregate.trackKeys.size
-            val libraryTrackCount = libraryAlbumTrackCounts[albumKey] ?: 0
-            val singleTrackAlbumExempt = libraryTrackCount == 1
-            if (distinctTracksPlayed < 2 && !singleTrackAlbumExempt) {
-                return@mapNotNull null
-            }
+    ): List<RankedTrackStat> = aggregates.values
+        .map { aggregate ->
             val latest = aggregate.latestEvent
             val resolved = aggregate.latestResolvedTrack
-            val albumArtists = if (resolved != null) {
-                resolved.albumArtists.ifEmpty { resolved.artists }
-            } else {
-                latest.artistsSnapshot
-            }
-            RankedAlbumStat(
-                albumKey = albumKey,
+            RankedTrackStat(
+                trackFingerprint = latest.trackFingerprint,
+                semanticKey = latest.semanticKey,
+                title = resolved?.title ?: latest.titleSnapshot,
+                artistDisplay = artistDisplay(resolved?.artists ?: latest.artistsSnapshot),
                 albumName = resolved?.albumName ?: latest.albumNameSnapshot,
-                artistDisplay = artistDisplay(albumArtists),
-                distinctTracksPlayed = distinctTracksPlayed,
                 validPlayCount = aggregate.validPlayCount,
                 totalListenedMs = aggregate.totalListenedMs,
-                artworkUri = artworkUriOf(resolved)
+                resolvedTrack = resolved
             )
-        }.sortedWith(
-            compareByDescending<RankedAlbumStat> { it.totalListenedMs }
-                .thenByDescending { it.validPlayCount }
-                .thenBy { it.albumName }
-                .thenBy { it.albumKey }
-        ).take(limit.coerceAtLeast(0))
-    }
-
-    private fun peakHourLabel(validEvents: List<PlayEventRecord>): String {
-        val buckets = IntArray(HOURS_PER_DAY)
-        var countedEvents = 0
-        for (event in validEvents) {
-            val hour = event.hourOfDay
-            if (hour in 0 until HOURS_PER_DAY) {
-                buckets[hour] += 1
-                countedEvents += 1
-            }
         }
+        .sortedWith(
+            compareByDescending<RankedTrackStat> { it.validPlayCount }
+                .thenByDescending { it.totalListenedMs }
+                .thenBy { it.title }
+                .thenBy { it.trackFingerprint }
+                .thenBy { it.semanticKey }
+        )
+        .take(limit.coerceAtLeast(0))
+
+    private fun buildTopArtists(
+        aggregates: Map<String, ArtistAggregate>,
+        limit: Int
+    ): List<RankedArtistStat> = aggregates.map { (artistName, aggregate) ->
+        RankedArtistStat(
+            artistName = artistName,
+            validPlayCount = aggregate.validPlayCount,
+            totalListenedMs = aggregate.totalListenedMs,
+            artworkUri = aggregate.latestArtworkUri
+        )
+    }.sortedWith(
+        compareByDescending<RankedArtistStat> { it.validPlayCount }
+            .thenByDescending { it.totalListenedMs }
+            .thenBy { it.artistName }
+    ).take(limit.coerceAtLeast(0))
+
+    private fun buildTopAlbums(
+        aggregates: Map<String, AlbumAggregate>,
+        libraryAlbumTrackCounts: Map<String, Int>,
+        limit: Int
+    ): List<RankedAlbumStat> = aggregates.mapNotNull { (normalizedKey, aggregate) ->
+        val distinctTracksPlayed = aggregate.trackKeys.size
+        val libraryTrackCount = libraryAlbumTrackCounts[normalizedKey] ?: 0
+        val singleTrackAlbumExempt = libraryTrackCount == 1
+        if (distinctTracksPlayed < 2 && !singleTrackAlbumExempt) {
+            return@mapNotNull null
+        }
+        val latest = aggregate.latestEvent
+        val resolved = aggregate.latestResolvedTrack
+        val albumArtists = if (resolved != null) {
+            resolved.albumArtists.ifEmpty { resolved.artists }
+        } else {
+            latest.artistsSnapshot
+        }
+        RankedAlbumStat(
+            albumKey = aggregate.displayAlbumKey,
+            albumName = resolved?.albumName?.takeIf { it.isNotBlank() } ?: latest.albumNameSnapshot,
+            artistDisplay = artistDisplay(albumArtists),
+            distinctTracksPlayed = distinctTracksPlayed,
+            validPlayCount = aggregate.validPlayCount,
+            totalListenedMs = aggregate.totalListenedMs,
+            artworkUri = aggregate.latestArtworkUri
+        )
+    }.sortedWith(
+        compareByDescending<RankedAlbumStat> { it.totalListenedMs }
+            .thenByDescending { it.validPlayCount }
+            .thenBy { it.albumName }
+            .thenBy { it.albumKey }
+    ).take(limit.coerceAtLeast(0))
+
+    private fun peakHourLabel(buckets: IntArray, countedEvents: Int): String {
         if (countedEvents == 0) return NO_PEAK_HOUR_LABEL
         var bestStartHour = 0
         var bestCount = 0
@@ -297,10 +392,16 @@ object StatsCalculator {
      * Album grouping of the visible library: an album is exempt from the "at least two distinct
      * tracks played" rule only when the library holds exactly one visible track for it.
      */
-    private fun libraryAlbumTrackCounts(tracks: List<TrackSummary>): Map<String, Int> = tracks
-        .filterNot { track -> track.isExcluded && !track.isForceIncluded }
-        .groupingBy { it.albumKey }
-        .eachCount()
+    private fun libraryAlbumTrackCounts(tracks: List<TrackSummary>): Map<String, Int> {
+        val counts = HashMap<String, Int>()
+        for (track in tracks) {
+            if (track.isExcluded && !track.isForceIncluded) continue
+            if (track.albumKey.isBlank()) continue
+            val key = normalizeAlbumKey(track.albumKey)
+            counts[key] = (counts[key] ?: 0) + 1
+        }
+        return counts
+    }
 
     private class TrackResolution(tracks: List<TrackSummary>) {
         private val byFingerprint: Map<String, TrackSummary>
@@ -313,7 +414,12 @@ object StatsCalculator {
             val semanticBases = HashMap<String, MutableList<TrackSummary>>()
             tracks.forEach { track ->
                 if (track.trackFingerprint.isNotEmpty()) {
-                    fingerprints.putIfAbsent(track.trackFingerprint, track)
+                    val existing = fingerprints[track.trackFingerprint]
+                    if (existing == null ||
+                        trackPreferenceComparator.compare(track, existing) < 0
+                    ) {
+                        fingerprints[track.trackFingerprint] = track
+                    }
                 }
                 if (track.semanticKey.isNotEmpty()) {
                     semanticKeys.getOrPut(track.semanticKey) { ArrayList() }.add(track)
@@ -335,8 +441,13 @@ object StatsCalculator {
             val expectedDurationMs = SemanticKeys.durationMs(event.semanticKey)
             val exact = bySemanticKey[event.semanticKey]
             if (!exact.isNullOrEmpty()) {
-                if (expectedDurationMs == null) return exact.first()
-                return exact.minByOrNull { abs(it.durationMs - expectedDurationMs) }
+                if (expectedDurationMs == null) {
+                    return exact.minWithOrNull(trackPreferenceComparator)
+                }
+                return exact.minWithOrNull(
+                    compareBy<TrackSummary> { abs(it.durationMs - expectedDurationMs) }
+                        .then(trackPreferenceComparator)
+                )
             }
             val base = SemanticKeys.baseKey(event.semanticKey) ?: return null
             if (expectedDurationMs == null) return null
@@ -344,26 +455,38 @@ object StatsCalculator {
                 .filter {
                     abs(it.durationMs - expectedDurationMs) <= SemanticKeys.DURATION_TOLERANCE_MS
                 }
-                .minByOrNull { abs(it.durationMs - expectedDurationMs) }
+                .minWithOrNull(
+                    compareBy<TrackSummary> { abs(it.durationMs - expectedDurationMs) }
+                        .then(trackPreferenceComparator)
+                )
         }
     }
 
     private class TrackAggregate(
         var latestEvent: PlayEventRecord,
+        var latestResolvedTrack: TrackSummary?,
         var validPlayCount: Int,
         var totalListenedMs: Long
     )
 
     private class ArtistAggregate(
         var latestEvent: PlayEventRecord,
-        var latestResolvedTrack: TrackSummary?,
+        var hasArtwork: Boolean = false,
+        var latestArtworkAtMs: Long = Long.MIN_VALUE,
+        var latestArtworkUri: String? = null,
         var validPlayCount: Int = 0,
         var totalListenedMs: Long = 0L
     )
 
     private class AlbumAggregate(
         var latestEvent: PlayEventRecord,
-        var latestResolvedTrack: TrackSummary?,
+        var displayAlbumKey: String,
+        var hasResolved: Boolean = false,
+        var latestResolvedAtMs: Long = Long.MIN_VALUE,
+        var latestResolvedTrack: TrackSummary? = null,
+        var hasArtwork: Boolean = false,
+        var latestArtworkAtMs: Long = Long.MIN_VALUE,
+        var latestArtworkUri: String? = null,
         var validPlayCount: Int = 0,
         var totalListenedMs: Long = 0L,
         val trackKeys: MutableSet<String> = LinkedHashSet()

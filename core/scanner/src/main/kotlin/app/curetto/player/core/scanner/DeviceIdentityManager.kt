@@ -36,14 +36,18 @@ class DeviceIdentityManager @Inject constructor(
      */
     suspend fun ensureIdentityMigrated(): Boolean = mutex.withLock {
         // An unreadable store throws instead of reporting "no identity", so a transient DataStore
-        // error can never clear the library.
-        val repaired = localDeviceStateStore.wasRepairedFromCorruption()
-        if (!localDeviceStateStore.getDeviceInstanceId().isNullOrBlank()) return@withLock false
-        if (!repaired) {
-            // Rows are dropped before the identity is persisted: a kill in between only repeats an
-            // idempotent delete, while the reverse order would strand foreign-device rows forever.
-            trackDao.deleteAll()
+        // error can never clear the library. Read both keys from one snapshot.
+        val state = localDeviceStateStore.readIdentityState()
+        if (!state.deviceInstanceId.isNullOrBlank()) return@withLock false
+        if (state.repairedFromCorruption) {
+            // The tracks table still belongs to this device; store a fresh id (which clears the
+            // repair marker) and skip forcing a full re-hash.
+            localDeviceStateStore.setDeviceInstanceId(UUID.randomUUID().toString())
+            return@withLock false
         }
+        // Rows are dropped before the identity is persisted: a kill in between only repeats an
+        // idempotent delete, while the reverse order would strand foreign-device rows forever.
+        trackDao.deleteAll()
         localDeviceStateStore.setDeviceInstanceId(UUID.randomUUID().toString())
         true
     }

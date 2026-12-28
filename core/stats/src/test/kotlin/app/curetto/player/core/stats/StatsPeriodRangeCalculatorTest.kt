@@ -85,4 +85,31 @@ class StatsPeriodRangeCalculatorTest {
         assertEquals(0L, range.startMs)
         assertEquals(Long.MAX_VALUE, range.endMs)
     }
+
+    @Test
+    fun `extreme timestamps do not throw for calendar periods`() {
+        val monthRange = StatsPeriodRangeCalculator.rangeFor(
+            StatsPeriod.ThisMonth,
+            Long.MAX_VALUE,
+            utc
+        )
+        val yearRange = StatsPeriodRangeCalculator.rangeFor(
+            StatsPeriod.ThisYear,
+            Long.MAX_VALUE,
+            utc
+        )
+        assertEquals(Long.MAX_VALUE, monthRange.endMs)
+        assertEquals(Long.MAX_VALUE, yearRange.endMs)
+    }
+
+    @Test
+    fun `inverted custom range does not produce end before start`() {
+        val range = StatsPeriodRangeCalculator.rangeFor(
+            StatsPeriod.Custom(2_000L, 1_000L),
+            0L,
+            utc
+        )
+        assertEquals(2_000L, range.startMs)
+        assertEquals(2_000L, range.endMs)
+    }
 }

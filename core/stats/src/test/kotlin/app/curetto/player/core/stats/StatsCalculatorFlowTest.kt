@@ -193,4 +193,35 @@ class StatsCalculatorFlowTest {
             cancelAndIgnoreRemainingEvents()
         }
     }
+
+    @Test
+    fun `zoneIdProvider is re-evaluated on each emission`() = runTest {
+        val nowMs = Instant.parse("2026-02-28T20:00:00Z").toEpochMilli()
+        val events = MutableStateFlow(
+            listOf(
+                buildEvent(
+                    fingerprint = "fp-1",
+                    uuid = "event-1",
+                    startedAtMs = Instant.parse("2026-02-28T10:00:00Z").toEpochMilli()
+                )
+            )
+        )
+        val tracks = MutableStateFlow<List<TrackSummary>>(emptyList())
+        var activeZone = ZoneId.of("Asia/Shanghai")
+
+        val flow = StatsCalculator.observe(
+            events = events,
+            currentTracks = tracks,
+            period = StatsPeriod.ThisMonth,
+            nowMs = { nowMs },
+            zoneIdProvider = { activeZone }
+        )
+        flow.test {
+            assertEquals(0, awaitItem().totalValidPlays)
+            activeZone = ZoneId.of("UTC")
+            tracks.value = listOf(buildTrack(fileId = 1L, fingerprint = "fp-other"))
+            assertEquals(1, awaitItem().totalValidPlays)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
 }

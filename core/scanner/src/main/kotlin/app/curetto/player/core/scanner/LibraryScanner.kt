@@ -9,6 +9,7 @@ import app.curetto.player.core.database.dao.TrackOverrideDao
 import app.curetto.player.core.database.dao.TrackScanRow
 import app.curetto.player.core.database.dao.TrackSortKeyDao
 import app.curetto.player.core.database.entity.TrackEntity
+import app.curetto.player.core.database.entity.TrackOverrideEntity
 import app.curetto.player.core.database.entity.TrackSortKeyEntity
 import app.curetto.player.core.database.toDomain
 import app.curetto.player.core.datastore.LocalDeviceStateStore
@@ -25,7 +26,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -70,36 +70,44 @@ class LibraryScanner @Inject constructor(
      * building) and therefore runs on [Dispatchers.Default]; the genuinely blocking calls - the
      * two MediaStore queries and the per-file tag read and fingerprint - hop to [Dispatchers.IO].
      */
-    suspend fun scan(forceFull: Boolean = false): Boolean = withContext(Dispatchers.Default) {
-        scanMutex.withLock {
-            var fullScan = forceFull
-            try {
-                mutableProgress.value = ScanProgress(
-                    isScanning = true,
-                    scannedCount = 0,
-                    totalFound = 0,
-                    lastScanError = null
-                )
-                if (identityManager.ensureIdentityMigrated()) fullScan = true
-                // Fail closed: check the repair marker directly in DataStore (no empty-preferences
-                // fallback) before asking for the whitelist. An IOException here lands in the
-                // catch below and aborts the scan before any MediaStore query or reconcile runs.
-                // It also warms DataStore's cache so observePreferences() below does not hit a
-                // cold disk read that would fall back to empty preferences on a transient error.
-                if (preferencesRepairState.wasRepairedFromCorruption()) {
-                    // A `user_preferences` file repaired from corruption reports the documented
-                    // default instead of the folders the user configured; report this as a
-                    // repair rather than as an unconfigured whitelist.
-                    return@withLock refuseScan(PREFERENCES_REPAIRED_ERROR)
-                }
-                val whitelist = preferencesRepository.observePreferences().first().whitelistPaths
-                if (!LibraryPathMatcher.hasUsableDirectoryPrefix(whitelist)) {
-                    // The reconciliation below deletes every stored row the MediaStore query did
-                    // not return, so it may only run against a whitelist known to be the user's
-                    // own. An empty whitelist yields an empty query. Refuse the scan instead.
-                    return@withLock refuseScan(UNTRUSTED_WHITELIST_ERROR)
-                }
-                val rows = withContext(Dispatchers.IO) { mediaStoreScanner.queryTracks(whitelist) }
+    suspend fun scan(forceFull: Boolean = false): Boolean =
+        scanWithOutcome(forceFull) == ScanOutcome.SUCCESS
+
+    internal suspend fun scanWithOutcome(forceFull: Boolean = false): ScanOutcome =
+        withContext(Dispatchers.Default) {
+            scanMutex.withLock {
+                var fullScan = forceFull
+                try {
+                    mutableProgress.value = ScanProgress(
+                        isScanning = true,
+                        scannedCount = 0,
+                        totalFound = 0,
+                        lastScanError = null
+                    )
+                    if (identityManager.ensureIdentityMigrated()) fullScan = true
+                    // Fail closed: check the repair marker directly in DataStore (no
+                    // empty-preferences fallback) before reading the whitelist. An IOException here
+                    // lands in the catch below and aborts the scan before any MediaStore query or
+                    // reconcile runs.
+                    if (preferencesRepairState.wasRepairedFromCorruption()) {
+                        // A `user_preferences` file repaired from corruption reports the documented
+                        // default instead of the folders the user configured; report this as a
+                        // repair rather than as an unconfigured whitelist.
+                        refuseScan(PREFERENCES_REPAIRED_ERROR)
+                        return@withLock ScanOutcome.REFUSED_PERMANENT
+                    }
+                    val whitelist = preferencesRepository.readPreferences().whitelistPaths
+                    if (!LibraryPathMatcher.hasUsableDirectoryPrefix(whitelist)) {
+                        // The reconciliation below deletes every stored row the MediaStore query
+                        // did not return, so it may only run against a whitelist known to be the
+                        // user's own. An empty whitelist yields an empty query. Refuse the scan
+                        // instead.
+                        refuseScan(UNTRUSTED_WHITELIST_ERROR)
+                        return@withLock ScanOutcome.REFUSED_PERMANENT
+                    }
+                    val rows = withContext(Dispatchers.IO) {
+                        mediaStoreScanner.queryTracks(whitelist)
+                    }
                 mutableProgress.value = ScanProgress(
                     isScanning = true,
                     scannedCount = 0,
@@ -226,19 +234,45 @@ class LibraryScanner @Inject constructor(
                 val deletedIds = existingRows.keys.filter { it !in currentIds }
                 if (deletedIds.isNotEmpty()) trackDao.deleteByIds(deletedIds)
                 upsertInBatches(pendingUpserts)
-                localDeviceStateStore.setLastScanMs(System.currentTimeMillis())
-                mutableProgress.value = ScanProgress(
-                    isScanning = false,
-                    scannedCount = scannedCount,
-                    totalFound = rows.size,
-                    lastScanError = null
+                    localDeviceStateStore.setLastScanMs(System.currentTimeMillis())
+                    mutableProgress.value = ScanProgress(
+                        isScanning = false,
+                        scannedCount = scannedCount,
+                        totalFound = rows.size,
+                        lastScanError = null
+                    )
+                    ScanOutcome.SUCCESS
+                } catch (e: CancellationException) {
+                    mutableProgress.value = mutableProgress.value.copy(isScanning = false)
+                    throw e
+                } catch (e: SecurityException) {
+                    fail(e)
+                    ScanOutcome.REFUSED_PERMANENT
+                } catch (e: Exception) {
+                    fail(e)
+                    ScanOutcome.FAILED_TRANSIENT
+                }
+            }
+        }
+
+    internal fun recordScanError(error: Exception) {
+        fail(error)
+    }
+
+    /**
+     * Updates a track's force-include override and its materialized `tracks.isForceIncluded` flag
+     * atomically under [scanMutex] -> write transaction so concurrent scans cannot clobber it.
+     */
+    suspend fun setForceIncluded(trackFingerprint: String, forceInclude: Boolean) {
+        scanMutex.withLock {
+            database.withWriteTransaction {
+                trackOverrideDao.upsert(
+                    TrackOverrideEntity(
+                        trackFingerprint = trackFingerprint,
+                        isForceIncluded = forceInclude
+                    )
                 )
-                true
-            } catch (e: CancellationException) {
-                mutableProgress.value = mutableProgress.value.copy(isScanning = false)
-                throw e
-            } catch (e: Exception) {
-                fail(e)
+                trackDao.setForceIncludedByFingerprint(trackFingerprint, forceInclude)
             }
         }
     }
@@ -268,13 +302,17 @@ class LibraryScanner @Inject constructor(
      * with `withContext`), because the connection is confined to the coroutine that opened the
      * transaction.
      *
-     * Returns false when the transaction failed; nothing is committed in that case.
+     * Exceptions (including cancellation) propagate unchanged so Room rolls back the mutation and
+     * callers can report the underlying cause.
      */
-    suspend fun mutateRulesAndReapplyFilters(mutateRules: suspend () -> Unit): Boolean =
-        withScanLockAndWriteTransaction {
-            mutateRules()
-            reapplyFilterStateInTransaction()
+    suspend fun mutateRulesAndReapplyFilters(mutateRules: suspend () -> Unit) {
+        scanMutex.withLock {
+            database.withWriteTransaction {
+                mutateRules()
+                reapplyFilterStateInTransaction()
+            }
         }
+    }
 
     /**
      * Runs a backup restore body and the filter exclusion re-evaluation it requires in a single
@@ -554,6 +592,12 @@ class LibraryScanner @Inject constructor(
         private const val PREFERENCES_REPAIRED_ERROR =
             "Scan skipped: preferences were repaired from corruption. " +
                 "Re-confirm or reset scan folders to resume."
+    }
+
+    internal enum class ScanOutcome {
+        SUCCESS,
+        REFUSED_PERMANENT,
+        FAILED_TRANSIENT
     }
 }
 

@@ -1,10 +1,19 @@
 package app.curetto.player.core.datastore
 
+import app.curetto.player.core.model.PlayOrderMode
+import app.curetto.player.core.model.RepeatMode
+
+data class DeviceIdentityState(
+    val deviceInstanceId: String?,
+    val repairedFromCorruption: Boolean
+)
+
 data class SavedPlaybackQueue(
     val fileIds: List<Long>,
     val currentFileId: Long,
     val playOrderMode: String,
-    val repeatMode: String
+    val repeatMode: String,
+    val currentIndex: Int = -1
 )
 
 /**
@@ -12,6 +21,9 @@ data class SavedPlaybackQueue(
  * excluded from cloud backup for device transfer (see data_extraction_rules.xml).
  */
 interface LocalDeviceStateStore {
+    /** Reads the device identity and corruption-repair marker from a single snapshot. */
+    suspend fun readIdentityState(): DeviceIdentityState
+
     suspend fun getDeviceInstanceId(): String?
 
     /**
@@ -32,7 +44,26 @@ interface LocalDeviceStateStore {
 
     suspend fun saveLastPlaybackQueue(queue: SavedPlaybackQueue?)
 
+    suspend fun updateLastQueueState(
+        currentFileId: Long,
+        currentIndex: Int,
+        playOrderMode: PlayOrderMode,
+        repeatMode: RepeatMode
+    )
+
     suspend fun updateLastQueueCurrentFileId(fileId: Long)
 
     suspend fun updateLastQueueModes(playOrderMode: String, repeatMode: String)
+
+    /** Returns persisted SAF directory tree URIs keyed by normalized whitelist path. */
+    suspend fun getSafTreeUris(): Map<String, String>
+
+    /** Persists a SAF directory tree URI bound to [whitelistPath]. */
+    suspend fun putSafTreeUri(whitelistPath: String, treeUri: String)
+
+    /** Removes the persisted SAF directory tree URI bound to [whitelistPath]. */
+    suspend fun removeSafTreeUri(whitelistPath: String)
+
+    /** Removes any persisted SAF tree URIs whose whitelist paths are not in [allowedPaths]. */
+    suspend fun pruneSafTreeUris(allowedPaths: Set<String>)
 }

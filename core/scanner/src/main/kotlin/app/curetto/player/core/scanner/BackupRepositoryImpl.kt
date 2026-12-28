@@ -4,8 +4,9 @@ import android.content.Context
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
-import androidx.room3.withWriteTransaction
+import androidx.room3.withReadTransaction
 import app.curetto.player.core.database.CurettoDatabase
+import app.curetto.player.core.database.PresetFilterRule
 import app.curetto.player.core.database.PresetFilterRules
 import app.curetto.player.core.database.dao.FilterRuleDao
 import app.curetto.player.core.database.dao.PlayEventDao
@@ -20,12 +21,14 @@ import app.curetto.player.core.database.entity.TrackSortKeyEntity
 import app.curetto.player.core.database.toDomain
 import app.curetto.player.core.database.toEntity
 import app.curetto.player.core.database.toRecord
+import app.curetto.player.core.datastore.UserPreferencesRepairState
 import app.curetto.player.core.model.AlbumSortField
 import app.curetto.player.core.model.AppBuildInfo
 import app.curetto.player.core.model.AppThemeMode
 import app.curetto.player.core.model.ArtistSortField
 import app.curetto.player.core.model.ArtworkColorMode
 import app.curetto.player.core.model.BackupRepository
+import app.curetto.player.core.model.FilterPatternPolicy
 import app.curetto.player.core.model.FilterRule
 import app.curetto.player.core.model.GridDensity
 import app.curetto.player.core.model.ImportResult
@@ -37,15 +40,19 @@ import app.curetto.player.core.model.RuleMatchType
 import app.curetto.player.core.model.RuleTargetField
 import app.curetto.player.core.model.TrackSortField
 import app.curetto.player.core.model.UserPreferences
+import app.curetto.player.core.model.WhitelistPathPolicy
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.enums.enumEntries
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -84,6 +91,7 @@ class BackupRepositoryImpl @Inject constructor(
     private val trackSortKeyDao: TrackSortKeyDao,
     private val trackDao: TrackDao,
     private val preferencesRepository: PreferencesRepository,
+    private val preferencesRepairState: UserPreferencesRepairState,
     private val scanner: LibraryScanner,
     private val buildInfo: AppBuildInfo
 ) : BackupRepository {
@@ -92,12 +100,20 @@ class BackupRepositoryImpl @Inject constructor(
     override suspend fun exportBackupToUri(outputUriString: String): Result<Unit> =
         withContext(Dispatchers.IO) {
             try {
+                if (preferencesRepairState.wasRepairedFromCorruption()) {
+                    return@withContext Result.failure(
+                        IOException(
+                            "Preferences were repaired from corruption; " +
+                                "re-confirm or reset scan folders before exporting a backup."
+                        )
+                    )
+                }
                 val uri = outputUriString.toUri()
-                val preferences = preferencesRepository.observePreferences().first()
+                val preferences = preferencesRepository.readPreferences()
                 val tempFile = File.createTempFile(EXPORT_TEMP_PREFIX, ".json", context.cacheDir)
                 try {
                     tempFile.outputStream().bufferedWriter(Charsets.UTF_8).use { writer ->
-                        database.withWriteTransaction {
+                        database.withReadTransaction {
                             val backup = buildBackup(preferences)
                             writeBackupJson(
                                 writer = writer,
@@ -145,53 +161,71 @@ class BackupRepositoryImpl @Inject constructor(
         withContext(Dispatchers.IO) {
             try {
                 val uri = inputUriString.toUri()
-                // Built outside the transaction so a long import never holds the write lock while
-                // materialising every track projection; play-event inserts do not affect it.
-                val index = TrackIndex(trackDao.getAllTrackProjections())
-                // Open the stream once: SAF providers are not required to support reopening it.
-                val inputStream = context.contentResolver.openInputStream(uri)
-                    ?: throw IOException("Unable to open input stream: $inputUriString")
-                // Play-event batches, all other tables and the filter exclusion re-evaluation run
-                // in one write transaction owned by runBackupImportWithFilters. Direct DAO calls
-                // here must not open nested self-committing transactions or switch dispatchers.
-                val (userPreferences, importResult) = inputStream.use { stream ->
-                    scanner.runBackupImportWithFilters {
-                        val accumulator = PlayEventImportAccumulator(
-                            batchSize = PLAY_EVENT_BATCH_SIZE,
-                            entityFor = { dto -> dto.toRecord().toEntity() },
-                            insertBatch = { events -> playEventDao.insertAll(events) }
-                        )
-                        val header = readBackupDocumentStreaming(
-                            stream = stream,
-                            json = json,
-                            validateMeta = ::validateMeta,
-                            onPlayEvents = { batch ->
-                                for (event in batch) accumulator.add(event)
-                            }
-                        )
-                        val (insertedEvents, skippedEvents) = accumulator.finish()
-                        val result = applyImportInTransaction(
-                            backup = header,
-                            insertedEvents = insertedEvents,
-                            skippedEvents = skippedEvents,
-                            index = index
-                        )
-                        header.userPreferences to result
+                // Copy the SAF stream to a local temp file before acquiring scanMutex or the
+                // SQLite write lock so slow SAF I/O never stalls scans, writes, or cancellation.
+                val tempFile = File.createTempFile(IMPORT_TEMP_PREFIX, ".json", context.cacheDir)
+                val (userPreferences, importResult) = try {
+                    val inputStream = context.contentResolver.openInputStream(uri)
+                        ?: throw IOException("Unable to open input stream: $inputUriString")
+                    inputStream.use { input ->
+                        tempFile.outputStream().use { output ->
+                            copyWithCancellation(input, output)
+                        }
                     }
+                    // Play-event batches, all other tables and the filter exclusion re-evaluation
+                    // run in one write transaction owned by runBackupImportWithFilters.
+                    // TrackIndex is built inside scanMutex so it never sees a pre-migration state.
+                    scanner.runBackupImportWithFilters {
+                        val index = TrackIndex(trackDao.getAllTrackProjections())
+                        tempFile.inputStream().use { stream ->
+                            val accumulator = PlayEventImportAccumulator(
+                                batchSize = PLAY_EVENT_BATCH_SIZE,
+                                entityFor = { dto -> dto.toRecord().toEntity() },
+                                insertBatch = { events -> playEventDao.insertAll(events) }
+                            )
+                            val header = readBackupDocumentStreaming(
+                                stream = stream,
+                                json = json,
+                                validateMeta = ::validateMeta,
+                                onPlayEvents = { batch ->
+                                    for (event in batch) accumulator.add(event)
+                                }
+                            )
+                            val (insertedEvents, skippedEvents) = accumulator.finish()
+                            val result = applyImportInTransaction(
+                                backup = header,
+                                insertedEvents = insertedEvents,
+                                skippedEvents = skippedEvents,
+                                index = index
+                            )
+                            header.userPreferences to result
+                        }
+                    }
+                } finally {
+                    tempFile.delete()
                 }
                 // Database rows and filter exclusion flags committed atomically above. Preferences
                 // live in DataStore outside Room: a preference failure after commit must not be
                 // reported as a failed restore of data that has already been committed.
+                var preferencesApplied = true
+                var whitelistChanged = false
                 if (userPreferences != null) {
                     try {
-                        applyPreferences(userPreferences)
+                        val outcome = applyPreferences(userPreferences)
+                        whitelistChanged = outcome.whitelistChanged
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        // Ignore post-commit preference failures and keep the committed restore.
+                        preferencesApplied = false
+                        Log.w(LOG_TAG, "Failed to apply imported preferences after commit", e)
                     }
                 }
-                Result.success(importResult)
+                Result.success(
+                    importResult.copy(
+                        preferencesApplied = preferencesApplied,
+                        whitelistChanged = whitelistChanged
+                    )
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -275,12 +309,15 @@ class BackupRepositoryImpl @Inject constructor(
         skippedEvents: Int,
         index: TrackIndex
     ): ImportResult {
-        var mergedPlaylists = 0
+        val mergedPlaylistUuids = HashSet<String>()
         var importedRules = 0
         var relinkedTracks = 0
         for (playlistDto in backup.playlists) {
-            mergedPlaylists++
-            relinkedTracks += mergePlaylist(playlistDto, index)
+            val outcome = mergePlaylist(playlistDto, index)
+            if (outcome.merged) {
+                mergedPlaylistUuids.add(playlistDto.playlistUuid)
+            }
+            relinkedTracks += outcome.relinkedCount
         }
         importedRules = importRules(backup.filterRules)
         importOverrides(backup.trackOverrides)
@@ -288,7 +325,7 @@ class BackupRepositoryImpl @Inject constructor(
         return ImportResult(
             insertedPlayEvents = insertedEvents,
             skippedDuplicateEvents = skippedEvents,
-            mergedPlaylists = mergedPlaylists,
+            mergedPlaylists = mergedPlaylistUuids.size,
             importedRules = importedRules,
             relinkedTracksCount = relinkedTracks
         )
@@ -297,24 +334,24 @@ class BackupRepositoryImpl @Inject constructor(
     /**
      * `track_overrides` carries no timestamp, so an override that already exists locally is kept:
      * restoring an older backup must not revert a newer force-include toggle. Rows the device does
-     * not have yet are inserted and applied to the current tracks.
+     * not have yet are batch-inserted; `runBackupImportWithFilters` reapplies filters right after.
      */
     private suspend fun importOverrides(overrides: List<BackupTrackOverrideDto>) {
         if (overrides.isEmpty()) return
         val known = trackOverrideDao.getOverrides().map { it.trackFingerprint }.toHashSet()
+        val toInsert = ArrayList<TrackOverrideEntity>()
         for (override in overrides) {
             if (override.trackFingerprint.isBlank()) continue
             if (!known.add(override.trackFingerprint)) continue
-            trackOverrideDao.upsert(
+            toInsert.add(
                 TrackOverrideEntity(
                     trackFingerprint = override.trackFingerprint,
                     isForceIncluded = override.isForceIncluded
                 )
             )
-            trackDao.setForceIncludedByFingerprint(
-                override.trackFingerprint,
-                override.isForceIncluded
-            )
+        }
+        if (toInsert.isNotEmpty()) {
+            trackOverrideDao.upsertAll(toInsert)
         }
     }
 
@@ -334,7 +371,13 @@ class BackupRepositoryImpl @Inject constructor(
         trackSortKeyDao.upsertAndSyncTracks(entries, protectNewer = true)
     }
 
-    private suspend fun mergePlaylist(playlistDto: BackupPlaylistDto, index: TrackIndex): Int {
+    private suspend fun mergePlaylist(
+        playlistDto: BackupPlaylistDto,
+        index: TrackIndex
+    ): PlaylistMergeOutcome {
+        if (playlistDto.playlistUuid.isBlank()) {
+            return PlaylistMergeOutcome(merged = false, relinkedCount = 0)
+        }
         val sortedEntries = playlistDto.entries.sortedBy { it.position }
         val existing = playlistDao.findByUuid(playlistDto.playlistUuid)
         if (existing == null) {
@@ -360,7 +403,7 @@ class BackupRepositoryImpl @Inject constructor(
                 val raced = playlistDao.findByUuid(playlistDto.playlistUuid)
                 if (raced == null) {
                     Log.w(LOG_TAG, "Unable to create playlist ${playlistDto.playlistUuid}")
-                    return 0
+                    return PlaylistMergeOutcome(merged = false, relinkedCount = 0)
                 }
                 raced.id
             }
@@ -382,24 +425,39 @@ class BackupRepositoryImpl @Inject constructor(
                 )
             }
             if (entities.isNotEmpty()) playlistDao.insertEntries(entities)
-            return relinked
+            return PlaylistMergeOutcome(merged = true, relinkedCount = relinked)
         }
         val existingEntries = playlistDao.getEntries(existing.id)
-        val existingFingerprints = existingEntries.map { it.trackFingerprint }.toMutableSet()
-        val existingSemanticKeys = existingEntries.map { it.semanticKey }.toMutableSet()
+        val existingFingerprints = HashSet<String>()
+        val existingSemanticKeys = HashSet<String>()
+        for (entry in existingEntries) {
+            val resolvedExisting = index.resolve(entry.trackFingerprint, entry.semanticKey)
+            val fp = resolvedExisting?.trackFingerprint?.takeIf { it.isNotBlank() }
+                ?: entry.trackFingerprint
+            val sk = resolvedExisting?.semanticKey?.takeIf { it.isNotBlank() }
+                ?: entry.semanticKey
+            if (fp.isNotBlank()) existingFingerprints.add(fp)
+            if (sk.isNotBlank()) existingSemanticKeys.add(sk)
+        }
         var position = (existingEntries.maxOfOrNull { it.position } ?: -1) + 1
         var relinked = 0
         val toAdd = ArrayList<PlaylistTrackEntity>()
         for (entry in sortedEntries) {
             val (relinkedEntry, wasRelinked) = relinkEntry(entry, index)
-            val duplicate = if (relinkedEntry.trackFingerprint.isNotBlank()) {
-                relinkedEntry.trackFingerprint in existingFingerprints
-            } else {
-                relinkedEntry.semanticKey in existingSemanticKeys
+            val duplicate = when {
+                relinkedEntry.trackFingerprint.isNotBlank() ->
+                    relinkedEntry.trackFingerprint in existingFingerprints
+                relinkedEntry.semanticKey.isNotBlank() ->
+                    relinkedEntry.semanticKey in existingSemanticKeys
+                else -> false
             }
             if (duplicate) continue
-            existingFingerprints.add(relinkedEntry.trackFingerprint)
-            existingSemanticKeys.add(relinkedEntry.semanticKey)
+            if (relinkedEntry.trackFingerprint.isNotBlank()) {
+                existingFingerprints.add(relinkedEntry.trackFingerprint)
+            }
+            if (relinkedEntry.semanticKey.isNotBlank()) {
+                existingSemanticKeys.add(relinkedEntry.semanticKey)
+            }
             toAdd.add(
                 PlaylistTrackEntity(
                     playlistId = existing.id,
@@ -413,11 +471,20 @@ class BackupRepositoryImpl @Inject constructor(
             if (wasRelinked) relinked++
         }
         if (toAdd.isNotEmpty()) playlistDao.insertEntries(toAdd)
-        val mergedUpdatedAt = maxOf(existing.updatedAtMs, playlistDto.updatedAtMs)
-        if (mergedUpdatedAt != existing.updatedAtMs) {
-            playlistDao.updatePlaylist(existing.copy(updatedAtMs = mergedUpdatedAt))
+        val mergedName = if (
+            playlistDto.updatedAtMs > existing.updatedAtMs && playlistDto.name.isNotBlank()
+        ) {
+            playlistDto.name
+        } else {
+            existing.name
         }
-        return relinked
+        val mergedUpdatedAt = maxOf(existing.updatedAtMs, playlistDto.updatedAtMs)
+        if (mergedUpdatedAt != existing.updatedAtMs || mergedName != existing.name) {
+            playlistDao.updatePlaylist(
+                existing.copy(name = mergedName, updatedAtMs = mergedUpdatedAt)
+            )
+        }
+        return PlaylistMergeOutcome(merged = true, relinkedCount = relinked)
     }
 
     private fun relinkEntry(
@@ -456,24 +523,6 @@ class BackupRepositoryImpl @Inject constructor(
                 }
                 continue
             }
-            if (rule.isPreset) {
-                val preset = existing.firstOrNull { candidate ->
-                    candidate.isPreset &&
-                        candidate.name == rule.name &&
-                        candidate.pattern == rule.pattern
-                }
-                if (preset != null) {
-                    if (preset.isEnabled != rule.isEnabled) {
-                        filterRuleDao.setEnabled(preset.id, rule.isEnabled)
-                        val position = existing.indexOfFirst { it.id == preset.id }
-                        if (position >= 0) {
-                            existing[position] = preset.copy(isEnabled = rule.isEnabled)
-                        }
-                        imported++
-                    }
-                    continue
-                }
-            }
             val newRule = rule.copy(id = 0L)
             val newId = filterRuleDao.upsert(newRule.toEntity())
             existing.add(newRule.copy(id = newId))
@@ -482,14 +531,33 @@ class BackupRepositoryImpl @Inject constructor(
         return imported
     }
 
-    private suspend fun applyPreferences(preferences: BackupUserPreferencesDto) {
+    private suspend fun applyPreferences(
+        preferences: BackupUserPreferencesDto
+    ): ApplyPreferencesOutcome {
+        val sanitizedWhitelist = WhitelistPathPolicy.normalizeList(preferences.whitelistPaths)
+        val wasRepaired = try {
+            preferencesRepairState.wasRepairedFromCorruption()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        val previousWhitelist = try {
+            WhitelistPathPolicy.normalizeList(
+                preferencesRepository.readPreferences().whitelistPaths
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
         val trackSortField = parseEnum(preferences.trackSortField, TrackSortField.TITLE)
         val albumSortField = parseEnum(preferences.albumSortField, AlbumSortField.TITLE)
         val artistSortField = parseEnum(preferences.artistSortField, ArtistSortField.NAME)
         val playlistSortField = parseEnum(preferences.playlistSortField, PlaylistSortField.NAME)
         val whitelistApplied = preferencesRepository.applyImportedPreferences(
             UserPreferences(
-                whitelistPaths = preferences.whitelistPaths,
+                whitelistPaths = sanitizedWhitelist,
                 audioOffloading = preferences.audioOffloading,
                 artworkColorMode = parseEnum(
                     preferences.artworkColorMode,
@@ -526,6 +594,9 @@ class BackupRepositoryImpl @Inject constructor(
                 "Imported whitelist has no usable entry; the stored whitelist was kept"
             )
         }
+        val whitelistChanged = whitelistApplied &&
+            (wasRepaired || previousWhitelist == null || previousWhitelist != sanitizedWhitelist)
+        return ApplyPreferencesOutcome(whitelistChanged = whitelistChanged)
     }
 
     /**
@@ -534,14 +605,19 @@ class BackupRepositoryImpl @Inject constructor(
      */
     private fun shouldExportRule(rule: FilterRule): Boolean {
         if (!rule.isPreset) return true
-        val defaultEnabled = defaultPresetEnabled(rule) ?: return true
+        val defaultEnabled = matchingPreset(rule)?.isEnabled ?: return true
         return rule.isEnabled != defaultEnabled
     }
 
-    private fun defaultPresetEnabled(rule: FilterRule): Boolean? =
-        PresetFilterRules.all.firstOrNull { preset ->
-            preset.name == rule.name || preset.pattern == rule.pattern
-        }?.isEnabled
+    private fun matchingPreset(rule: FilterRule): PresetFilterRule? {
+        if (rule.maxDurationSec != null) return null
+        return PresetFilterRules.all.firstOrNull { preset ->
+            preset.name == rule.name &&
+                preset.pattern == rule.pattern &&
+                preset.matchType == rule.matchType &&
+                preset.targetField == rule.targetField
+        }
+    }
 
     private inline fun <reified T : Enum<T>> parseEnum(name: String, fallback: T): T =
         enumEntries<T>().firstOrNull { it.name.equals(name, ignoreCase = true) } ?: fallback
@@ -577,8 +653,8 @@ class BackupRepositoryImpl @Inject constructor(
         artistsSnapshot = artistsSnapshot,
         startedAtMs = startedAtMs,
         hourOfDay = hourOfDay,
-        listenedMs = listenedMs,
-        trackDurationMs = trackDurationMs,
+        listenedMs = listenedMs.coerceAtLeast(0L),
+        trackDurationMs = trackDurationMs.coerceAtLeast(0L),
         isValidPlay = isValidPlay,
         isHiRes = isHiRes,
         isManualSelection = isManualSelection,
@@ -603,7 +679,14 @@ class BackupRepositoryImpl @Inject constructor(
             ?: return null
         if (name.isBlank() && pattern.isBlank()) return null
         if (pattern.isBlank() && maxDurationSec == null) return null
-        return FilterRule(
+        if (maxDurationSec != null && maxDurationSec <= 0) return null
+        if (parsedMatchType == RuleMatchType.REGEX &&
+            pattern.isNotBlank() &&
+            FilterPatternPolicy.compileRegex(pattern) == null
+        ) {
+            return null
+        }
+        val candidate = FilterRule(
             id = 0L,
             name = name,
             pattern = pattern,
@@ -611,8 +694,22 @@ class BackupRepositoryImpl @Inject constructor(
             targetField = parsedTargetField,
             maxDurationSec = maxDurationSec,
             isEnabled = isEnabled,
-            isPreset = isPreset
+            isPreset = false
         )
+        // Never let an unknown imported rule claim isPreset = true (UI blocks deleting presets).
+        val verifiedPreset = isPreset && matchingPreset(candidate) != null
+        return candidate.copy(isPreset = verifiedPreset)
+    }
+
+    private suspend fun copyWithCancellation(input: InputStream, output: OutputStream) {
+        val buffer = ByteArray(COPY_BUFFER_BYTES)
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read > 0) output.write(buffer, 0, read)
+        }
+        output.flush()
     }
 
     private fun UserPreferences.toDto(): BackupUserPreferencesDto = BackupUserPreferencesDto(
@@ -632,9 +729,15 @@ class BackupRepositoryImpl @Inject constructor(
         playlistSortDirection = playlistSortDirection.name
     )
 
+    private data class PlaylistMergeOutcome(val merged: Boolean, val relinkedCount: Int)
+
+    private data class ApplyPreferencesOutcome(val whitelistChanged: Boolean)
+
     private companion object {
         const val PLAY_EVENT_BATCH_SIZE = 500
+        const val COPY_BUFFER_BYTES = 8 * 1024
         const val EXPORT_TEMP_PREFIX = "curetto-backup-export"
+        const val IMPORT_TEMP_PREFIX = "curetto-backup-import"
         const val LOG_TAG = "BackupRepository"
     }
 }

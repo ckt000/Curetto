@@ -19,4 +19,7 @@ interface TrackOverrideDao {
 
     @Upsert
     suspend fun upsert(override: TrackOverrideEntity)
+
+    @Upsert
+    suspend fun upsertAll(overrides: List<TrackOverrideEntity>)
 }

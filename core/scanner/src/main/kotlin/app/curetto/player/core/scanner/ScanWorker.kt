@@ -12,29 +12,31 @@ import kotlinx.coroutines.CancellationException
 
 /**
  * WorkManager entry point for background library scans. The worker is created by the
- * application's [HiltWorkerFactory]; it retries when a scan fails (for example because media
- * permission has not been granted yet).
+ * application's [HiltWorkerFactory]; permanent refusals (missing permission, repaired preferences,
+ * untrusted whitelist) fail the run without spinning on retries, and transient failures retry up
+ * to [MAX_RETRY_ATTEMPTS] times.
  */
 @HiltWorker
 class ScanWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted params: WorkerParameters,
     private val scanner: LibraryScanner,
-    private val migrationGuard: DeviceMigrationGuard,
     private val playEventDao: PlayEventDao
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result = try {
-        migrationGuard.ensureDeviceIdentityAndMigrate()
-        if (scanner.scan(forceFull = false)) {
-            pruneExpiredTransientEvents()
-            Result.success()
-        } else {
-            Result.retry()
+        val outcome = scanner.scanWithOutcome(forceFull = false)
+        pruneExpiredTransientEvents()
+        when (outcome) {
+            LibraryScanner.ScanOutcome.SUCCESS -> Result.success()
+            LibraryScanner.ScanOutcome.REFUSED_PERMANENT -> Result.failure()
+            LibraryScanner.ScanOutcome.FAILED_TRANSIENT ->
+                if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.failure()
         }
     } catch (e: CancellationException) {
         throw e
-    } catch (e: Exception) {
-        Result.retry()
+    } catch (_: Exception) {
+        pruneExpiredTransientEvents()
+        if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.failure()
     }
 
     private suspend fun pruneExpiredTransientEvents() {
@@ -50,5 +52,6 @@ class ScanWorker @AssistedInject constructor(
     companion object {
         const val PERIODIC_WORK_NAME = "curetto_library_scan"
         private const val TRANSIENT_RETENTION_MS = 90L * 24L * 60L * 60L * 1000L
+        private const val MAX_RETRY_ATTEMPTS = 3
     }
 }

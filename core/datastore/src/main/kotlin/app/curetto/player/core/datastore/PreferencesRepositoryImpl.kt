@@ -24,6 +24,7 @@ import java.io.IOException
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /** Preferences repository backed by the `user_preferences` DataStore file. */
@@ -45,45 +46,70 @@ class PreferencesRepositoryImpl @Inject constructor(
                 throw exception
             }
         }
-        .map { preferences ->
-            val trackSortField = parseTrackSortField(preferences[TRACK_SORT_FIELD])
-            val albumSortField = parseAlbumSortField(preferences[ALBUM_SORT_FIELD])
-            val artistSortField = parseArtistSortField(preferences[ARTIST_SORT_FIELD])
-            val playlistSortField = parsePlaylistSortField(preferences[PLAYLIST_SORT_FIELD])
-            UserPreferences(
-                // An absent key yields the documented default, which is also what a repaired file
-                // reports. The repair marker keeps that state visible through
-                // UserPreferencesRepairState so the scanner can refuse to reconcile against a
-                // whitelist it cannot trust.
-                whitelistPaths = preferences[WHITELIST_PATHS]?.toList()
-                    ?: DEFAULT_WHITELIST_PATHS,
-                audioOffloading = preferences[AUDIO_OFFLOADING] ?: true,
-                artworkColorMode = parseArtworkColorMode(preferences[ARTWORK_COLOR_MODE]),
-                themeMode = parseThemeMode(preferences[THEME_MODE]),
-                gridDensity = parseGridDensity(preferences[GRID_DENSITY]),
-                pinyinFallbackForHan = preferences[PINYIN_FALLBACK_FOR_HAN] ?: false,
-                trackSortField = trackSortField,
-                trackSortDirection = parseSortDirection(
-                    preferences[TRACK_SORT_DIRECTION],
-                    trackSortField.defaultDirection
-                ),
-                albumSortField = albumSortField,
-                albumSortDirection = parseSortDirection(
-                    preferences[ALBUM_SORT_DIRECTION],
-                    albumSortField.defaultDirection
-                ),
-                artistSortField = artistSortField,
-                artistSortDirection = parseSortDirection(
-                    preferences[ARTIST_SORT_DIRECTION],
-                    artistSortField.defaultDirection
-                ),
-                playlistSortField = playlistSortField,
-                playlistSortDirection = parseSortDirection(
-                    preferences[PLAYLIST_SORT_DIRECTION],
-                    playlistSortField.defaultDirection
-                )
+        .map(::toUserPreferences)
+
+    override suspend fun readPreferences(): UserPreferences =
+        toUserPreferences(dataStore.data.first())
+
+    private fun toUserPreferences(preferences: Preferences): UserPreferences {
+        val trackSortField = parseTrackSortField(preferences[TRACK_SORT_FIELD])
+        val albumSortField = parseAlbumSortField(preferences[ALBUM_SORT_FIELD])
+        val artistSortField = parseArtistSortField(preferences[ARTIST_SORT_FIELD])
+        val playlistSortField = parsePlaylistSortField(preferences[PLAYLIST_SORT_FIELD])
+        return UserPreferences(
+            // An absent key yields the documented default, which is also what a repaired file
+            // reports. The repair marker keeps that state visible through
+            // UserPreferencesRepairState so the scanner can refuse to reconcile against a
+            // whitelist it cannot trust.
+            whitelistPaths = preferences[WHITELIST_PATHS]?.toList()
+                ?: DEFAULT_WHITELIST_PATHS,
+            audioOffloading = preferences[AUDIO_OFFLOADING] ?: true,
+            artworkColorMode = parseArtworkColorMode(preferences[ARTWORK_COLOR_MODE]),
+            themeMode = parseThemeMode(preferences[THEME_MODE]),
+            gridDensity = parseGridDensity(preferences[GRID_DENSITY]),
+            pinyinFallbackForHan = preferences[PINYIN_FALLBACK_FOR_HAN] ?: false,
+            trackSortField = trackSortField,
+            trackSortDirection = parseSortDirection(
+                preferences[TRACK_SORT_DIRECTION],
+                trackSortField.defaultDirection
+            ),
+            albumSortField = albumSortField,
+            albumSortDirection = parseSortDirection(
+                preferences[ALBUM_SORT_DIRECTION],
+                albumSortField.defaultDirection
+            ),
+            artistSortField = artistSortField,
+            artistSortDirection = parseSortDirection(
+                preferences[ARTIST_SORT_DIRECTION],
+                artistSortField.defaultDirection
+            ),
+            playlistSortField = playlistSortField,
+            playlistSortDirection = parseSortDirection(
+                preferences[PLAYLIST_SORT_DIRECTION],
+                playlistSortField.defaultDirection
             )
+        )
+    }
+
+    override suspend fun updateWhitelistPaths(
+        forcePersist: Boolean,
+        transform: (List<String>) -> List<String>
+    ): List<String> {
+        var result = emptyList<String>()
+        dataStore.edit { preferences ->
+            val current = preferences[WHITELIST_PATHS]?.toList() ?: DEFAULT_WHITELIST_PATHS
+            val normalized = WhitelistPathPolicy.normalizeList(transform(current))
+            val shouldWrite = normalized != current || (forcePersist && normalized.isNotEmpty())
+            if (shouldWrite) {
+                preferences[WHITELIST_PATHS] = normalized.toSet()
+                if (normalized.isNotEmpty()) {
+                    preferences.remove(USER_PREFERENCES_REPAIRED)
+                }
+            }
+            result = if (shouldWrite) normalized else current
         }
+        return result
+    }
 
     override suspend fun setWhitelistPaths(paths: List<String>) {
         val normalized = WhitelistPathPolicy.normalizeList(paths)
@@ -101,11 +127,9 @@ class PreferencesRepositoryImpl @Inject constructor(
      */
     override suspend fun applyImportedPreferences(preferences: UserPreferences): Boolean {
         val whitelist = WhitelistPathPolicy.normalizeList(preferences.whitelistPaths)
-        var whitelistApplied = true
+        val whitelistApplied = whitelist.isNotEmpty()
         dataStore.edit { stored ->
-            if (whitelist.isEmpty()) {
-                whitelistApplied = false
-            } else {
+            if (whitelistApplied) {
                 stored[WHITELIST_PATHS] = whitelist.toSet()
                 stored.remove(USER_PREFERENCES_REPAIRED)
             }

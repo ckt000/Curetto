@@ -40,4 +40,32 @@ class SavedQueueCodecTest {
     fun leadingAndTrailingCommasAreIgnored() {
         assertEquals(listOf(7L, 8L), decodeQueueFileIds(",7,,8,"))
     }
+
+    @Test
+    fun savedPlaybackQueueDefaultsCurrentIndexToUnset() {
+        val queue = SavedPlaybackQueue(
+            fileIds = listOf(1L, 2L),
+            currentFileId = 2L,
+            playOrderMode = "SEQUENTIAL",
+            repeatMode = "OFF"
+        )
+        assertEquals(-1, queue.currentIndex)
+    }
+
+    @Test
+    fun safTreeUrisRoundTripWithUnicodeAndSpecialCharacters() {
+        val entries = mapOf(
+            "Music/sync/" to "content://com.android.externalstorage.documents/tree/primary%3AMusic",
+            "Music/日本語=テスト/" to "content://provider/tree/abc:def\nignored"
+        )
+        val encoded = encodeSafTreeUris(entries)
+        assertEquals(entries, decodeSafTreeUris(encoded))
+    }
+
+    @Test
+    fun safTreeUrisDecoderDropsInvalidAndEmptyInputs() {
+        assertEquals(emptyMap<String, String>(), decodeSafTreeUris(null))
+        assertEquals(emptyMap<String, String>(), decodeSafTreeUris(""))
+        assertEquals(emptyMap<String, String>(), decodeSafTreeUris("invalid-line\n:missing\nfoo:"))
+    }
 }

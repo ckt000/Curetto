@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
@@ -284,14 +286,16 @@ internal suspend fun readBackupDocumentStreaming(
     onPlayEvents: suspend (List<BackupPlayEventDto>) -> Unit = {}
 ): BackupImportHeader = coroutineScope {
     val channel = Channel<List<BackupPlayEventDto>>(capacity = PLAY_EVENT_CHANNEL_CAPACITY)
-    val serializer = StreamingBackupFileSerializer(
-        validateMeta = validateMeta,
-        maxPlayEvents = maxPlayEvents,
-        maxTotalPlaylistEntries = maxTotalPlaylistEntries,
-        onBatchReady = { batch -> channel.trySendBlocking(batch).getOrThrow() }
-    )
     var header: BackupImportHeader? = null
     val producer = launch(Dispatchers.IO) {
+        val jobContext = currentCoroutineContext()
+        val serializer = StreamingBackupFileSerializer(
+            validateMeta = validateMeta,
+            maxPlayEvents = maxPlayEvents,
+            maxTotalPlaylistEntries = maxTotalPlaylistEntries,
+            checkCancellation = { jobContext.ensureActive() },
+            onBatchReady = { batch -> channel.trySendBlocking(batch).getOrThrow() }
+        )
         try {
             header = json.decodeFromStream(
                 serializer,
@@ -330,6 +334,7 @@ private class StreamingBackupFileSerializer(
     private val validateMeta: (BackupMetaDto) -> Unit,
     private val maxPlayEvents: Int,
     private val maxTotalPlaylistEntries: Int,
+    private val checkCancellation: () -> Unit,
     onBatchReady: (List<BackupPlayEventDto>) -> Unit
 ) : KSerializer<BackupImportHeader> {
     override val descriptor: SerialDescriptor = buildClassSerialDescriptor(
@@ -370,6 +375,7 @@ private class StreamingBackupFileSerializer(
 
     private val playEventsListSerializer = StreamingPlayEventListSerializer(
         maxPlayEvents = maxPlayEvents,
+        checkCancellation = checkCancellation,
         onBatchReady = onBatchReady
     )
     private val playlistListSerializer = ListSerializer(BackupPlaylistDto.serializer())
@@ -388,10 +394,13 @@ private class StreamingBackupFileSerializer(
         var trackOverrides: List<BackupTrackOverrideDto> = emptyList()
         var trackSortKeys: List<BackupTrackSortKeyDto> = emptyList()
         var userPreferences: BackupUserPreferencesDto? = null
+        var sawKnownMember = false
         while (true) {
+            checkCancellation()
             val index = composite.decodeElementIndex(descriptor)
             if (index == CompositeDecoder.DECODE_DONE) break
             if (index == CompositeDecoder.UNKNOWN_NAME) continue
+            sawKnownMember = true
             when (index) {
                 INDEX_META -> {
                     val decoded = composite.decodeSerializableElement(
@@ -462,6 +471,9 @@ private class StreamingBackupFileSerializer(
             }
         }
         composite.endStructure(descriptor)
+        if (!sawKnownMember) {
+            throw IOException("Backup document contains no recognized members")
+        }
         val resolvedMeta = meta ?: BackupMetaDto()
         if (meta == null) {
             validateMeta(resolvedMeta)
@@ -485,6 +497,7 @@ private class StreamingBackupFileSerializer(
  */
 private class StreamingPlayEventListSerializer(
     private val maxPlayEvents: Int,
+    private val checkCancellation: () -> Unit,
     private val onBatchReady: (List<BackupPlayEventDto>) -> Unit
 ) : KSerializer<Unit> {
     private var totalEvents = 0L
@@ -499,6 +512,7 @@ private class StreamingPlayEventListSerializer(
         val composite = decoder.beginStructure(descriptor)
         var batch = ArrayList<BackupPlayEventDto>(STREAM_PLAY_EVENT_BATCH_SIZE)
         while (true) {
+            checkCancellation()
             val elementIndex = composite.decodeElementIndex(descriptor)
             if (elementIndex == CompositeDecoder.DECODE_DONE) break
             if (elementIndex == CompositeDecoder.UNKNOWN_NAME) continue
@@ -516,12 +530,16 @@ private class StreamingPlayEventListSerializer(
             requirePlayEventWithinLimits(event)
             batch.add(event)
             if (batch.size >= STREAM_PLAY_EVENT_BATCH_SIZE) {
+                checkCancellation()
                 onBatchReady(batch)
                 batch = ArrayList(STREAM_PLAY_EVENT_BATCH_SIZE)
             }
         }
         composite.endStructure(descriptor)
-        if (batch.isNotEmpty()) onBatchReady(batch)
+        if (batch.isNotEmpty()) {
+            checkCancellation()
+            onBatchReady(batch)
+        }
     }
 }
 

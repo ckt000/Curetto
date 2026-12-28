@@ -100,6 +100,21 @@ interface PreferencesRepository {
     fun observePreferences(): Flow<UserPreferences>
 
     /**
+     * Reads preferences directly from storage without swallowing transient I/O errors into default
+     * values, so callers such as scans and backup exports fail closed.
+     */
+    suspend fun readPreferences(): UserPreferences
+
+    /**
+     * Atomically reads, transforms, normalizes, and persists the scan whitelist in a single edit.
+     * Returns the resulting whitelist paths.
+     */
+    suspend fun updateWhitelistPaths(
+        forcePersist: Boolean = false,
+        transform: (List<String>) -> List<String>
+    ): List<String>
+
+    /**
      * Applies every preference key in a single edit so a restore cannot leave the file half
      * written. Returns false when the incoming whitelist holds no usable entry and the stored
      * whitelist was therefore kept.

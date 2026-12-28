@@ -5,7 +5,9 @@ data class ImportResult(
     val skippedDuplicateEvents: Int,
     val mergedPlaylists: Int,
     val importedRules: Int,
-    val relinkedTracksCount: Int
+    val relinkedTracksCount: Int,
+    val preferencesApplied: Boolean = true,
+    val whitelistChanged: Boolean = false
 )
 
 data class ScanProgress(

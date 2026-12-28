@@ -33,53 +33,69 @@ import kotlinx.coroutines.launch
 @Singleton
 class ScanBootstrap @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val scanner: LibraryScanner,
-    private val migrationGuard: DeviceMigrationGuard
+    private val scanner: LibraryScanner
 ) {
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val registeredUris = HashSet<Uri>()
+    private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            scheduleDebouncedScan()
+        }
+
+        override fun onChange(selfChange: Boolean, uri: Uri?) {
+            scheduleDebouncedScan()
+        }
+    }
     private var started = false
+    private var observerRegistered = false
     private var debounceJob: Job? = null
 
     fun start() {
+        val shouldStartInitial: Boolean
+        val shouldRegisterObserver: Boolean
         synchronized(lock) {
-            if (started) return
+            shouldStartInitial = !started
             started = true
+            shouldRegisterObserver = !observerRegistered
         }
-        registerMediaObserver()
+        if (shouldRegisterObserver) {
+            registerMediaObserver()
+        }
+        if (!shouldStartInitial) return
         schedulePeriodicScan()
         scope.launch {
             try {
-                migrationGuard.ensureDeviceIdentityAndMigrate()
+                // LibraryScanner.scan() checks device identity inside scanMutex and upgrades to a
+                // full scan if tracks were cleared.
                 scanner.scan(forceFull = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // The failure is recorded in ScanProgress.lastScanError.
+                scanner.recordScanError(e)
             }
         }
     }
 
     private fun registerMediaObserver() {
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-            override fun onChange(selfChange: Boolean) {
-                scheduleDebouncedScan()
-            }
-
-            override fun onChange(selfChange: Boolean, uri: Uri?) {
-                scheduleDebouncedScan()
-            }
-        }
         val uris = listOf(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
             MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
         )
+        var allRegistered = true
         for (uri in uris) {
+            val alreadyRegistered = synchronized(lock) { uri in registeredUris }
+            if (alreadyRegistered) continue
             try {
                 context.contentResolver.registerContentObserver(uri, true, observer)
-            } catch (e: SecurityException) {
-                // Missing media permission: scans triggered later will surface the error.
+                synchronized(lock) { registeredUris.add(uri) }
+            } catch (_: SecurityException) {
+                // Missing media permission: retry on a later start() once granted.
+                allRegistered = false
             }
+        }
+        if (allRegistered) {
+            synchronized(lock) { observerRegistered = true }
         }
     }
 

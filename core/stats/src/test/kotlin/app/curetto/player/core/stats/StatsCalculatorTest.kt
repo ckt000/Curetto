@@ -642,9 +642,9 @@ class StatsCalculatorTest {
             report.topAlbums.map { it.albumKey }
         )
         val albumB = report.topAlbums[0]
-        assertEquals("Gone Album", albumB.albumName)
-        assertEquals("Gone Artist", albumB.artistDisplay)
-        assertNull(albumB.artworkUri)
+        assertEquals("Library Fallback Album", albumB.albumName)
+        assertEquals("Library Fallback Album Artist", albumB.artistDisplay)
+        assertEquals("content://art/b", albumB.artworkUri)
         assertEquals(2, albumB.distinctTracksPlayed)
         assertEquals(2, albumB.validPlayCount)
         assertEquals(110_000L, albumB.totalListenedMs)
@@ -1164,5 +1164,180 @@ class StatsCalculatorTest {
             generatedAtMs = 0L
         )
         assertTrue(forceIncludedCompanionReport.topAlbums.none { it.albumKey == "alb-x" })
+    }
+
+    @Test
+    fun `album keys normalize case and whitespace during aggregation`() {
+        val events = listOf(
+            buildEvent(
+                fingerprint = "fp-1",
+                uuid = "u1",
+                albumKeySnapshot = "Album::Artist",
+                albumNameSnapshot = "Album",
+                startedAtMs = 1_000L,
+                listenedMs = 30_000L
+            ),
+            buildEvent(
+                fingerprint = "fp-2",
+                uuid = "u2",
+                albumKeySnapshot = "album::  artist  ",
+                albumNameSnapshot = "Album",
+                startedAtMs = 2_000L,
+                listenedMs = 40_000L
+            )
+        )
+        val report = StatsCalculator.calculate(
+            period = StatsPeriod.AllTime,
+            events = events,
+            currentTracks = emptyList(),
+            generatedAtMs = 0L
+        )
+        val album = report.topAlbums.single()
+        assertEquals(2, album.distinctTracksPlayed)
+        assertEquals(2, album.validPlayCount)
+        assertEquals(70_000L, album.totalListenedMs)
+    }
+
+    @Test
+    fun `blank album keys are skipped and blank track identities stay distinct`() {
+        val events = listOf(
+            buildEvent(
+                fingerprint = "",
+                uuid = "anon-1",
+                semanticKey = "",
+                albumKeySnapshot = "",
+                albumNameSnapshot = "",
+                listenedMs = 10_000L
+            ),
+            buildEvent(
+                fingerprint = "",
+                uuid = "anon-2",
+                semanticKey = "   ",
+                albumKeySnapshot = "   ",
+                albumNameSnapshot = "",
+                listenedMs = 20_000L
+            )
+        )
+        val report = StatsCalculator.calculate(
+            period = StatsPeriod.AllTime,
+            events = events,
+            currentTracks = emptyList(),
+            generatedAtMs = 0L
+        )
+        assertEquals(2, report.distinctTracksPlayed)
+        assertEquals(2, report.topTracks.size)
+        assertTrue(report.topAlbums.isEmpty())
+    }
+
+    @Test
+    fun `negative durations clamp to zero and totals saturate at max value`() {
+        val events = listOf(
+            buildEvent(
+                fingerprint = "fp-neg",
+                uuid = "neg",
+                listenedMs = -5_000L
+            ),
+            buildEvent(
+                fingerprint = "fp-max-1",
+                uuid = "max-1",
+                listenedMs = Long.MAX_VALUE - 10L
+            ),
+            buildEvent(
+                fingerprint = "fp-max-2",
+                uuid = "max-2",
+                listenedMs = 1_000L
+            )
+        )
+        val report = StatsCalculator.calculate(
+            period = StatsPeriod.AllTime,
+            events = events,
+            currentTracks = emptyList(),
+            generatedAtMs = 0L
+        )
+        assertEquals(Long.MAX_VALUE, report.totalListenedMs)
+        val negTrack = report.topTracks.first { it.trackFingerprint == "fp-neg" }
+        assertEquals(0L, negTrack.totalListenedMs)
+    }
+
+    @Test
+    fun `track resolution prefers visible and artwork bearing copies and keeps earlier artwork`() {
+        val events = listOf(
+            buildEvent(
+                fingerprint = "fp-dup",
+                uuid = "u1",
+                startedAtMs = 1_000L,
+                listenedMs = 30_000L,
+                artistsSnapshot = listOf("Snapshot Artist")
+            ),
+            buildEvent(
+                fingerprint = "fp-deleted",
+                uuid = "u2",
+                startedAtMs = 2_000L,
+                listenedMs = 30_000L,
+                artistsSnapshot = listOf("Visible Artist")
+            )
+        )
+        val tracks = listOf(
+            buildTrack(
+                fileId = 1L,
+                fingerprint = "fp-dup",
+                title = "Excluded Copy",
+                artists = listOf("Visible Artist"),
+                hasArtwork = true,
+                contentUri = "content://art/excluded",
+                isExcluded = true,
+                isForceIncluded = false
+            ),
+            buildTrack(
+                fileId = 2L,
+                fingerprint = "fp-dup",
+                title = "Visible No Art",
+                artists = listOf("Visible Artist"),
+                hasArtwork = false,
+                contentUri = "content://art/no-art"
+            ),
+            buildTrack(
+                fileId = 3L,
+                fingerprint = "fp-dup",
+                title = "Visible With Art",
+                artists = listOf("Visible Artist"),
+                hasArtwork = true,
+                contentUri = "content://art/visible"
+            )
+        )
+        val report = StatsCalculator.calculate(
+            period = StatsPeriod.AllTime,
+            events = events,
+            currentTracks = tracks,
+            generatedAtMs = 0L
+        )
+        assertEquals(3L, report.topTracks.first { it.trackFingerprint == "fp-dup" }
+            .resolvedTrack?.fileId)
+        assertEquals("content://art/visible", report.topArtists.single().artworkUri)
+    }
+
+    @Test
+    fun `resolved track with blank artist entries falls back to snapshot artist`() {
+        val events = listOf(
+            buildEvent(
+                fingerprint = "fp-blank-artist",
+                uuid = "ba-1",
+                artistsSnapshot = listOf("Fallback Artist")
+            )
+        )
+        val tracks = listOf(
+            buildTrack(
+                fileId = 1L,
+                fingerprint = "fp-blank-artist",
+                artists = listOf("", "   ")
+            )
+        )
+        val report = StatsCalculator.calculate(
+            period = StatsPeriod.AllTime,
+            events = events,
+            currentTracks = tracks,
+            generatedAtMs = 0L
+        )
+        assertEquals("Fallback Artist", report.topArtists.single().artistName)
     }
 }

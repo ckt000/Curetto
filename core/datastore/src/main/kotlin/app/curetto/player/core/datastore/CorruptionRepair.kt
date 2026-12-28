@@ -2,7 +2,7 @@ package app.curetto.player.core.datastore
 
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
-import androidx.datastore.preferences.core.mutablePreferencesOf
+import androidx.datastore.preferences.core.preferencesOf
 
 /**
  * Marker keys written by a store's `ReplaceFileCorruptionHandler`.
@@ -26,4 +26,4 @@ internal val LOCAL_DEVICE_STATE_REPAIRED =
  * alone, never empty preferences.
  */
 internal fun repairedPreferences(marker: Preferences.Key<Boolean>): Preferences =
-    mutablePreferencesOf(marker to true)
+    preferencesOf(marker to true)

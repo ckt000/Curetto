@@ -387,9 +387,11 @@ class BackupRepositoryImplTest {
     }
 
     @Test
-    fun documentWithOnlyUnknownMembersIsAccepted() = runTest {
-        val (imported, _) = readStreaming("""{"unknown":1}""")
-        assertEquals(BackupMetaDto(), imported.meta)
+    fun documentWithOnlyUnknownMembersIsRejected() = runTest {
+        val failure = readFailure("""{"unknown":1}""")
+        assertNotNull("An unrelated JSON document must not restore", failure)
+        assertTrue(failure is IOException)
+        assertEquals("Backup document contains no recognized members", failure?.message)
     }
 
     @Test

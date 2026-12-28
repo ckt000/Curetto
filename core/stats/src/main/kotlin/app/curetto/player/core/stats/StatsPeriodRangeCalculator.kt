@@ -1,6 +1,7 @@
 package app.curetto.player.core.stats
 
 import app.curetto.player.core.model.StatsPeriod
+import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -26,18 +27,32 @@ object StatsPeriodRangeCalculator {
             endMs = saturatedAdd(nowMs, 1L)
         )
         StatsPeriod.ThisMonth -> {
-            val monthStart = currentLocalDate(nowMs, zoneId).withDayOfMonth(1)
-            StatsPeriodRange(
-                startMs = monthStart.atStartOfDay(zoneId).toInstant().toEpochMilli(),
-                endMs = monthStart.plusMonths(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-            )
+            val monthStart = try {
+                currentLocalDate(nowMs, zoneId).withDayOfMonth(1)
+            } catch (_: DateTimeException) {
+                return StatsPeriodRange(Long.MIN_VALUE, Long.MAX_VALUE)
+            }
+            val startMs = safeStartOfDayEpochMilli(monthStart, zoneId, Long.MIN_VALUE)
+            val endMs = try {
+                safeStartOfDayEpochMilli(monthStart.plusMonths(1), zoneId, Long.MAX_VALUE)
+            } catch (_: DateTimeException) {
+                Long.MAX_VALUE
+            }
+            StatsPeriodRange(startMs = startMs, endMs = maxOf(startMs, endMs))
         }
         StatsPeriod.ThisYear -> {
-            val yearStart = LocalDate.of(currentLocalDate(nowMs, zoneId).year, 1, 1)
-            StatsPeriodRange(
-                startMs = yearStart.atStartOfDay(zoneId).toInstant().toEpochMilli(),
-                endMs = yearStart.plusYears(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-            )
+            val yearStart = try {
+                LocalDate.of(currentLocalDate(nowMs, zoneId).year, 1, 1)
+            } catch (_: DateTimeException) {
+                return StatsPeriodRange(Long.MIN_VALUE, Long.MAX_VALUE)
+            }
+            val startMs = safeStartOfDayEpochMilli(yearStart, zoneId, Long.MIN_VALUE)
+            val endMs = try {
+                safeStartOfDayEpochMilli(yearStart.plusYears(1), zoneId, Long.MAX_VALUE)
+            } catch (_: DateTimeException) {
+                Long.MAX_VALUE
+            }
+            StatsPeriodRange(startMs = startMs, endMs = maxOf(startMs, endMs))
         }
         StatsPeriod.AllTime -> StatsPeriodRange(
             startMs = Long.MIN_VALUE,
@@ -45,12 +60,21 @@ object StatsPeriodRangeCalculator {
         )
         is StatsPeriod.Custom -> StatsPeriodRange(
             startMs = period.startMs,
-            endMs = saturatedAdd(period.endMs, 1L)
+            endMs = maxOf(period.startMs, saturatedAdd(period.endMs, 1L))
         )
     }
 
     private fun currentLocalDate(nowMs: Long, zoneId: ZoneId): LocalDate =
         Instant.ofEpochMilli(nowMs).atZone(zoneId).toLocalDate()
+
+    private fun safeStartOfDayEpochMilli(date: LocalDate, zoneId: ZoneId, fallback: Long): Long =
+        try {
+            date.atStartOfDay(zoneId).toInstant().toEpochMilli()
+        } catch (_: ArithmeticException) {
+            fallback
+        } catch (_: DateTimeException) {
+            fallback
+        }
 
     private fun saturatedAdd(value: Long, delta: Long): Long {
         val result = value + delta
