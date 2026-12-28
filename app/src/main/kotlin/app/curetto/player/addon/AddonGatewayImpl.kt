@@ -401,7 +401,7 @@ class AddonGatewayImpl @Inject constructor(
         val appLanguageTag = appLanguageGateway.currentLanguage().languageTag
         if (!appLanguageTag.isNullOrBlank()) return appLanguageTag
         val locales = context.resources.configuration.locales
-        if (locales != null && !locales.isEmpty) {
+        if (!locales.isEmpty) {
             val tag = locales[0]?.toLanguageTag()
             if (!tag.isNullOrBlank()) return tag
         }
@@ -411,13 +411,19 @@ class AddonGatewayImpl @Inject constructor(
     private suspend fun storeDescriptors(packageName: String, descriptors: List<AddonDescriptor>) {
         lastKnownDescriptors[packageName] = descriptors
         cachedDescriptorsSnapshot = lastKnownDescriptors.toMap()
-        runCatching { descriptorStore.put(packageName, descriptors) }
+        try {
+            descriptorStore.put(packageName, descriptors)
+        } catch (_: Throwable) {
+        }
     }
 
     private suspend fun removeDescriptors(packageName: String) {
         lastKnownDescriptors.remove(packageName)
         cachedDescriptorsSnapshot = lastKnownDescriptors.toMap()
-        runCatching { descriptorStore.remove(packageName) }
+        try {
+            descriptorStore.remove(packageName)
+        } catch (_: Throwable) {
+        }
     }
 
     private data class ProviderEndpoint(val packageName: String, val authority: String)

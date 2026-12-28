@@ -364,8 +364,8 @@ class SortKeyBridgeProvider : ContentProvider() {
         if (!hasStartMs || !hasEndMs) {
             throw IllegalArgumentException("Both startMs and endMs are required")
         }
-        val startMs = extras?.getLong(EXTRA_START_MS) ?: 0L
-        val endMs = extras?.getLong(EXTRA_END_MS) ?: 0L
+        val startMs = extras.getLong(EXTRA_START_MS)
+        val endMs = extras.getLong(EXTRA_END_MS)
         if (startMs > endMs) {
             throw IllegalArgumentException("startMs must not be greater than endMs")
         }
