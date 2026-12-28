@@ -490,6 +490,111 @@ class McpDispatcherTest {
     }
 
     @Test
+    fun upsertSortKeysReportsErrorFieldInResponse() {
+        gateway.upsertResult = Result.success(
+            """{"updatedCount":0,"notFoundCount":0,"error":"Request timed out"}"""
+        )
+        val timeoutResponse = callTool(
+            id = 1,
+            name = "upsert_sort_keys",
+            arguments = """{"items":[{"trackFingerprint":"fp","titleSortKey":"key"}]}"""
+        )
+        assertEquals(200, timeoutResponse.statusCode)
+        assertTrue(isToolError(timeoutResponse))
+        assertTrue(toolText(timeoutResponse).contains("Request timed out"))
+        assertFalse(toolText(timeoutResponse).contains("updatedCount"))
+
+        gateway.upsertResult = Result.success("""{"error":"Request timed out"}""")
+        val plainErrorResponse = callTool(
+            id = 2,
+            name = "upsert_sort_keys",
+            arguments = """{"items":[{"trackFingerprint":"fp","titleSortKey":"key"}]}"""
+        )
+        assertTrue(isToolError(plainErrorResponse))
+        assertEquals("Request timed out", toolText(plainErrorResponse))
+
+        val entries = McpLogBus.entries.value
+        assertEquals(2, entries.size)
+        assertTrue(entries.all { entry -> entry.isError && entry.updatedCount == null })
+        assertTrue(entries.none { entry -> entry.summary.startsWith("Updated") })
+    }
+
+    @Test
+    fun getMissingSortKeysReportsTimeoutErrorAndNormalMissingList() {
+        gateway.missingResult = Result.success(
+            """{"totalMissing":0,"totalCount":0,"hasMore":false,"items":[],""" +
+                """"error":"Request timed out"}"""
+        )
+        val timeoutResponse = callTool(
+            id = 1,
+            name = "get_missing_sort_keys",
+            arguments = "{}"
+        )
+        assertEquals(200, timeoutResponse.statusCode)
+        assertTrue(isToolError(timeoutResponse))
+        assertEquals("Request timed out", toolText(timeoutResponse))
+        assertEquals(1, McpLogBus.entries.value.count { entry -> entry.isError })
+        assertTrue(McpLogBus.entries.value.none { entry -> entry.summary.startsWith("Missing ") })
+
+        val normalJson = """{"totalMissing":3,"totalCount":10,"hasMore":true,"items":[]}"""
+        gateway.missingResult = Result.success(normalJson)
+        val normalResponse = callTool(
+            id = 2,
+            name = "get_missing_sort_keys",
+            arguments = "{}"
+        )
+        assertFalse(isToolError(normalResponse))
+        assertEquals(normalJson, toolText(normalResponse))
+        val newestEntry = McpLogBus.entries.value.first()
+        assertFalse(newestEntry.isError)
+        assertEquals("Missing 3, returned 0, more remaining", newestEntry.summary)
+    }
+
+    @Test
+    fun searchTracksReportsErrorObjectAndNormalArrayResults() {
+        gateway.searchResult = Result.success("""{"error":"Request timed out"}""")
+        val timeoutResponse = callTool(
+            id = 1,
+            name = "search_tracks",
+            arguments = """{"query":"needle"}"""
+        )
+        assertEquals(200, timeoutResponse.statusCode)
+        assertTrue(isToolError(timeoutResponse))
+        assertEquals("Request timed out", toolText(timeoutResponse))
+        val errorEntry = McpLogBus.entries.value.first()
+        assertTrue(errorEntry.isError)
+        assertEquals("Request timed out", errorEntry.summary)
+
+        val normalJson = """[{"trackFingerprint":"fp-1"},{"trackFingerprint":"fp-2"}]"""
+        gateway.searchResult = Result.success(normalJson)
+        val normalResponse = callTool(
+            id = 2,
+            name = "search_tracks",
+            arguments = """{"query":"needle"}"""
+        )
+        assertFalse(isToolError(normalResponse))
+        assertEquals(normalJson, toolText(normalResponse))
+        assertEquals(2, json.parseToJsonElement(toolText(normalResponse)).jsonArray.size)
+        assertFalse(McpLogBus.entries.value.first().isError)
+    }
+
+    @Test
+    fun searchTracksRejectsNonArrayNonErrorResponses() {
+        val unexpectedResponses = listOf("""{"items":[]}""", "not json", "123")
+        unexpectedResponses.forEachIndexed { index, raw ->
+            gateway.searchResult = Result.success(raw)
+            val response = callTool(
+                id = index + 1,
+                name = "search_tracks",
+                arguments = """{"query":"needle"}"""
+            )
+            assertEquals(200, response.statusCode)
+            assertTrue(isToolError(response))
+            assertTrue(McpLogBus.entries.value.first().isError)
+        }
+    }
+
+    @Test
     fun rejectsQuotedPrimitivesForIntegerAndBooleanArguments() {
         val quotedLimit = callTool(
             id = 1,
@@ -731,7 +836,7 @@ class McpDispatcherTest {
         var missingResult: Result<String> = Result.success(
             """{"items":[],"totalMissing":0,"hasMore":false}"""
         )
-        var searchResult: Result<String> = Result.success("""{"items":[]}""")
+        var searchResult: Result<String> = Result.success("[]")
         var upsertResult: Result<String> = Result.success(
             """{"updatedCount":1,"notFoundCount":0}"""
         )

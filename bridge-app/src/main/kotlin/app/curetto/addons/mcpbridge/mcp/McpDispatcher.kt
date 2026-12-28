@@ -6,7 +6,6 @@ import app.curetto.addons.mcpbridge.mcp.McpArgValidation.isValidUpsertItem
 import app.curetto.addons.mcpbridge.mcp.McpArgValidation.missingSummary
 import app.curetto.addons.mcpbridge.mcp.McpArgValidation.parseIsoDateOrNull
 import app.curetto.addons.mcpbridge.mcp.McpArgValidation.parseUpsertCounts
-import app.curetto.addons.mcpbridge.mcp.McpArgValidation.playbackErrorSummary
 import app.curetto.addons.mcpbridge.mcp.McpArgValidation.statsSummary
 import app.curetto.addons.mcpbridge.mcp.McpArgValidation.strictBoolean
 import app.curetto.addons.mcpbridge.mcp.McpArgValidation.strictInt
@@ -20,6 +19,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 
 /**
@@ -176,11 +176,24 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
             includeExcluded
         ).fold(
             onSuccess = { jsonText ->
-                McpLogBus.record(
-                    toolName = TOOL_GET_MISSING_SORT_KEYS,
-                    summary = missingSummary(json, jsonText)
-                )
-                ToolCallOutcome.Result(toolResult(jsonText, isError = false))
+                val element = parseProviderJson(jsonText)
+                val errorMessage = providerErrorMessage(element)
+                when {
+                    errorMessage != null ->
+                        recordAndReturnMessageError(TOOL_GET_MISSING_SORT_KEYS, errorMessage)
+                    element !is JsonObject ->
+                        recordAndReturnMessageError(
+                            TOOL_GET_MISSING_SORT_KEYS,
+                            INVALID_PROVIDER_RESPONSE_MESSAGE
+                        )
+                    else -> {
+                        McpLogBus.record(
+                            toolName = TOOL_GET_MISSING_SORT_KEYS,
+                            summary = missingSummary(json, jsonText)
+                        )
+                        ToolCallOutcome.Result(toolResult(jsonText, isError = false))
+                    }
+                }
             },
             onFailure = { error -> recordAndReturnError(TOOL_GET_MISSING_SORT_KEYS, error) }
         )
@@ -197,11 +210,24 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
         }
         return ipcClient.searchTracks(query).fold(
             onSuccess = { jsonText ->
-                McpLogBus.record(
-                    toolName = TOOL_SEARCH_TRACKS,
-                    summary = "Search \"${query.take(30)}\""
-                )
-                ToolCallOutcome.Result(toolResult(jsonText, isError = false))
+                val element = parseProviderJson(jsonText)
+                val errorMessage = providerErrorMessage(element)
+                when {
+                    errorMessage != null ->
+                        recordAndReturnMessageError(TOOL_SEARCH_TRACKS, errorMessage)
+                    element !is JsonArray ->
+                        recordAndReturnMessageError(
+                            TOOL_SEARCH_TRACKS,
+                            UNEXPECTED_SEARCH_RESPONSE_MESSAGE
+                        )
+                    else -> {
+                        McpLogBus.record(
+                            toolName = TOOL_SEARCH_TRACKS,
+                            summary = "Search \"${query.take(30)}\""
+                        )
+                        ToolCallOutcome.Result(toolResult(jsonText, isError = false))
+                    }
+                }
             },
             onFailure = { error -> recordAndReturnError(TOOL_SEARCH_TRACKS, error) }
         )
@@ -229,15 +255,28 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
         }
         return ipcClient.upsertSortKeys(JsonArray(sanitizedItems).toString()).fold(
             onSuccess = { jsonText ->
-                val counts = parseUpsertCounts(json, jsonText)
-                val updated = counts?.first ?: 0
-                val notFound = counts?.second ?: 0
-                McpLogBus.record(
-                    toolName = TOOL_UPSERT_SORT_KEYS,
-                    summary = "Updated $updated, not found $notFound",
-                    updatedCount = updated
-                )
-                ToolCallOutcome.Result(toolResult(jsonText, isError = false))
+                val element = parseProviderJson(jsonText)
+                val errorMessage = providerErrorMessage(element)
+                when {
+                    errorMessage != null ->
+                        recordAndReturnMessageError(TOOL_UPSERT_SORT_KEYS, errorMessage)
+                    element !is JsonObject ->
+                        recordAndReturnMessageError(
+                            TOOL_UPSERT_SORT_KEYS,
+                            INVALID_PROVIDER_RESPONSE_MESSAGE
+                        )
+                    else -> {
+                        val counts = parseUpsertCounts(json, jsonText)
+                        val updated = counts?.first ?: 0
+                        val notFound = counts?.second ?: 0
+                        McpLogBus.record(
+                            toolName = TOOL_UPSERT_SORT_KEYS,
+                            summary = "Updated $updated, not found $notFound",
+                            updatedCount = updated
+                        )
+                        ToolCallOutcome.Result(toolResult(jsonText, isError = false))
+                    }
+                }
             },
             onFailure = { error -> recordAndReturnError(TOOL_UPSERT_SORT_KEYS, error) }
         )
@@ -372,7 +411,7 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
             includeDaily = includeDaily
         ).fold(
             onSuccess = { jsonText ->
-                val errorMessage = playbackErrorSummary(json, jsonText)
+                val errorMessage = providerErrorMessage(parseProviderJson(jsonText))
                 if (errorMessage != null) {
                     McpLogBus.record(
                         toolName = TOOL_GET_PLAYBACK_STATS,
@@ -392,8 +431,27 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
         )
     }
 
-    private fun recordAndReturnError(toolName: String, error: Throwable): ToolCallOutcome.Result {
-        val message = error.message ?: error.javaClass.simpleName
+    private fun parseProviderJson(jsonText: String): JsonElement? = try {
+        json.parseToJsonElement(jsonText)
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    private fun providerErrorMessage(element: JsonElement?): String? {
+        val obj = element as? JsonObject ?: return null
+        val errorElement = obj["error"] ?: return null
+        if (errorElement is JsonNull) return null
+        val primitive = errorElement as? JsonPrimitive ?: return null
+        return primitive.contentOrNull?.takeIf { it.isNotBlank() }
+    }
+
+    private fun recordAndReturnError(toolName: String, error: Throwable): ToolCallOutcome.Result =
+        recordAndReturnMessageError(toolName, error.message ?: error.javaClass.simpleName)
+
+    private fun recordAndReturnMessageError(
+        toolName: String,
+        message: String
+    ): ToolCallOutcome.Result {
         McpLogBus.record(toolName = toolName, summary = message, isError = true)
         return ToolCallOutcome.Result(toolResult(message, isError = true))
     }
@@ -524,5 +582,9 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
         private const val INVALID_UPSERT_ITEM_MESSAGE =
             "each item requires trackFingerprint and at least one of " +
                 "titleSortKey or artistSortKey"
+        private const val INVALID_PROVIDER_RESPONSE_MESSAGE =
+            "Invalid JSON response from provider"
+        private const val UNEXPECTED_SEARCH_RESPONSE_MESSAGE =
+            "Unexpected search_tracks response: expected a JSON array"
     }
 }

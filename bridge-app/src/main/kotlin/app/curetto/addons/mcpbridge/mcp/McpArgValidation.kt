@@ -69,12 +69,6 @@ internal object McpArgValidation {
         return !fingerprint.isNullOrBlank() && hasSortKey
     }
 
-    fun playbackErrorSummary(json: Json, text: String): String? = runCatching {
-        val obj = json.parseToJsonElement(text) as? JsonObject
-        val errorElement = obj?.get("error") ?: return@runCatching null
-        errorElement.primitiveContent()?.takeIf { it.isNotBlank() } ?: "Playback stats error"
-    }.getOrNull()
-
     fun statsSummary(json: Json, rangeLabel: String, text: String): String = runCatching {
         val obj = json.parseToJsonElement(text) as JsonObject
         val totalPlays = obj["totalValidPlays"].primitiveContent()

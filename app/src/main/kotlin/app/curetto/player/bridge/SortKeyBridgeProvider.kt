@@ -31,6 +31,7 @@ import java.time.format.DateTimeParseException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -89,25 +90,25 @@ class SortKeyBridgeProvider : ContentProvider() {
             }
             METHOD_GET_MISSING_SORT_KEYS -> runBounded(
                 timeoutMs = IPC_CALL_TIMEOUT_MS,
-                fallback = { resultBundle(errorJson("Request timed out")) }
+                fallback = { resultBundle(missingErrorJson("Request timed out")) }
             ) {
                 resultBundle(getMissingSortKeys(entryPoint, extras))
             }
             METHOD_SEARCH_TRACKS -> runBounded(
                 timeoutMs = IPC_CALL_TIMEOUT_MS,
-                fallback = { resultBundle("[]") }
+                fallback = { resultBundle(errorJson("Request timed out")) }
             ) {
                 resultBundle(searchTracks(entryPoint, extras))
             }
             METHOD_UPSERT_SORT_KEYS -> runBounded(
                 timeoutMs = IPC_CALL_TIMEOUT_MS,
-                fallback = { resultBundle(errorJson("Request timed out")) }
+                fallback = { resultBundle(upsertErrorJson("Request timed out")) }
             ) {
                 resultBundle(upsertSortKeys(entryPoint, arg))
             }
             METHOD_GET_PLAYBACK_STATS -> runBounded(
                 timeoutMs = STATS_CALL_TIMEOUT_MS,
-                fallback = { resultBundle(statsErrorJson("Request timed out")) }
+                fallback = { resultBundle(errorJson("Request timed out")) }
             ) {
                 resultBundle(getPlaybackStats(entryPoint, extras))
             }
@@ -125,6 +126,8 @@ class SortKeyBridgeProvider : ContentProvider() {
         workScope.launch {
             try {
                 outcome.set(BoundedOutcome(value = block()))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Throwable) {
                 // Captured rather than rethrown: an unhandled exception would reach the scope's
                 // default handler. The caller rethrows it on the Binder thread instead.
@@ -202,15 +205,15 @@ class SortKeyBridgeProvider : ContentProvider() {
         } else {
             try {
                 Json.parseToJsonElement(arg) as? JsonArray
-                    ?: return errorJson("Expected JSON array payload")
+                    ?: return upsertErrorJson("Expected JSON array payload")
             } catch (e: SerializationException) {
-                return errorJson("Malformed JSON payload")
+                return upsertErrorJson("Malformed JSON payload")
             } catch (e: IllegalArgumentException) {
-                return errorJson("Invalid JSON payload")
+                return upsertErrorJson("Invalid JSON payload")
             }
         }
         if (parsed.size > MAX_LIMIT) {
-            return errorJson("Payload exceeds maximum batch size of $MAX_LIMIT")
+            return upsertErrorJson("Payload exceeds maximum batch size of $MAX_LIMIT")
         }
         val now = System.currentTimeMillis()
         val entries = parsed.mapNotNull { element ->
@@ -319,13 +322,15 @@ class SortKeyBridgeProvider : ContentProvider() {
                 }
             }.toString()
         } catch (e: DateTimeParseException) {
-            statsErrorJson("Invalid date format: ${e.message ?: "expected YYYY-MM-DD"}")
+            errorJson("Invalid date format: ${e.message ?: "expected YYYY-MM-DD"}")
         } catch (e: DateTimeException) {
-            statsErrorJson("Invalid date range: ${e.message ?: "out of range"}")
+            errorJson("Invalid date range: ${e.message ?: "out of range"}")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: IllegalArgumentException) {
-            statsErrorJson(e.message ?: "Invalid time range")
+            errorJson(e.message ?: "Invalid time range")
         } catch (e: Exception) {
-            statsErrorJson(e.message ?: "Failed to compute playback stats")
+            errorJson(e.message ?: "Failed to compute playback stats")
         }
     }
 
@@ -397,11 +402,19 @@ class SortKeyBridgeProvider : ContentProvider() {
         }
     }
 
-    private fun statsErrorJson(message: String): String = buildJsonObject {
+    private fun errorJson(message: String): String = buildJsonObject {
         put("error", message)
     }.toString()
 
-    private fun errorJson(message: String): String = buildJsonObject {
+    private fun missingErrorJson(message: String): String = buildJsonObject {
+        put("totalMissing", 0)
+        put("totalCount", 0)
+        put("hasMore", false)
+        put("items", JsonArray(emptyList()))
+        put("error", message)
+    }.toString()
+
+    private fun upsertErrorJson(message: String): String = buildJsonObject {
         put("updatedCount", 0)
         put("notFoundCount", 0)
         put("error", message)
