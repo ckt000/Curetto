@@ -138,17 +138,17 @@ class McpBridgeAddonHandler : AddonHandler {
                 AddonActionResponse(success = true)
             }
             ACTION_START -> if (!hasLocalNetworkPermission(context)) {
-                // The endpoint cannot accept a connection without the permission, so the request
-                // is raised through the transparent permission activity before anything starts.
+                // Launching the permission guidance is itself a handled flow (not an action
+                // failure): report success with no snackbar message and ask the permission
+                // activity to start the bridge service once ACCESS_LOCAL_NETWORK is granted.
                 AddonActionResponse(
-                    success = false,
-                    message = localizedContext.getString(
-                        R.string.local_network_permission_banner
-                    ),
+                    success = true,
+                    message = null,
                     effects = listOf(
                         LaunchAddonPermissionActivity(
                             activityClassName = PERMISSION_ACTIVITY_CLASS_NAME,
-                            requestLocalNetwork = true
+                            requestLocalNetwork = true,
+                            startServiceClassName = SERVICE_CLASS_NAME
                         )
                     )
                 )

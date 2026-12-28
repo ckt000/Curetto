@@ -1,26 +1,52 @@
 package app.curetto.addons.runtime
 
 import android.Manifest
-import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import app.curetto.addon.api.AddonContract
+import app.curetto.addons.mcpbridge.service.BridgeMcpService
 
 /**
  * Transparent helper activity requested by the host to prompt for the notification permission,
  * request the local-network permission, and/or request battery-optimization exemption.
+ *
+ * Runtime permissions use the Activity Result API. The flow moves through three stages:
+ * [STAGE_NOTIFICATIONS] -> [STAGE_LOCAL_NETWORK] -> [STAGE_AFTER_PERMISSIONS]. Stage transitions
+ * are idempotent, so a result redelivered by ActivityResultRegistry after a configuration change
+ * cannot re-run a stage that has already advanced.
  */
-class AddonPermissionActivity : Activity() {
+class AddonPermissionActivity : ComponentActivity() {
+    private var requestNotifications = false
     private var requestIgnoreBatteryOptimizations = false
+    private var stage = STAGE_NOTIFICATIONS
+    private var awaitingPermissionResult = false
+    private var serviceStartHandled = false
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        // Continue the chain whether notifications were granted or denied.
+        proceedAfterNotifications()
+    }
+
+    private val localNetworkPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        // proceedAfterLocalNetwork checks the live permission grant before starting the service.
+        proceedAfterLocalNetwork()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val requestNotifications = intent.getBooleanExtra(
+        requestNotifications = intent.getBooleanExtra(
             AddonContract.EXTRA_REQUEST_NOTIFICATIONS,
             false
         )
@@ -33,42 +59,82 @@ class AddonPermissionActivity : Activity() {
         if (requestedLocale != null) {
             AddonHostPreferences.updateHostLocaleTagAsync(applicationContext, requestedLocale)
         }
-        val needsNotificationPermission = requestNotifications &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        if (needsNotificationPermission) {
-            requestPermissions(
-                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                REQUEST_CODE_POST_NOTIFICATIONS
-            )
+        if (savedInstanceState == null) {
+            if (needsNotificationPermission()) {
+                launchNotificationPermissionRequest()
+            } else {
+                proceedAfterNotifications()
+            }
         } else {
-            proceedAfterNotifications()
+            stage = savedInstanceState.getInt(STATE_STAGE, STAGE_NOTIFICATIONS)
+            awaitingPermissionResult = savedInstanceState.getBoolean(
+                STATE_AWAITING_PERMISSION_RESULT,
+                false
+            )
+            serviceStartHandled = savedInstanceState.getBoolean(
+                STATE_SERVICE_START_HANDLED,
+                false
+            )
+            resumeAfterRecreation()
         }
     }
 
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        when (requestCode) {
-            REQUEST_CODE_POST_NOTIFICATIONS -> proceedAfterNotifications()
-            REQUEST_CODE_LOCAL_NETWORK -> proceedAfterLocalNetwork()
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(STATE_STAGE, stage)
+        outState.putBoolean(STATE_AWAITING_PERMISSION_RESULT, awaitingPermissionResult)
+        outState.putBoolean(STATE_SERVICE_START_HANDLED, serviceStartHandled)
+    }
+
+    /**
+     * Continues the saved stage after a configuration change without blindly launching again:
+     * - If the permission is already granted, advance immediately. Any result that
+     *   ActivityResultRegistry redelivers afterwards is a no-op thanks to the stage guards.
+     * - If the permission is still missing and a request launched before the change has not called
+     *   back yet ([awaitingPermissionResult]), wait for ActivityResultRegistry to redeliver the
+     *   in-flight result to our registered launcher instead of stacking a second dialog.
+     * - Otherwise no request is in flight (rotation between stages); launch it now.
+     */
+    private fun resumeAfterRecreation() {
+        when (stage) {
+            STAGE_NOTIFICATIONS -> when {
+                !needsNotificationPermission() -> proceedAfterNotifications()
+                !awaitingPermissionResult -> launchNotificationPermissionRequest()
+            }
+            STAGE_LOCAL_NETWORK -> when {
+                !needsLocalNetworkPermission() -> proceedAfterLocalNetwork()
+                !awaitingPermissionResult -> launchLocalNetworkPermissionRequest()
+            }
+            // STAGE_AFTER_PERMISSIONS already ran to completion and called finish().
+            else -> finish()
         }
     }
+
+    private fun launchNotificationPermissionRequest() {
+        awaitingPermissionResult = true
+        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    private fun launchLocalNetworkPermissionRequest() {
+        awaitingPermissionResult = true
+        localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+    }
+
+    private fun needsNotificationPermission(): Boolean = requestNotifications &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+        PackageManager.PERMISSION_GRANTED
 
     private fun proceedAfterNotifications() {
+        if (stage != STAGE_NOTIFICATIONS) return
+        stage = STAGE_LOCAL_NETWORK
+        awaitingPermissionResult = false
         // The add-on's only function is a loopback endpoint, and Android 17 requires
         // ACCESS_LOCAL_NETWORK for accepting an incoming TCP connection. The request is made
         // whenever the permission is still missing, not only when the host forwarded the extra,
         // because a host that predates EXTRA_REQUEST_LOCAL_NETWORK never sends it.
         if (needsLocalNetworkPermission()) {
-            requestPermissions(
-                arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK),
-                REQUEST_CODE_LOCAL_NETWORK
-            )
+            launchLocalNetworkPermissionRequest()
         } else {
             proceedAfterLocalNetwork()
         }
@@ -80,6 +146,10 @@ class AddonPermissionActivity : Activity() {
             PackageManager.PERMISSION_GRANTED
 
     private fun proceedAfterLocalNetwork() {
+        if (stage == STAGE_AFTER_PERMISSIONS) return
+        stage = STAGE_AFTER_PERMISSIONS
+        awaitingPermissionResult = false
+        startRequestedBridgeServiceIfAllowed()
         if (!requestIgnoreBatteryOptimizations) {
             finish()
             return
@@ -103,6 +173,29 @@ class AddonPermissionActivity : Activity() {
         finish()
     }
 
+    private fun startRequestedBridgeServiceIfAllowed() {
+        val shouldStart = shouldStartServiceAfterPermission(
+            requestedServiceClassName = intent.getStringExtra(
+                AddonContract.EXTRA_START_SERVICE_CLASS
+            ),
+            bridgeServiceClassName = BridgeMcpService::class.java.name,
+            localNetworkGranted = !needsLocalNetworkPermission(),
+            alreadyStarted = serviceStartHandled
+        )
+        if (!shouldStart) return
+        serviceStartHandled = true
+        try {
+            ContextCompat.startForegroundService(
+                this,
+                Intent(this, BridgeMcpService::class.java)
+            )
+        } catch (_: RuntimeException) {
+            // ForegroundServiceStartNotAllowedException (IllegalStateException) or
+            // SecurityException must never crash this transparent activity when the system
+            // refuses a foreground service start.
+        }
+    }
+
     private fun openAppDetailsFallback() {
         try {
             startActivity(
@@ -119,7 +212,11 @@ class AddonPermissionActivity : Activity() {
     }
 
     companion object {
-        private const val REQUEST_CODE_POST_NOTIFICATIONS = 1
-        private const val REQUEST_CODE_LOCAL_NETWORK = 2
+        private const val STAGE_NOTIFICATIONS = 0
+        private const val STAGE_LOCAL_NETWORK = 1
+        private const val STAGE_AFTER_PERMISSIONS = 2
+        private const val STATE_STAGE = "addon_permission_stage"
+        private const val STATE_AWAITING_PERMISSION_RESULT = "addon_permission_awaiting_result"
+        private const val STATE_SERVICE_START_HANDLED = "addon_permission_service_started"
     }
 }
