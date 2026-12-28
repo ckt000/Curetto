@@ -7,6 +7,7 @@ import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.core.graphics.scale
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
 import com.google.common.util.concurrent.ListenableFuture
@@ -103,7 +104,7 @@ internal class ArtworkBitmapLoader(context: Context) : BitmapLoader {
         val scale = MAX_ARTWORK_SIZE.toFloat() / longestEdge
         val targetWidth = (bitmap.width * scale).roundToInt().coerceIn(1, MAX_ARTWORK_SIZE)
         val targetHeight = (bitmap.height * scale).roundToInt().coerceIn(1, MAX_ARTWORK_SIZE)
-        val scaled = Bitmap.createScaledBitmap(bitmap, targetWidth, targetHeight, true)
+        val scaled = bitmap.scale(targetWidth, targetHeight)
         if (scaled !== bitmap) {
             bitmap.recycle()
         }

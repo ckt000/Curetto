@@ -1,8 +1,8 @@
 package app.curetto.player.core.scanner
 
 import android.content.Context
-import android.net.Uri
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.paging.Pager
 import androidx.paging.PagingConfig
 import androidx.paging.PagingData
@@ -607,7 +607,7 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     private fun readExternalLyricsBytes(uriString: String): ByteArray? = try {
-        val uri = Uri.parse(uriString)
+        val uri = uriString.toUri()
         context.contentResolver.openInputStream(uri)?.use { input ->
             val bytes = ByteStreams.readUpTo(input, LrcParser.MAX_LRC_BYTES + 1)
             bytes.takeIf { it.size <= LrcParser.MAX_LRC_BYTES }

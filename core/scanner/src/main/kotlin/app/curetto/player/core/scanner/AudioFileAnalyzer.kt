@@ -2,6 +2,7 @@ package app.curetto.player.core.scanner
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.net.toUri
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -22,7 +23,7 @@ class AudioFileAnalyzer @Inject constructor(@ApplicationContext private val cont
         fileSize: Long,
         fallbackDurationMs: Long
     ): AnalyzedAudio {
-        val uri = runCatching { Uri.parse(contentUri) }.getOrNull()
+        val uri = runCatching { contentUri.toUri() }.getOrNull()
         if (uri == null) {
             return AnalyzedAudio(
                 tags = AudioTags(),

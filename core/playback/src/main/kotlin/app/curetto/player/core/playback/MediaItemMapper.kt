@@ -1,7 +1,7 @@
 package app.curetto.player.core.playback
 
-import android.net.Uri
 import android.os.Bundle
+import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import app.curetto.player.core.model.TrackSummary
@@ -36,7 +36,7 @@ internal fun TrackSummary.toMediaItem(): MediaItem {
         .setExtras(extras)
         .apply {
             if (hasArtwork && contentUri.isNotBlank()) {
-                setArtworkUri(Uri.parse(contentUri))
+                setArtworkUri(contentUri.toUri())
             }
         }
         .build()

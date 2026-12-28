@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.provider.BaseColumns
 import android.provider.MediaStore
+import androidx.core.net.toUri
 import coil3.Image
 import coil3.ImageLoader
 import coil3.asImage
@@ -110,7 +111,7 @@ class AudioArtworkFetcher private constructor(
     }.getOrNull()
 
     private fun decodeUri(uriString: String, target: TargetSize): DecodedArtwork? = runCatching {
-        val uri = Uri.parse(uriString)
+        val uri = uriString.toUri()
         decodeSource(ImageDecoder.createSource(context.contentResolver, uri), target)
     }.getOrNull()
 
@@ -221,7 +222,7 @@ class AudioArtworkFetcher private constructor(
         fun readEmbeddedPicture(context: Context, uriString: String): ByteArray? {
             val retriever = MediaMetadataRetriever()
             return try {
-                retriever.setDataSource(context, Uri.parse(uriString))
+                retriever.setDataSource(context, uriString.toUri())
                 retriever.embeddedPicture
             } finally {
                 runCatching { retriever.release() }
@@ -248,7 +249,7 @@ class AudioArtworkFetcher private constructor(
 
         fun findSiblingArtworkUri(context: Context, audioUriString: String): Uri? {
             val resolver = context.contentResolver
-            val audioUri = Uri.parse(audioUriString)
+            val audioUri = audioUriString.toUri()
             val audioId = runCatching { ContentUris.parseId(audioUri) }.getOrNull() ?: return null
 
             var relativePath: String? = null
