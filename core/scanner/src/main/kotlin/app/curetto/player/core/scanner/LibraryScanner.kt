@@ -80,15 +80,22 @@ class LibraryScanner @Inject constructor(
                     lastScanError = null
                 )
                 if (identityManager.ensureIdentityMigrated()) fullScan = true
+                // Fail closed: check the repair marker directly in DataStore (no empty-preferences
+                // fallback) before asking for the whitelist. An IOException here lands in the
+                // catch below and aborts the scan before any MediaStore query or reconcile runs.
+                // It also warms DataStore's cache so observePreferences() below does not hit a
+                // cold disk read that would fall back to empty preferences on a transient error.
+                if (preferencesRepairState.wasRepairedFromCorruption()) {
+                    // A `user_preferences` file repaired from corruption reports the documented
+                    // default instead of the folders the user configured; report this as a
+                    // repair rather than as an unconfigured whitelist.
+                    return@withLock refuseScan(PREFERENCES_REPAIRED_ERROR)
+                }
                 val whitelist = preferencesRepository.observePreferences().first().whitelistPaths
-                if (!LibraryPathMatcher.hasUsableDirectoryPrefix(whitelist) ||
-                    preferencesRepairState.wasRepairedFromCorruption()
-                ) {
+                if (!LibraryPathMatcher.hasUsableDirectoryPrefix(whitelist)) {
                     // The reconciliation below deletes every stored row the MediaStore query did
                     // not return, so it may only run against a whitelist known to be the user's
-                    // own. An empty whitelist yields an empty query, and a `user_preferences`
-                    // file repaired from corruption reports the documented default instead of
-                    // the folders the user actually configured. Refuse the scan instead.
+                    // own. An empty whitelist yields an empty query. Refuse the scan instead.
                     return@withLock refuseScan(UNTRUSTED_WHITELIST_ERROR)
                 }
                 val rows = withContext(Dispatchers.IO) { mediaStoreScanner.queryTracks(whitelist) }
@@ -238,6 +245,25 @@ class LibraryScanner @Inject constructor(
         withScanLockAndWriteTransaction {
             mutateRules()
             reapplyFilterStateInTransaction()
+        }
+
+    /**
+     * Runs a backup restore body and the filter exclusion re-evaluation it requires in a single
+     * write transaction while holding [scanMutex], following the lock order shared by [scan] and
+     * [reapplyFilters] ([scanMutex] first, write connection second).
+     *
+     * [importBody] must not switch dispatchers (the transaction connection is confined to the
+     * coroutine that opened the transaction) and must not open its own committed transaction.
+     * Failures are not collapsed into a boolean: exceptions (including cancellation) propagate
+     * unchanged so Room rolls back every write made here and the caller can report the real cause.
+     */
+    suspend fun <T> runBackupImportWithFilters(importBody: suspend () -> T): T =
+        scanMutex.withLock {
+            database.withWriteTransaction {
+                val result = importBody()
+                reapplyFilterStateInTransaction()
+                result
+            }
         }
 
     /**
@@ -482,6 +508,9 @@ class LibraryScanner @Inject constructor(
         private const val HI_RES_BIT_DEPTH = 24
         private const val UNTRUSTED_WHITELIST_ERROR =
             "Scan skipped: no scanned folder is configured. Re-select folders to resume scanning."
+        private const val PREFERENCES_REPAIRED_ERROR =
+            "Scan skipped: preferences were repaired from corruption. " +
+                "Re-confirm or reset scan folders to resume."
     }
 }
 

@@ -60,15 +60,17 @@ import kotlinx.coroutines.withContext
  * describe the same snapshot, and writes to a temporary file that is copied over the destination
  * only once it is complete, so a failed export never destroys the previous backup.
  *
- * Import is idempotent: the whole document is parsed and validated before anything is written,
- * play events are then inserted in batched transactions using the `eventUuid` unique index with
- * IGNORE, playlists are merged by `playlistUuid` (appending only entries not already present),
- * rules are skipped when an equivalent rule exists and presets only get their enabled flag
- * updated. Sort keys keep whichever row is newer by `updatedAtMs` and an existing override row is
- * never overwritten. Playlist entries are relinked against the current library by fingerprint
- * first, then by semanticKey with a 2 second duration tolerance; entries resolved through the
- * fallback have their fingerprint and semanticKey rewritten to the local track and are counted in
- * `relinkedTracksCount`.
+ * Import is idempotent: play events are decoded in bounded streaming batches and written with
+ * the `eventUuid` unique index using IGNORE inside one write transaction together with all other
+ * tables and the filter exclusion re-evaluation, so any decode, limit or database failure rolls
+ * the whole restore back. Playlists are merged by `playlistUuid` (appending only entries not
+ * already present), rules are skipped when an equivalent rule exists and presets only get their
+ * enabled flag updated. Sort keys keep newer local rows (`protectNewer`) and an existing override
+ * row is never overwritten. User preferences are applied to DataStore after the database commit;
+ * preferences that omit a whitelist keep the local whitelist. Playlist entries are relinked
+ * against the current library by fingerprint first, then by semanticKey with a 2 second duration
+ * tolerance; entries resolved through the fallback have their fingerprint and semanticKey
+ * rewritten to the local track and are counted in `relinkedTracksCount`.
  */
 @Singleton
 class BackupRepositoryImpl @Inject constructor(
@@ -142,39 +144,51 @@ class BackupRepositoryImpl @Inject constructor(
         withContext(Dispatchers.IO) {
             try {
                 val uri = inputUriString.toUri()
-                // The whole document is decoded and validated before any write, so a rejected file
-                // leaves the database untouched; only then are the events applied in batches.
-                val backup = context.contentResolver.openInputStream(uri)?.use { stream ->
-                    readBackupDocument(
-                        stream = stream,
-                        json = json,
-                        validateMeta = ::validateMeta
-                    )
-                } ?: throw IOException("Unable to open input stream: $inputUriString")
-                val accumulator = PlayEventImportAccumulator(
-                    batchSize = PLAY_EVENT_BATCH_SIZE,
-                    entityFor = { dto -> dto.toRecord().toEntity() },
-                    insertBatch = { events ->
-                        database.withWriteTransaction { playEventDao.insertAll(events) }
-                    }
-                )
-                for (event in backup.playEvents) accumulator.add(event)
-                val (insertedEvents, skippedEvents) = accumulator.finish()
-                // The library index is built outside the transaction so a long import never holds
-                // a write transaction while it materialises every track projection.
+                // Built outside the transaction so a long import never holds the write lock while
+                // materialising every track projection; play-event inserts do not affect it.
                 val index = TrackIndex(trackDao.getAllTrackProjections())
-                val importResult = database.withWriteTransaction {
-                    applyImportInTransaction(
-                        backup = backup,
-                        insertedEvents = insertedEvents,
-                        skippedEvents = skippedEvents,
-                        index = index
-                    )
+                // Open the stream once: SAF providers are not required to support reopening it.
+                val inputStream = context.contentResolver.openInputStream(uri)
+                    ?: throw IOException("Unable to open input stream: $inputUriString")
+                // Play-event batches, all other tables and the filter exclusion re-evaluation run
+                // in one write transaction owned by runBackupImportWithFilters. Direct DAO calls
+                // here must not open nested self-committing transactions or switch dispatchers.
+                val (userPreferences, importResult) = inputStream.use { stream ->
+                    scanner.runBackupImportWithFilters {
+                        val accumulator = PlayEventImportAccumulator(
+                            batchSize = PLAY_EVENT_BATCH_SIZE,
+                            entityFor = { dto -> dto.toRecord().toEntity() },
+                            insertBatch = { events -> playEventDao.insertAll(events) }
+                        )
+                        val header = readBackupDocumentStreaming(
+                            stream = stream,
+                            json = json,
+                            validateMeta = ::validateMeta,
+                            onPlayEvents = { batch ->
+                                for (event in batch) accumulator.add(event)
+                            }
+                        )
+                        val (insertedEvents, skippedEvents) = accumulator.finish()
+                        val result = applyImportInTransaction(
+                            backup = header,
+                            insertedEvents = insertedEvents,
+                            skippedEvents = skippedEvents,
+                            index = index
+                        )
+                        header.userPreferences to result
+                    }
                 }
-                // Only after the transaction has committed do we touch preferences or filters.
-                backup.userPreferences?.let { applyPreferences(it) }
-                if (!scanner.reapplyFilters()) {
-                    throw IOException("Failed to re-apply filter rules after the restore")
+                // Database rows and filter exclusion flags committed atomically above. Preferences
+                // live in DataStore outside Room: a preference failure after commit must not be
+                // reported as a failed restore of data that has already been committed.
+                if (userPreferences != null) {
+                    try {
+                        applyPreferences(userPreferences)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Ignore post-commit preference failures and keep the committed restore.
+                    }
                 }
                 Result.success(importResult)
             } catch (e: CancellationException) {
@@ -255,7 +269,7 @@ class BackupRepositoryImpl @Inject constructor(
      * this method must not open a nested one.
      */
     private suspend fun applyImportInTransaction(
-        backup: BackupFileDto,
+        backup: BackupImportHeader,
         insertedEvents: Int,
         skippedEvents: Int,
         index: TrackIndex
@@ -316,7 +330,7 @@ class BackupRepositoryImpl @Inject constructor(
                     updatedAtMs = sortKey.updatedAtMs
                 )
             }
-        trackSortKeyDao.upsertAndSyncTracks(entries)
+        trackSortKeyDao.upsertAndSyncTracks(entries, protectNewer = true)
     }
 
     private suspend fun mergePlaylist(playlistDto: BackupPlaylistDto, index: TrackIndex): Int {
