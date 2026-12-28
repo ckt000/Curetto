@@ -4,10 +4,7 @@ import app.curetto.player.core.model.PlayOrderMode
 import app.curetto.player.core.model.RepeatMode
 import app.curetto.player.core.model.SafTreeUriStore
 
-data class DeviceIdentityState(
-    val deviceInstanceId: String?,
-    val repairedFromCorruption: Boolean
-)
+data class DeviceIdentityState(val deviceInstanceId: String?, val repairedFromCorruption: Boolean)
 
 data class SavedPlaybackQueue(
     val fileIds: List<Long>,

@@ -1278,10 +1278,7 @@ class PlayerGatewayImpl @Inject constructor(
     private sealed interface PersistCommand {
         val seq: Long?
 
-        data class SaveQueue(
-            override val seq: Long,
-            val queue: SavedPlaybackQueue
-        ) : PersistCommand
+        data class SaveQueue(override val seq: Long, val queue: SavedPlaybackQueue) : PersistCommand
 
         data class UpdateState(
             override val seq: Long,
@@ -1291,10 +1288,8 @@ class PlayerGatewayImpl @Inject constructor(
             val repeatMode: RepeatMode
         ) : PersistCommand
 
-        data class ClearQueue(
-            override val seq: Long?,
-            val onlyIfNoLocalInteraction: Boolean
-        ) : PersistCommand
+        data class ClearQueue(override val seq: Long?, val onlyIfNoLocalInteraction: Boolean) :
+            PersistCommand
     }
 
     private companion object {

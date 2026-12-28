@@ -7,11 +7,7 @@ import java.util.Locale
  * Canonical SQL-orderable sort components derived from one shared set of rules so SQLite
  * `ORDER BY`, fast-index sections, and in-memory Kotlin comparators never diverge.
  */
-data class CanonicalSortKey(
-    val category: Int,
-    val orderKey: String,
-    val sectionKey: String
-)
+data class CanonicalSortKey(val category: Int, val orderKey: String, val sectionKey: String)
 
 /**
  * Pure-Kotlin Japanese sort-key helpers shared by the scanner, database, and UI layers.

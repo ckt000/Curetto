@@ -1311,8 +1311,11 @@ class StatsCalculatorTest {
             currentTracks = tracks,
             generatedAtMs = 0L
         )
-        assertEquals(3L, report.topTracks.first { it.trackFingerprint == "fp-dup" }
-            .resolvedTrack?.fileId)
+        assertEquals(
+            3L,
+            report.topTracks.first { it.trackFingerprint == "fp-dup" }
+                .resolvedTrack?.fileId
+        )
         assertEquals("content://art/visible", report.topArtists.single().artworkUri)
     }
 

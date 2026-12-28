@@ -32,8 +32,7 @@ internal fun albumArtCacheKey(data: AudioArtwork): String? {
     return "curetto_uri:${escapeKeyPart(contentUri)}|${escapeKeyPart(fallbackUri)}"
 }
 
-private fun escapeKeyPart(value: String): String =
-    value.replace("\\", "\\\\").replace("|", "\\|")
+private fun escapeKeyPart(value: String): String = value.replace("\\", "\\\\").replace("|", "\\|")
 
 /**
  * Explicit Coil memory-cache key for 112x112 seed-color sampling. Lives in its own namespace and

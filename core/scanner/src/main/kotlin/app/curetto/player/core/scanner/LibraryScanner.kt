@@ -112,171 +112,171 @@ class LibraryScanner @Inject constructor(
                     val rows = withContext(Dispatchers.IO) {
                         mediaStoreScanner.queryTracks(whitelist)
                     }
-                mutableProgress.value = ScanProgress(
-                    isScanning = true,
-                    scannedCount = 0,
-                    totalFound = rows.size,
-                    lastScanError = null
-                )
-                val rules = filterRuleDao.getRules().map { it.toDomain() }
-                val compiledRules = FilterEngine.compile(rules)
-                val overrides = trackOverrideDao.getOverrides()
-                    .associate { it.trackFingerprint to it.isForceIncluded }
-                val existingRows = trackDao.getScanRows().associateBy { it.fileId }
-                val storedSortKeys = StoredSortKeyIndex(trackSortKeyDao.getAll())
-                val lrcFiles = withContext(Dispatchers.IO) {
-                    mediaStoreScanner.queryLrcFiles(whitelist)
-                }
-                val currentIds = HashSet<Long>()
-                val pendingUpserts = ArrayList<TrackEntity>()
-                val pendingUnchangedUpdates = ArrayList<PendingUnchangedUpdate>()
-                var scannedCount = 0
-                for (row in rows) {
-                    currentIds.add(row.fileId)
-                    val existing = existingRows[row.fileId]
-                    val lrcUri = if (lrcFiles != null) {
-                        lrcFiles[mediaStoreScanner.lrcKey(row.relativePath, row.displayName)]
-                    } else {
-                        existing?.externalLrcUri
+                    mutableProgress.value = ScanProgress(
+                        isScanning = true,
+                        scannedCount = 0,
+                        totalFound = rows.size,
+                        lastScanError = null
+                    )
+                    val rules = filterRuleDao.getRules().map { it.toDomain() }
+                    val compiledRules = FilterEngine.compile(rules)
+                    val overrides = trackOverrideDao.getOverrides()
+                        .associate { it.trackFingerprint to it.isForceIncluded }
+                    val existingRows = trackDao.getScanRows().associateBy { it.fileId }
+                    val storedSortKeys = StoredSortKeyIndex(trackSortKeyDao.getAll())
+                    val lrcFiles = withContext(Dispatchers.IO) {
+                        mediaStoreScanner.queryLrcFiles(whitelist)
                     }
-                    val unchanged = !fullScan && existing != null &&
-                        existing.dateModifiedSec == row.dateModifiedSec &&
-                        existing.sizeBytes == row.sizeBytes &&
-                        existing.relativePath == row.relativePath &&
-                        existing.fileName == row.displayName &&
-                        !FingerprintGenerator.isFallback(existing.trackFingerprint)
-                    if (existing != null && unchanged) {
-                        val stored = storedSortKeys.find(
-                            existing.trackFingerprint,
-                            existing.semanticKey
-                        )
-                        val storedTitleKey =
-                            JapaneseSortText.normalizeReadingKey(stored?.titleSortKey)
-                        val storedArtistKey =
-                            JapaneseSortText.normalizeReadingKey(stored?.artistSortKey)
-                        val semanticKey = existing.semanticKey
-                        val hadTitleBySemantic = semanticKey.isNotBlank() &&
-                            semanticKey in previousStoredTitleSemanticKeys
-                        val hadArtistBySemantic = semanticKey.isNotBlank() &&
-                            semanticKey in previousStoredArtistSemanticKeys
-                        val hadStoredTitle =
-                            existing.trackFingerprint in previousStoredTitleKeys ||
-                                hadTitleBySemantic
-                        val hadStoredArtist =
-                            existing.trackFingerprint in previousStoredArtistKeys ||
-                                hadArtistBySemantic
-                        val lostStoredTitle = storedTitleKey == null && hadStoredTitle
-                        val lostStoredArtist = storedArtistKey == null && hadStoredArtist
-                        val newSortKey: String?
-                        val newArtistSortKey: String?
-                        if (lostStoredTitle || lostStoredArtist) {
+                    val currentIds = HashSet<Long>()
+                    val pendingUpserts = ArrayList<TrackEntity>()
+                    val pendingUnchangedUpdates = ArrayList<PendingUnchangedUpdate>()
+                    var scannedCount = 0
+                    for (row in rows) {
+                        currentIds.add(row.fileId)
+                        val existing = existingRows[row.fileId]
+                        val lrcUri = if (lrcFiles != null) {
+                            lrcFiles[mediaStoreScanner.lrcKey(row.relativePath, row.displayName)]
+                        } else {
+                            existing?.externalLrcUri
+                        }
+                        val unchanged = !fullScan && existing != null &&
+                            existing.dateModifiedSec == row.dateModifiedSec &&
+                            existing.sizeBytes == row.sizeBytes &&
+                            existing.relativePath == row.relativePath &&
+                            existing.fileName == row.displayName &&
+                            !FingerprintGenerator.isFallback(existing.trackFingerprint)
+                        if (existing != null && unchanged) {
+                            val stored = storedSortKeys.find(
+                                existing.trackFingerprint,
+                                existing.semanticKey
+                            )
+                            val storedTitleKey =
+                                JapaneseSortText.normalizeReadingKey(stored?.titleSortKey)
+                            val storedArtistKey =
+                                JapaneseSortText.normalizeReadingKey(stored?.artistSortKey)
+                            val semanticKey = existing.semanticKey
+                            val hadTitleBySemantic = semanticKey.isNotBlank() &&
+                                semanticKey in previousStoredTitleSemanticKeys
+                            val hadArtistBySemantic = semanticKey.isNotBlank() &&
+                                semanticKey in previousStoredArtistSemanticKeys
+                            val hadStoredTitle =
+                                existing.trackFingerprint in previousStoredTitleKeys ||
+                                    hadTitleBySemantic
+                            val hadStoredArtist =
+                                existing.trackFingerprint in previousStoredArtistKeys ||
+                                    hadArtistBySemantic
+                            val lostStoredTitle = storedTitleKey == null && hadStoredTitle
+                            val lostStoredArtist = storedArtistKey == null && hadStoredArtist
+                            val newSortKey: String?
+                            val newArtistSortKey: String?
+                            if (lostStoredTitle || lostStoredArtist) {
+                                val baseEntity = buildEntity(row, lrcUri, storedSortKeys)
+                                pendingUpserts.add(
+                                    applyFilterState(baseEntity, compiledRules, overrides)
+                                )
+                                scannedCount++
+                                if (scannedCount % PROGRESS_STEP == 0) {
+                                    mutableProgress.value = mutableProgress.value.copy(
+                                        scannedCount = scannedCount
+                                    )
+                                }
+                                continue
+                            } else {
+                                newSortKey = storedTitleKey
+                                    ?: JapaneseSortText.normalizeReadingKey(existing.sortKey)
+                                    ?: JapaneseSortText.localSortKey(existing.title)
+                                newArtistSortKey = storedArtistKey
+                                    ?: JapaneseSortText.normalizeReadingKey(existing.artistSortKey)
+                                    ?: existing.artists.firstOrNull()?.let {
+                                        JapaneseSortText.localSortKey(it)
+                                    }
+                            }
+                            val newNeedsSortKey = newSortKey == null
+                            val titleCanonical = JapaneseSortText.canonicalTitleSortKey(
+                                sortKey = newSortKey,
+                                title = existing.title
+                            )
+                            val artistCanonical = JapaneseSortText.canonicalArtistSortKey(
+                                artistSortKey = newArtistSortKey,
+                                firstArtist = existing.artists.firstOrNull()
+                            )
+                            val matched = compiledRules.firstMatch(existing.toFilterTrack())
+                            val isExcluded = matched != null
+                            val excludedByRuleId = matched?.id
+                            val isForceIncluded = overrides[existing.trackFingerprint] ?: false
+                            if (newSortKey != existing.sortKey ||
+                                newArtistSortKey != existing.artistSortKey ||
+                                newNeedsSortKey != existing.needsSortKey ||
+                                titleCanonical.category != existing.titleSortCategory ||
+                                titleCanonical.orderKey != existing.titleOrderKey ||
+                                titleCanonical.sectionKey != existing.titleSectionKey ||
+                                artistCanonical.category != existing.artistSortCategory ||
+                                artistCanonical.orderKey != existing.artistOrderKey ||
+                                artistCanonical.sectionKey != existing.artistSectionKey ||
+                                lrcUri != existing.externalLrcUri ||
+                                isExcluded != existing.isExcluded ||
+                                excludedByRuleId != existing.excludedByRuleId ||
+                                isForceIncluded != existing.isForceIncluded
+                            ) {
+                                pendingUnchangedUpdates.add(
+                                    PendingUnchangedUpdate(
+                                        fileId = existing.fileId,
+                                        externalLrcUri = lrcUri,
+                                        sortKey = newSortKey,
+                                        artistSortKey = newArtistSortKey,
+                                        needsSortKey = newNeedsSortKey,
+                                        titleSortCategory = titleCanonical.category,
+                                        titleOrderKey = titleCanonical.orderKey,
+                                        titleSectionKey = titleCanonical.sectionKey,
+                                        artistSortCategory = artistCanonical.category,
+                                        artistOrderKey = artistCanonical.orderKey,
+                                        artistSectionKey = artistCanonical.sectionKey,
+                                        isExcluded = isExcluded,
+                                        excludedByRuleId = excludedByRuleId,
+                                        isForceIncluded = isForceIncluded
+                                    )
+                                )
+                            }
+                        } else {
                             val baseEntity = buildEntity(row, lrcUri, storedSortKeys)
                             pendingUpserts.add(
                                 applyFilterState(baseEntity, compiledRules, overrides)
                             )
-                            scannedCount++
-                            if (scannedCount % PROGRESS_STEP == 0) {
-                                mutableProgress.value = mutableProgress.value.copy(
-                                    scannedCount = scannedCount
-                                )
-                            }
-                            continue
-                        } else {
-                            newSortKey = storedTitleKey
-                                ?: JapaneseSortText.normalizeReadingKey(existing.sortKey)
-                                ?: JapaneseSortText.localSortKey(existing.title)
-                            newArtistSortKey = storedArtistKey
-                                ?: JapaneseSortText.normalizeReadingKey(existing.artistSortKey)
-                                ?: existing.artists.firstOrNull()?.let {
-                                    JapaneseSortText.localSortKey(it)
-                                }
                         }
-                        val newNeedsSortKey = newSortKey == null
-                        val titleCanonical = JapaneseSortText.canonicalTitleSortKey(
-                            sortKey = newSortKey,
-                            title = existing.title
-                        )
-                        val artistCanonical = JapaneseSortText.canonicalArtistSortKey(
-                            artistSortKey = newArtistSortKey,
-                            firstArtist = existing.artists.firstOrNull()
-                        )
-                        val matched = compiledRules.firstMatch(existing.toFilterTrack())
-                        val isExcluded = matched != null
-                        val excludedByRuleId = matched?.id
-                        val isForceIncluded = overrides[existing.trackFingerprint] ?: false
-                        if (newSortKey != existing.sortKey ||
-                            newArtistSortKey != existing.artistSortKey ||
-                            newNeedsSortKey != existing.needsSortKey ||
-                            titleCanonical.category != existing.titleSortCategory ||
-                            titleCanonical.orderKey != existing.titleOrderKey ||
-                            titleCanonical.sectionKey != existing.titleSectionKey ||
-                            artistCanonical.category != existing.artistSortCategory ||
-                            artistCanonical.orderKey != existing.artistOrderKey ||
-                            artistCanonical.sectionKey != existing.artistSectionKey ||
-                            lrcUri != existing.externalLrcUri ||
-                            isExcluded != existing.isExcluded ||
-                            excludedByRuleId != existing.excludedByRuleId ||
-                            isForceIncluded != existing.isForceIncluded
-                        ) {
-                            pendingUnchangedUpdates.add(
-                                PendingUnchangedUpdate(
-                                    fileId = existing.fileId,
-                                    externalLrcUri = lrcUri,
-                                    sortKey = newSortKey,
-                                    artistSortKey = newArtistSortKey,
-                                    needsSortKey = newNeedsSortKey,
-                                    titleSortCategory = titleCanonical.category,
-                                    titleOrderKey = titleCanonical.orderKey,
-                                    titleSectionKey = titleCanonical.sectionKey,
-                                    artistSortCategory = artistCanonical.category,
-                                    artistOrderKey = artistCanonical.orderKey,
-                                    artistSectionKey = artistCanonical.sectionKey,
-                                    isExcluded = isExcluded,
-                                    excludedByRuleId = excludedByRuleId,
-                                    isForceIncluded = isForceIncluded
-                                )
+                        scannedCount++
+                        if (scannedCount % PROGRESS_STEP == 0) {
+                            mutableProgress.value = mutableProgress.value.copy(
+                                scannedCount = scannedCount
                             )
                         }
-                    } else {
-                        val baseEntity = buildEntity(row, lrcUri, storedSortKeys)
-                        pendingUpserts.add(
-                            applyFilterState(baseEntity, compiledRules, overrides)
-                        )
                     }
-                    scannedCount++
-                    if (scannedCount % PROGRESS_STEP == 0) {
-                        mutableProgress.value = mutableProgress.value.copy(
-                            scannedCount = scannedCount
-                        )
+                    val deletedIds = existingRows.keys.filter { it !in currentIds }
+                    database.withWriteTransaction {
+                        for (update in pendingUnchangedUpdates) {
+                            trackDao.updateUnchangedTrackState(
+                                fileId = update.fileId,
+                                externalLrcUri = update.externalLrcUri,
+                                sortKey = update.sortKey,
+                                artistSortKey = update.artistSortKey,
+                                needsSortKey = update.needsSortKey,
+                                titleSortCategory = update.titleSortCategory,
+                                titleOrderKey = update.titleOrderKey,
+                                titleSectionKey = update.titleSectionKey,
+                                artistSortCategory = update.artistSortCategory,
+                                artistOrderKey = update.artistOrderKey,
+                                artistSectionKey = update.artistSectionKey,
+                                isExcluded = update.isExcluded,
+                                excludedByRuleId = update.excludedByRuleId,
+                                isForceIncluded = update.isForceIncluded
+                            )
+                        }
+                        if (deletedIds.isNotEmpty()) trackDao.deleteByIds(deletedIds)
+                        upsertInBatches(pendingUpserts)
                     }
-                }
-                val deletedIds = existingRows.keys.filter { it !in currentIds }
-                database.withWriteTransaction {
-                    for (update in pendingUnchangedUpdates) {
-                        trackDao.updateUnchangedTrackState(
-                            fileId = update.fileId,
-                            externalLrcUri = update.externalLrcUri,
-                            sortKey = update.sortKey,
-                            artistSortKey = update.artistSortKey,
-                            needsSortKey = update.needsSortKey,
-                            titleSortCategory = update.titleSortCategory,
-                            titleOrderKey = update.titleOrderKey,
-                            titleSectionKey = update.titleSectionKey,
-                            artistSortCategory = update.artistSortCategory,
-                            artistOrderKey = update.artistOrderKey,
-                            artistSectionKey = update.artistSectionKey,
-                            isExcluded = update.isExcluded,
-                            excludedByRuleId = update.excludedByRuleId,
-                            isForceIncluded = update.isForceIncluded
-                        )
-                    }
-                    if (deletedIds.isNotEmpty()) trackDao.deleteByIds(deletedIds)
-                    upsertInBatches(pendingUpserts)
-                }
-                previousStoredTitleKeys = storedSortKeys.titleFingerprints
-                previousStoredTitleSemanticKeys = storedSortKeys.titleSemanticKeys
-                previousStoredArtistKeys = storedSortKeys.artistFingerprints
-                previousStoredArtistSemanticKeys = storedSortKeys.artistSemanticKeys
+                    previousStoredTitleKeys = storedSortKeys.titleFingerprints
+                    previousStoredTitleSemanticKeys = storedSortKeys.titleSemanticKeys
+                    previousStoredArtistKeys = storedSortKeys.artistFingerprints
+                    previousStoredArtistSemanticKeys = storedSortKeys.artistSemanticKeys
                     localDeviceStateStore.setLastScanMs(System.currentTimeMillis())
                     mutableProgress.value = ScanProgress(
                         isScanning = false,

@@ -208,11 +208,7 @@ object TagExtractor {
             startsWith(buffer, index + 36, "VBRI")
     }
 
-    private fun mergeId3AndFlac(
-        id3: AudioTags,
-        flac: AudioTags,
-        fileLength: Long
-    ): AudioTags {
+    private fun mergeId3AndFlac(id3: AudioTags, flac: AudioTags, fileLength: Long): AudioTags {
         val audioStart = id3.audioStartOffset + flac.audioStartOffset
         val audioEnd = if (fileLength > 0L) {
             fileLength

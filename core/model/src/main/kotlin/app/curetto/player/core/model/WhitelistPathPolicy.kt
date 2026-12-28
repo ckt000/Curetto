@@ -69,11 +69,7 @@ object WhitelistPathPolicy {
     }
 
     /** Appends [addedPath] to [current] after normalization, skipping duplicates and overflow. */
-    fun append(
-        current: List<String>,
-        addedPath: String,
-        maxCount: Int = MAX_PATHS
-    ): List<String> {
+    fun append(current: List<String>, addedPath: String, maxCount: Int = MAX_PATHS): List<String> {
         val normalized = normalize(addedPath) ?: return current
         if (current.any { existing -> normalize(existing) == normalized }) return current
         if (current.size >= maxCount) return current

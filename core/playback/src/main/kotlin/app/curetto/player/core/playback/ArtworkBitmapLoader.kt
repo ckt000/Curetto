@@ -72,10 +72,7 @@ internal class ArtworkBitmapLoader(context: Context) : BitmapLoader {
         }
     }
 
-    private fun submitRequest(
-        cacheKey: String?,
-        loader: () -> Bitmap
-    ): ListenableFuture<Bitmap> {
+    private fun submitRequest(cacheKey: String?, loader: () -> Bitmap): ListenableFuture<Bitmap> {
         if (cacheKey != null) {
             val cached = synchronized(bitmapCache) { bitmapCache.get(cacheKey) }
             if (cached != null && !cached.isRecycled) {
