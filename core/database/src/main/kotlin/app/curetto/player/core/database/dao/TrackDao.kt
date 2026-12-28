@@ -5,6 +5,7 @@ import androidx.room3.ColumnTypeConverters
 import androidx.room3.Dao
 import androidx.room3.DaoReturnTypeConverters
 import androidx.room3.Query
+import androidx.room3.Transaction
 import androidx.room3.Upsert
 import androidx.room3.paging.PagingSourceDaoReturnTypeConverter
 import app.curetto.player.core.database.StringListConverter
@@ -12,6 +13,9 @@ import app.curetto.player.core.database.entity.TrackEntity
 import app.curetto.player.core.database.model.TrackScanState
 import app.curetto.player.core.database.model.TrackSummaryProjection
 import kotlinx.coroutines.flow.Flow
+
+/** Keeps each bulk `IN (:fileIds)` delete well inside SQLite's bound-variable limit. */
+private const val DELETE_CHUNK_SIZE = 500
 
 private const val TRACK_SUMMARY_COLUMNS =
     "fileId, trackFingerprint, semanticKey, contentUri, relativePath, fileName, " +
@@ -278,8 +282,20 @@ interface TrackDao {
     @Upsert
     suspend fun upsertAll(entities: List<TrackEntity>)
 
+    /**
+     * Deletes the given tracks in chunks inside one transaction so large lists never overflow
+     * SQLite's bound-variable limit.
+     */
+    @Transaction
+    suspend fun deleteByIds(fileIds: List<Long>) {
+        if (fileIds.isEmpty()) return
+        for (chunk in fileIds.chunked(DELETE_CHUNK_SIZE)) {
+            deleteByIdsChunk(chunk)
+        }
+    }
+
     @Query("DELETE FROM tracks WHERE fileId IN (:fileIds)")
-    suspend fun deleteByIds(fileIds: List<Long>)
+    suspend fun deleteByIdsChunk(fileIds: List<Long>)
 
     @Query("DELETE FROM tracks")
     suspend fun deleteAll()
