@@ -260,7 +260,6 @@ private fun CurettoShell(
     onOpenNowPlaying: () -> Unit,
     onCloseNowPlaying: () -> Unit
 ) {
-    val playbackState by rootViewModel.playbackState.collectAsStateWithLifecycle()
     val currentTrack by rootViewModel.currentTrack.collectAsStateWithLifecycle()
     val isPlaying by rootViewModel.isPlaying.collectAsStateWithLifecycle()
     val openNowPlayingSignal by openNowPlayingEvents.collectAsStateWithLifecycle()
@@ -580,17 +579,15 @@ private fun CurettoShell(
                         .onSizeChanged { size ->
                             // The pill is not composed while Now Playing covers it; keep
                             // the measured height so the content below does not reflow.
-                            if (!isNowPlayingOpen || size.height > 0) {
+                            if (!isNowPlayingOpen) {
                                 miniPlayerHeightPx = size.height
                             }
                         }
                 ) {
                     if (!isNowPlayingOpen) {
-                        MiniPlayer(
-                            state = playbackState,
+                        ShellMiniPlayer(
+                            rootViewModel = rootViewModel,
                             onExpand = onOpenNowPlaying,
-                            onTogglePlayPause = rootViewModel::togglePlayPause,
-                            onSkipNext = rootViewModel::skipNext,
                             compactHeight = isCompactHeight,
                             modifier = Modifier.testTag("mini_player")
                         )
@@ -599,6 +596,24 @@ private fun CurettoShell(
             }
         }
     }
+}
+
+@Composable
+private fun ShellMiniPlayer(
+    rootViewModel: RootViewModel,
+    onExpand: () -> Unit,
+    compactHeight: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val playbackState by rootViewModel.playbackState.collectAsStateWithLifecycle()
+    MiniPlayer(
+        state = playbackState,
+        onExpand = onExpand,
+        onTogglePlayPause = rootViewModel::togglePlayPause,
+        onSkipNext = rootViewModel::skipNext,
+        compactHeight = compactHeight,
+        modifier = modifier
+    )
 }
 
 /**
