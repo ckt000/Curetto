@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -52,7 +53,6 @@ import app.curetto.player.core.designsystem.text.resolve
 import app.curetto.player.core.designsystem.theme.LocalMiniPlayerPadding
 import app.curetto.player.core.model.ExclusionAuditItem
 import app.curetto.player.core.model.TrackSummary
-import kotlinx.coroutines.flow.snapshotFlow
 
 /** Audit list of tracks hidden by filter rules, with a one-tap per-track exemption. */
 @Composable
