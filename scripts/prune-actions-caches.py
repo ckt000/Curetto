@@ -37,6 +37,13 @@ class ApiError(RuntimeError):
         self.status = status
 
 
+def is_valid_repository(repo: str) -> bool:
+    if not REPOSITORY.fullmatch(repo):
+        return False
+    owner, name = repo.split("/", 1)
+    return owner not in (".", "..") and name not in (".", "..")
+
+
 def cache_family(key: str) -> str | None:
     """Group the immutable cache keys produced by the Gradle setup action."""
     match = GRADLE_FAMILY.match(key)
@@ -71,10 +78,16 @@ def created_timestamp(cache: dict[str, Any]) -> float:
 
 
 def order_key(cache: dict[str, Any]) -> tuple[float, int]:
-    try:
-        cache_id = int(cache.get("id") or 0)
-    except (TypeError, ValueError):
+    raw_id = cache.get("id")
+    if isinstance(raw_id, bool):
         cache_id = 0
+    elif isinstance(raw_id, int):
+        cache_id = raw_id
+    else:
+        try:
+            cache_id = int(raw_id or 0)
+        except (TypeError, ValueError):
+            cache_id = 0
     return created_timestamp(cache), cache_id
 
 
@@ -126,7 +139,10 @@ class GitHub:
             batch = data.get("actions_caches")
             if not isinstance(batch, list):
                 raise ApiError("cache list response has no actions_caches array")
-            caches.extend(batch)
+            for entry in batch:
+                if not isinstance(entry, dict):
+                    raise ApiError("cache list response contains non-object entry")
+                caches.append(entry)
             if len(batch) < 100:
                 return caches
             page += 1
@@ -168,7 +184,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    if not REPOSITORY.match(args.repo):
+    if not is_valid_repository(args.repo):
         print("error: --repo must have the form owner/repository", file=sys.stderr)
         return 1
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
@@ -201,7 +217,7 @@ def main(argv: list[str] | None = None) -> int:
             print("keep %s: %s" % (family, describe(newest)))
             for cache in entries[1:]:
                 cache_id = cache.get("id")
-                if not isinstance(cache_id, int):
+                if not isinstance(cache_id, int) or isinstance(cache_id, bool):
                     raise ApiError("cache entry has no numeric id: %r" % cache)
                 print("delete %s: %s" % (family, describe(cache)))
                 if not args.dry_run:

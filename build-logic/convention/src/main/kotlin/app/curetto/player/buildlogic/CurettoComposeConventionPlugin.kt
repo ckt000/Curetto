@@ -11,14 +11,14 @@ class CurettoComposeConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) {
         with(target) {
             plugins.apply("org.jetbrains.kotlin.plugin.compose")
-            if (plugins.hasPlugin("com.android.application")) {
+            plugins.withId("com.android.application") {
                 extensions.configure<ApplicationExtension> {
                     buildFeatures {
                         compose = true
                     }
                 }
             }
-            if (plugins.hasPlugin("com.android.library")) {
+            plugins.withId("com.android.library") {
                 extensions.configure<LibraryExtension> {
                     buildFeatures {
                         compose = true

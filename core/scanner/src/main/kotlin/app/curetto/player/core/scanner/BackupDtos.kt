@@ -267,8 +267,9 @@ internal suspend fun writeBackupJson(
  *
  * `meta` is validated with [validateMeta] and its size budget as soon as it is decoded, so a file
  * with an invalid `meta` near the start is rejected before any play event is delivered. A document
- * without `meta` (or with `"meta": null` coerced to its default) still uses [BackupMetaDto] and runs
- * [validateMeta] on that default before this function returns, matching the legacy v1 contract.
+ * without `meta` (or with `"meta": null` coerced to its default) still uses [BackupMetaDto] and
+ * runs [validateMeta] on that default before this function returns, matching the legacy v1
+ * contract.
  * Malformed syntax, mismatched brackets and trailing data after the root object are rejected by
  * the kotlinx.serialization stream decoder (`decodeFromStream` verifies EOF on return).
  *

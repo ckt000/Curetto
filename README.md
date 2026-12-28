@@ -12,13 +12,15 @@ zero network permission.
 ```bash
 ./gradlew spotlessCheck
 ./gradlew testDebugUnitTest
+./gradlew :core:model:test
 ./gradlew :core:addon-api:test
 ./gradlew lintDebug
 ./gradlew assembleRelease
 ```
 
-`testDebugUnitTest` does not cover `:core:addon-api` because it is a pure-JVM module, so
-the contract tests are run explicitly with `:core:addon-api:test`.
+`testDebugUnitTest` does not cover `:core:model` or `:core:addon-api` because they are
+pure-JVM modules, so those tests are run explicitly with `:core:model:test` and
+`:core:addon-api:test`.
 
 The project targets and requires Android 17 (API 37). Kotlin is built through AGP's
 built-in Kotlin support, and annotations are processed exclusively with KSP. Dependency
@@ -43,10 +45,13 @@ same variables, so a configured release keystore signs both APKs with one certif
 signature-protected sort-key provider and add-on control provider stay accessible.
 `APK_SIGN_KEYSTORE_BASE64` is consumed by CI only: the workflow base64-decodes it to
 `$RUNNER_TEMP/curetto-release.jks` and exports the `*_KEYSTORE_PATH` and `CURETTO_*` variables
-above. Without a configured release keystore, both `:app` and `:bridge-app` fall back to
-AGP's default `debug` signing config (`~/.android/debug.keystore`, created automatically by
-AGP on demand), so fallback builds share the same certificate and the signature-protected
-providers stay accessible. Release publishing builds must still configure a release keystore.
+above. Without any release signing environment variables set, both `:app` and `:bridge-app`
+fall back to AGP's default `debug` signing config (`~/.android/debug.keystore`, created
+automatically by AGP on demand), so fallback builds share the same certificate and the
+signature-protected providers stay accessible. Setting only a subset of the signing
+variables (or pointing at a missing keystore file) fails the Gradle configuration with an
+error, and CI on `main` requires `APK_SIGN_KEYSTORE_BASE64` so debug-signed APKs are never
+published to `curetto-latest`.
 
 ## Modules
 

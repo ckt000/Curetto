@@ -1,5 +1,6 @@
 package app.curetto.player.buildlogic
 
+import java.time.DateTimeException
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -37,7 +38,11 @@ class CurettoBuildMetadata internal constructor(private val providers: ProviderF
     private fun formatEpochSeconds(raw: String?): String? {
         val value = raw?.trim()?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) } ?: return null
         val epochSeconds = value.toLongOrNull() ?: return null
-        return buildTimeFormatter.format(Instant.ofEpochSecond(epochSeconds))
+        return try {
+            buildTimeFormatter.format(Instant.ofEpochSecond(epochSeconds))
+        } catch (_: DateTimeException) {
+            null
+        }
     }
 
     private fun resolveCommitTime(raw: String?): String? {

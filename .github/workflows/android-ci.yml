@@ -17,15 +17,6 @@ jobs:
     concurrency:
       group: android-ci-build-${{ github.ref }}
       cancel-in-progress: true
-    env:
-      APK_SIGN_KEYSTORE_BASE64: ${{ secrets.APK_SIGN_KEYSTORE_BASE64 }}
-      APK_SIGN_KEYSTORE_PASSWORD: ${{ secrets.APK_SIGN_KEYSTORE_PASSWORD }}
-      APK_SIGN_KEY_ALIAS: ${{ secrets.APK_SIGN_KEY_ALIAS }}
-      APK_SIGN_KEY_PASSWORD: ${{ secrets.APK_SIGN_KEY_PASSWORD }}
-      # Gradle reads these names; they stay masked secrets and are never written to GITHUB_ENV.
-      CURETTO_KEYSTORE_PASSWORD: ${{ secrets.APK_SIGN_KEYSTORE_PASSWORD }}
-      CURETTO_KEYSTORE_ALIAS: ${{ secrets.APK_SIGN_KEY_ALIAS }}
-      CURETTO_KEYSTORE_KEY_PASSWORD: ${{ secrets.APK_SIGN_KEY_PASSWORD }}
 
     steps:
       - name: Checkout
@@ -53,26 +44,6 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
 
-      - name: Prepare release signing keystore
-        run: |
-          set -euo pipefail
-          if [ -z "${APK_SIGN_KEYSTORE_BASE64:-}" ]; then
-            echo "::warning title=Release signing::APK_SIGN_KEYSTORE_BASE64 is not configured; release APKs will use the default debug keystore."
-            exit 0
-          fi
-          for name in APK_SIGN_KEYSTORE_PASSWORD APK_SIGN_KEY_ALIAS APK_SIGN_KEY_PASSWORD; do
-            if [ -z "${!name:-}" ]; then
-              echo "::error::Missing release signing configuration: $name"
-              exit 1
-            fi
-          done
-          KEYSTORE_PATH="$RUNNER_TEMP/curetto-release.jks"
-          printf '%s' "$APK_SIGN_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
-          chmod 600 "$KEYSTORE_PATH"
-          echo "APK_SIGN_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
-          echo "CURETTO_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
-          echo "::notice title=Release signing::Release signing keystore prepared."
-
       - name: Install Android platform
         run: |
           yes | sdkmanager --licenses > /dev/null || true
@@ -85,7 +56,7 @@ jobs:
         run: ./gradlew spotlessCheck :bridge-app:spotlessCheck --stacktrace
 
       - name: Unit tests
-        run: ./gradlew testDebugUnitTest :core:addon-api:test --stacktrace
+        run: ./gradlew testDebugUnitTest :core:model:test :core:addon-api:test --stacktrace
 
       - name: Android lint
         # lintRelease is required as well: the release variant is the one that runs R8 full
@@ -93,16 +64,91 @@ jobs:
         # never be reported.
         run: ./gradlew lintDebug lintRelease :bridge-app:lintDebug :bridge-app:lintRelease --stacktrace
 
+      - name: Prepare release signing keystore
+        id: release-signing
+        env:
+          APK_SIGN_KEYSTORE_BASE64: ${{ secrets.APK_SIGN_KEYSTORE_BASE64 }}
+          APK_SIGN_KEYSTORE_PASSWORD: ${{ secrets.APK_SIGN_KEYSTORE_PASSWORD }}
+          APK_SIGN_KEY_ALIAS: ${{ secrets.APK_SIGN_KEY_ALIAS }}
+          APK_SIGN_KEY_PASSWORD: ${{ secrets.APK_SIGN_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APK_SIGN_KEYSTORE_BASE64:-}" ]; then
+            if [ "${GITHUB_REF:-}" = "refs/heads/main" ]; then
+              echo "::error title=Release signing::APK_SIGN_KEYSTORE_BASE64 is required on main to prevent publishing debug-signed APKs."
+              exit 1
+            fi
+            for name in APK_SIGN_KEYSTORE_PASSWORD APK_SIGN_KEY_ALIAS APK_SIGN_KEY_PASSWORD; do
+              if [ -n "${!name:-}" ]; then
+                echo "::error::Incomplete release signing configuration: $name is set without APK_SIGN_KEYSTORE_BASE64"
+                exit 1
+              fi
+            done
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Release signing::APK_SIGN_KEYSTORE_BASE64 is not configured; release APKs will use the default debug keystore."
+            exit 0
+          fi
+          for name in APK_SIGN_KEYSTORE_PASSWORD APK_SIGN_KEY_ALIAS APK_SIGN_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing release signing configuration: $name"
+              exit 1
+            fi
+          done
+          KEYSTORE_PATH="$RUNNER_TEMP/curetto-release.jks"
+          printf '%s' "$APK_SIGN_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
+          if [ ! -s "$KEYSTORE_PATH" ]; then
+            echo "::error::Decoded release signing keystore is empty."
+            rm -f "$KEYSTORE_PATH"
+            exit 1
+          fi
+          chmod 600 "$KEYSTORE_PATH"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+          echo "keystore_path=$KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Release signing::Release signing keystore prepared."
+
       - name: Assemble release
+        env:
+          APK_SIGN_KEYSTORE_PATH: ${{ steps.release-signing.outputs.keystore_path }}
+          APK_SIGN_KEYSTORE_PASSWORD: ${{ steps.release-signing.outputs.signed == 'true' && secrets.APK_SIGN_KEYSTORE_PASSWORD || '' }}
+          APK_SIGN_KEY_ALIAS: ${{ steps.release-signing.outputs.signed == 'true' && secrets.APK_SIGN_KEY_ALIAS || '' }}
+          APK_SIGN_KEY_PASSWORD: ${{ steps.release-signing.outputs.signed == 'true' && secrets.APK_SIGN_KEY_PASSWORD || '' }}
+          CURETTO_KEYSTORE_PATH: ${{ steps.release-signing.outputs.keystore_path }}
+          CURETTO_KEYSTORE_PASSWORD: ${{ steps.release-signing.outputs.signed == 'true' && secrets.APK_SIGN_KEYSTORE_PASSWORD || '' }}
+          CURETTO_KEYSTORE_ALIAS: ${{ steps.release-signing.outputs.signed == 'true' && secrets.APK_SIGN_KEY_ALIAS || '' }}
+          CURETTO_KEYSTORE_KEY_PASSWORD: ${{ steps.release-signing.outputs.signed == 'true' && secrets.APK_SIGN_KEY_PASSWORD || '' }}
         run: ./gradlew assembleRelease --stacktrace
 
       - name: Assemble bridge app release
+        env:
+          APK_SIGN_KEYSTORE_PATH: ${{ steps.release-signing.outputs.keystore_path }}
+          APK_SIGN_KEYSTORE_PASSWORD: ${{ steps.release-signing.outputs.signed == 'true' && secrets.APK_SIGN_KEYSTORE_PASSWORD || '' }}
+          APK_SIGN_KEY_ALIAS: ${{ steps.release-signing.outputs.signed == 'true' && secrets.APK_SIGN_KEY_ALIAS || '' }}
+          APK_SIGN_KEY_PASSWORD: ${{ steps.release-signing.outputs.signed == 'true' && secrets.APK_SIGN_KEY_PASSWORD || '' }}
+          CURETTO_KEYSTORE_PATH: ${{ steps.release-signing.outputs.keystore_path }}
+          CURETTO_KEYSTORE_PASSWORD: ${{ steps.release-signing.outputs.signed == 'true' && secrets.APK_SIGN_KEYSTORE_PASSWORD || '' }}
+          CURETTO_KEYSTORE_ALIAS: ${{ steps.release-signing.outputs.signed == 'true' && secrets.APK_SIGN_KEY_ALIAS || '' }}
+          CURETTO_KEYSTORE_KEY_PASSWORD: ${{ steps.release-signing.outputs.signed == 'true' && secrets.APK_SIGN_KEY_PASSWORD || '' }}
         run: ./gradlew :bridge-app:assembleRelease --stacktrace
+
+      - name: Remove release signing keystore
+        if: always()
+        env:
+          KEYSTORE_PATH: ${{ steps.release-signing.outputs.keystore_path }}
+        run: |
+          set -euo pipefail
+          rm -f "${KEYSTORE_PATH:-$RUNNER_TEMP/curetto-release.jks}" "$RUNNER_TEMP/curetto-release.jks"
 
       - name: Stage release APKs (main only)
         if: github.ref == 'refs/heads/main'
+        env:
+          RELEASE_SIGNED: ${{ steps.release-signing.outputs.signed }}
         run: |
           set -euo pipefail
+          if [ "${RELEASE_SIGNED:-false}" != "true" ]; then
+            echo "::error::Refusing to stage unsigned release APKs."
+            exit 1
+          fi
           mkdir -p dist
           cp app/build/outputs/apk/release/*.apk dist/
           cp bridge-app/build/outputs/apk/release/*.apk dist/
@@ -142,6 +188,19 @@ jobs:
           name: curetto-release-apks
           path: dist
 
+      - name: Move release tag to this commit
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          git tag --force curetto-latest "$GITHUB_SHA"
+          # The token is read from the environment by a credential helper scoped to this one
+          # push, so it never lands in the remote URL, in .git/config or in the process
+          # arguments. The first empty helper resets any inherited helper list.
+          git -c "credential.https://github.com.helper=" \
+            -c 'credential.https://github.com.helper=!f() { echo username=x-access-token; echo password=$GITHUB_TOKEN; }; f' \
+            push --force "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/curetto-latest"
+
       - name: Publish release APKs (overwrite)
         uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1
         with:
@@ -169,19 +228,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Move release tag to this commit
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          git tag --force curetto-latest "$GITHUB_SHA"
-          # The token is read from the environment by a credential helper scoped to this one
-          # push, so it never lands in the remote URL, in .git/config or in the process
-          # arguments. The first empty helper resets any inherited helper list.
-          git -c "credential.https://github.com.helper=" \
-            -c 'credential.https://github.com.helper=!f() { echo username=x-access-token; echo password=$GITHUB_TOKEN; }; f' \
-            push --force "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/curetto-latest"
-
   prune-caches:
     needs: build
     if: github.ref == 'refs/heads/main'
@@ -200,16 +246,18 @@ jobs:
         with:
           persist-credentials: false
 
-      # setup-gradle writes this run's cache in its post-job step, so prune entries
-      # older than the newest existing cache now; the next build keeps the newly
-      # written entry and repeats the prune.
+      # Runs in a separate job after `build` completes (including setup-gradle's
+      # post-job cache save), so the newly written cache entry is already present
+      # and older entries in each family can be pruned immediately.
       - name: Prune old Actions caches
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_API_URL: ${{ github.api_url }}
           REPOSITORY: ${{ github.repository }}
           CACHE_REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           python3 scripts/prune-actions-caches.py \
             --repo "$REPOSITORY" \
-            --ref "$CACHE_REF"
+            --ref "$CACHE_REF" \
+            --api-url "$GITHUB_API_URL"

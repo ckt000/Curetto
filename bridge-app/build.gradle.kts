@@ -41,10 +41,37 @@ val releaseKeyPassword =
     buildMetadata.env("CURETTO_KEYSTORE_KEY_PASSWORD")
         ?: buildMetadata.env("CURETTO_KEY_PASSWORD")
         ?: buildMetadata.env("APK_SIGN_KEY_PASSWORD")
-val hasReleaseSigning = releaseKeystoreFile?.isFile == true &&
-    !releaseKeystorePassword.isNullOrBlank() &&
-    !releaseKeyAlias.isNullOrBlank() &&
-    !releaseKeyPassword.isNullOrBlank()
+val anyReleaseSigningEnvSet = releaseKeystorePath != null ||
+    releaseKeystorePassword != null ||
+    releaseKeyAlias != null ||
+    releaseKeyPassword != null
+val hasReleaseSigning = if (anyReleaseSigningEnvSet) {
+    val missing = buildList {
+        when {
+            releaseKeystorePath == null -> add("CURETTO_KEYSTORE_PATH/APK_SIGN_KEYSTORE_PATH")
+            releaseKeystoreFile?.isFile != true -> {
+                add("existing keystore file at $releaseKeystorePath")
+            }
+        }
+        if (releaseKeystorePassword.isNullOrBlank()) {
+            add("CURETTO_KEYSTORE_PASSWORD/APK_SIGN_KEYSTORE_PASSWORD")
+        }
+        if (releaseKeyAlias.isNullOrBlank()) {
+            add("CURETTO_KEYSTORE_ALIAS/APK_SIGN_KEY_ALIAS")
+        }
+        if (releaseKeyPassword.isNullOrBlank()) {
+            add("CURETTO_KEYSTORE_KEY_PASSWORD/CURETTO_KEY_PASSWORD/APK_SIGN_KEY_PASSWORD")
+        }
+    }
+    if (missing.isNotEmpty()) {
+        throw GradleException(
+            "Incomplete release signing configuration; missing: ${missing.joinToString(", ")}"
+        )
+    }
+    true
+} else {
+    false
+}
 
 android {
     namespace = "app.curetto.addons"

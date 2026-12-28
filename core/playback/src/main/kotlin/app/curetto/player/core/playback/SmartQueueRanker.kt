@@ -152,7 +152,9 @@ class SmartQueueRanker(
     }
 
     companion object {
-        /** Queries older than 180 days contribute < 0.3% after decay and are skipped at DB level. */
+        /**
+         * Queries older than 180 days contribute < 0.3% after decay and are skipped at DB level.
+         */
         const val SIGNAL_WINDOW_MS = 180L * 24L * 60L * 60L * 1_000L
         const val RECENT_COOLDOWN_WINDOW_MS = 2L * 60L * 60L * 1_000L
 

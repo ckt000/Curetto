@@ -611,7 +611,8 @@ class BackupRepositoryImplTest {
         assertEquals(1_000, eventsConsumed)
         assertTrue(counting.bytesRead > 0)
         assertTrue(
-            "Expected producer to stop well before EOF: read ${counting.bytesRead} of ${bytes.size}",
+            "Expected producer to stop well before EOF: " +
+                "read ${counting.bytesRead} of ${bytes.size}",
             counting.bytesRead < bytes.size / 2
         )
     }
