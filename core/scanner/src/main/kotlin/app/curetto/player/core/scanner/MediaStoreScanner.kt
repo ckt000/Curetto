@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.IOException
 import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -67,13 +68,14 @@ class MediaStoreScanner @Inject constructor(@ApplicationContext private val cont
         val projection = buildProjection()
         val selection = buildSelection(prefixes)
         val rows = ArrayList<MediaStoreTrack>()
-        context.contentResolver.query(
+        val cursor = context.contentResolver.query(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
             projection,
             selection.first,
             selection.second,
             null
-        )?.use { cursor ->
+        ) ?: throw IOException("MediaStore query returned null cursor")
+        cursor.use { cursor ->
             val idIndex = cursor.getColumnIndexOrThrow("_id")
             val displayIndex = cursor.getColumnIndexOrThrow("_display_name")
             val titleIndex = cursor.getColumnIndexOrThrow("title")
