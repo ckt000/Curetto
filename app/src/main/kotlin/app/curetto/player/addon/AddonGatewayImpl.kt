@@ -5,8 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
-import android.content.pm.ResolveInfo
-import android.os.Build
 import android.os.Bundle
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -269,14 +267,10 @@ class AddonGatewayImpl @Inject constructor(
 
     private fun queryProviderEndpoints(): List<ProviderEndpoint> {
         val intent = Intent(AddonContract.ACTION_ADDON)
-        val resolveInfos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.packageManager.queryIntentContentProviders(
-                intent,
-                PackageManager.ResolveInfoFlags.of(0L)
-            )
-        } else {
-            queryProviderEndpointsLegacy(intent)
-        }
+        val resolveInfos = context.packageManager.queryIntentContentProviders(
+            intent,
+            PackageManager.ResolveInfoFlags.of(0L)
+        )
         val authorityByPackage = LinkedHashMap<String, String>()
         for (resolveInfo in resolveInfos) {
             val providerInfo = resolveInfo.providerInfo ?: continue
@@ -292,29 +286,17 @@ class AddonGatewayImpl @Inject constructor(
         }
     }
 
-    @Suppress("DEPRECATION")
-    private fun queryProviderEndpointsLegacy(intent: Intent): List<ResolveInfo> =
-        context.packageManager.queryIntentContentProviders(intent, 0)
-
     private fun readForceStopped(packageName: String): Boolean? {
         val applicationInfo = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.packageManager.getApplicationInfo(
-                    packageName,
-                    PackageManager.ApplicationInfoFlags.of(0L)
-                )
-            } else {
-                getLegacyApplicationInfo(packageName)
-            }
+            context.packageManager.getApplicationInfo(
+                packageName,
+                PackageManager.ApplicationInfoFlags.of(0L)
+            )
         } catch (_: PackageManager.NameNotFoundException) {
             return null
         }
         return (applicationInfo.flags and ApplicationInfo.FLAG_STOPPED) != 0
     }
-
-    @Suppress("DEPRECATION")
-    private fun getLegacyApplicationInfo(packageName: String): ApplicationInfo =
-        context.packageManager.getApplicationInfo(packageName, 0)
 
     private fun fetchDescriptors(authority: String, localeTag: String): List<AddonDescriptor>? =
         try {

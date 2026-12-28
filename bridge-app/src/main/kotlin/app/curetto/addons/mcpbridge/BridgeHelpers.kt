@@ -3,7 +3,6 @@ package app.curetto.addons.mcpbridge
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import app.curetto.addons.R
@@ -82,26 +81,21 @@ internal fun isIgnoringBatteryOptimizations(context: Context): Boolean {
     return powerManager.isIgnoringBatteryOptimizations(context.packageName)
 }
 
-internal fun hasNotificationPermission(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-    return ContextCompat.checkSelfPermission(
+internal fun hasNotificationPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(
         context,
         Manifest.permission.POST_NOTIFICATIONS
     ) == PackageManager.PERMISSION_GRANTED
-}
 
 /**
  * Android 17 (API 37) gates "accepting an incoming TCP connection" behind the
- * `ACCESS_LOCAL_NETWORK` runtime permission. Older platforms do not know the permission at all
- * and would report it as denied, so they are treated as granted.
+ * `ACCESS_LOCAL_NETWORK` runtime permission.
  */
-internal fun hasLocalNetworkPermission(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN) return true
-    return ContextCompat.checkSelfPermission(
+internal fun hasLocalNetworkPermission(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(
         context,
         Manifest.permission.ACCESS_LOCAL_NETWORK
     ) == PackageManager.PERMISSION_GRANTED
-}
 
 internal sealed interface BridgeHealth {
     data object Checking : BridgeHealth

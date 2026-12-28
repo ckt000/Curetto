@@ -9,7 +9,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.Resources
-import android.os.Build
 import android.os.PersistableBundle
 import android.provider.Settings
 import androidx.compose.material3.SnackbarDuration
@@ -182,7 +181,7 @@ private fun tryStartActivity(context: Context, intent: Intent): Boolean {
 internal fun copyToClipboard(context: Context, label: String, text: String, sensitive: Boolean) {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
     val clip = ClipData.newPlainText(label, text)
-    if (sensitive && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    if (sensitive) {
         clip.description.extras = PersistableBundle().apply {
             putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
         }

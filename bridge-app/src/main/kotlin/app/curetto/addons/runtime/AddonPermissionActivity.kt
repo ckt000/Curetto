@@ -5,7 +5,6 @@ import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -111,22 +110,17 @@ class AddonPermissionActivity : ComponentActivity() {
         }
     }
 
-    // Constant is inlined into the bytecode; the request is gated by a live SDK check.
-    @SuppressLint("InlinedApi")
     private fun launchNotificationPermissionRequest() {
         awaitingPermissionResult = true
         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    // Constant is inlined into the bytecode; the request is gated by a live SDK check.
-    @SuppressLint("InlinedApi")
     private fun launchLocalNetworkPermissionRequest() {
         awaitingPermissionResult = true
         localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
     }
 
     private fun needsNotificationPermission(): Boolean = requestNotifications &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
         PackageManager.PERMISSION_GRANTED
 
@@ -146,8 +140,7 @@ class AddonPermissionActivity : ComponentActivity() {
     }
 
     private fun needsLocalNetworkPermission(): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
-            checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) !=
+        checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) !=
             PackageManager.PERMISSION_GRANTED
 
     // Intentional: this add-on is sideload-only and is not distributed on Google Play.

@@ -2,7 +2,6 @@ package app.curetto.player.navigation
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.os.Build
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -322,11 +321,7 @@ private fun CurettoShell(
     }
 
     LaunchedEffect(isPlaying) {
-        if (
-            isPlaying &&
-            !notificationPrompted &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-        ) {
+        if (isPlaying && !notificationPrompted) {
             notificationPrompted = true
             val granted = ContextCompat.checkSelfPermission(
                 context,

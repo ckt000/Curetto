@@ -5,7 +5,6 @@ import android.content.ContentUris
 import android.content.Context
 import android.database.Cursor
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -209,7 +208,7 @@ class MediaStoreScanner @Inject constructor(@ApplicationContext private val cont
         projection: Array<String>,
         selection: String,
         args: Array<String>
-    ): Cursor? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    ): Cursor? {
         val queryArgs = Bundle().apply {
             putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
             if (args.isNotEmpty()) {
@@ -217,11 +216,7 @@ class MediaStoreScanner @Inject constructor(@ApplicationContext private val cont
             }
             putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
         }
-        context.contentResolver.query(collection, projection, queryArgs, null)
-    } else {
-        @Suppress("DEPRECATION")
-        val queryUri = MediaStore.setIncludePending(collection)
-        context.contentResolver.query(queryUri, projection, selection, args, null)
+        return context.contentResolver.query(collection, projection, queryArgs, null)
     }
 
     fun lrcKey(relativePath: String, displayName: String): String {
@@ -246,12 +241,10 @@ class MediaStoreScanner @Inject constructor(@ApplicationContext private val cont
             "_size",
             "mime_type"
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            columns.add("genre")
-            columns.add("album_artist")
-            columns.add("disc_number")
-            columns.add("bitrate")
-        }
+        columns.add("genre")
+        columns.add("album_artist")
+        columns.add("disc_number")
+        columns.add("bitrate")
         return columns.toTypedArray()
     }
 

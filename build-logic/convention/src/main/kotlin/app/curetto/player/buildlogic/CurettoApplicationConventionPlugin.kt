@@ -23,7 +23,7 @@ class CurettoApplicationConventionPlugin : Plugin<Project> {
                 compileSdkMinor = 2
 
                 defaultConfig {
-                    minSdk = 29
+                    minSdk = 37
                     targetSdk = 37
                     // Package only 64-bit ARM native libraries (from AndroidX AARs) to keep
                     // release APKs smaller; no x86/x86_64 or 32-bit ARM variants.

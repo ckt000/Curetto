@@ -9,7 +9,7 @@ android {
     compileSdkMinor = 2
 
     defaultConfig {
-        minSdk = 29
+        minSdk = 37
     }
 
     // The module that the baseline profile is generated for.

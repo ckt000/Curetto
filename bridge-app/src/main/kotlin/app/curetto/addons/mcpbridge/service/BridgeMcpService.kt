@@ -8,7 +8,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import android.provider.Settings
@@ -104,9 +103,7 @@ object BridgeRuntime {
 /**
  * Short-lived `specialUse` foreground service running the loopback MCP endpoint.
  * It stops itself after the configured idle timeout without a valid request and exposes a
- * "Stop Now" notification action. The `specialUse` type is only passed from API 34; on API 29
- * to 33 the platform is asked to use the manifest-declared type instead (see
- * [foregroundServiceType]).
+ * "Stop Now" notification action.
  */
 class BridgeMcpService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -174,7 +171,7 @@ class BridgeMcpService : Service() {
                 this,
                 NOTIFICATION_ID,
                 buildNotification(activePort, activeLocaleTag),
-                foregroundServiceType()
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             )
         } catch (e: Exception) {
             // ForegroundServiceStartNotAllowedException (IllegalStateException) and
@@ -189,22 +186,6 @@ class BridgeMcpService : Service() {
         }
         return Service.START_NOT_STICKY
     }
-
-    /**
-     * `FOREGROUND_SERVICE_TYPE_SPECIAL_USE` was added in API 34, while the 3-argument
-     * `startForeground` (API 29) throws `IllegalArgumentException` for a type that is not a
-     * subset of the manifest `android:foregroundServiceType` attribute. Below API 34 the
-     * platform knows no `specialUse` type and enforces neither a per-type permission nor a
-     * per-type time limit, so `FOREGROUND_SERVICE_TYPE_MANIFEST` (API 29) is passed to use
-     * whatever the manifest declares. `FOREGROUND_SERVICE_TYPE_NONE` is deliberately not used
-     * because it is deprecated in API 34.
-     */
-    private fun foregroundServiceType(): Int =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-        } else {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
-        }
 
     private suspend fun startServer() {
         try {

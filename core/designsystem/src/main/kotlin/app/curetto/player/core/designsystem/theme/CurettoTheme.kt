@@ -2,7 +2,6 @@ package app.curetto.player.core.designsystem.theme
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.spring
@@ -234,11 +233,7 @@ private fun rememberSystemDynamicColorScheme(darkTheme: Boolean): ColorScheme {
 }
 
 private fun systemDynamicColorScheme(context: Context, darkTheme: Boolean): ColorScheme =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else {
-        defaultColorScheme(darkTheme)
-    }
+    if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
 
 internal fun extractSeedArgb(bitmap: Bitmap): Int? {
     val width = bitmap.width

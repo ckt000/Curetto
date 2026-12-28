@@ -2,6 +2,7 @@ package app.curetto.player.core.scanner
 
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.HexFormat
 
 /**
  * Generates a stable SHA-256 identifier from the raw audio frames of a file, independent of
@@ -60,7 +61,7 @@ object FingerprintGenerator {
         digest.update(SEPARATOR)
         val metadata = "$sampleRate|$bitDepth|$durationMs".toByteArray(Charsets.UTF_8)
         digest.update(metadata)
-        return "audio_sha256:" + ByteOps.toHex(digest.digest())
+        return "audio_sha256:" + HexFormat.of().formatHex(digest.digest())
     }
 
     /**
@@ -71,7 +72,7 @@ object FingerprintGenerator {
     fun fallbackIdentifier(fileName: String, sizeBytes: Long, durationMs: Long): String {
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update("$fileName|$sizeBytes|$durationMs".toByteArray(Charsets.UTF_8))
-        return FALLBACK_PREFIX + ByteOps.toHex(digest.digest())
+        return FALLBACK_PREFIX + HexFormat.of().formatHex(digest.digest())
     }
 
     fun isFallback(fingerprint: String): Boolean = fingerprint.startsWith(FALLBACK_PREFIX)

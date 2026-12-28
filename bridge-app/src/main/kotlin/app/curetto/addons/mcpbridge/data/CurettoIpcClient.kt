@@ -2,7 +2,6 @@ package app.curetto.addons.mcpbridge.data
 
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import androidx.core.net.toUri
 import app.curetto.addons.R
@@ -145,22 +144,13 @@ class CurettoIpcClient(context: Context, private val localeTag: String? = null) 
         private const val EXTRA_INCLUDE_DAILY = "includeDaily"
 
         fun isTargetInstalled(context: Context): Boolean = try {
-            val packageManager = context.packageManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                packageManager.getPackageInfo(
-                    TARGET_PACKAGE,
-                    PackageManager.PackageInfoFlags.of(0L)
-                )
-            } else {
-                getLegacyPackageInfo(packageManager, TARGET_PACKAGE)
-            }
+            context.packageManager.getPackageInfo(
+                TARGET_PACKAGE,
+                PackageManager.PackageInfoFlags.of(0L)
+            )
             true
         } catch (e: PackageManager.NameNotFoundException) {
             false
         }
-
-        @Suppress("DEPRECATION")
-        private fun getLegacyPackageInfo(packageManager: PackageManager, packageName: String) =
-            packageManager.getPackageInfo(packageName, 0)
     }
 }

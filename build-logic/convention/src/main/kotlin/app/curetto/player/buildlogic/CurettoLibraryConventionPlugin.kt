@@ -24,7 +24,7 @@ class CurettoLibraryConventionPlugin : Plugin<Project> {
                 compileSdkMinor = 2
 
                 defaultConfig {
-                    minSdk = 29
+                    minSdk = 37
                 }
 
                 compileOptions {

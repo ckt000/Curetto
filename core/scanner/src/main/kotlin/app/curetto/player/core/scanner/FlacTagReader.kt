@@ -3,6 +3,7 @@ package app.curetto.player.core.scanner
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.io.InputStream
+import java.util.HexFormat
 import java.util.Locale
 
 /**
@@ -105,7 +106,7 @@ object FlacTagReader {
         }
         val md5 = audioMd5
         val fingerprint = if (md5 != null && md5.any { it != 0.toByte() }) {
-            "flac_md5:" + ByteOps.toHex(md5)
+            "flac_md5:" + HexFormat.of().formatHex(md5)
         } else {
             null
         }

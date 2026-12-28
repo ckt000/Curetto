@@ -20,7 +20,7 @@ zero network permission.
 `testDebugUnitTest` does not cover `:core:addon-api` because it is a pure-JVM module, so
 the contract tests are run explicitly with `:core:addon-api:test`.
 
-The project targets Android 17 (API 37) with minimum API 29. Kotlin is built through AGP's
+The project targets and requires Android 17 (API 37). Kotlin is built through AGP's
 built-in Kotlin support, and annotations are processed exclusively with KSP. Dependency
 versions are managed in `gradle/libs.versions.toml`.
 
@@ -163,7 +163,7 @@ annotations so models survive R8 full mode.
 `:feature:settings` provides the Add-ons list and detail screens (`AddonsScreen` and
 `AddonDetailScreen`), the `AddonsKey` / `AddonDetailKey` navigation keys, and the
 declarative schema renderer. Add-on actions return `AddonEffect`s that the host executes
-locally: clipboard copies (marked with `ClipDescription.EXTRA_IS_SENSITIVE` on API 33+),
+locally: clipboard copies (marked with `ClipDescription.EXTRA_IS_SENSITIVE`),
 explicit `startForegroundService` starts, system settings intents, and launches of the
 add-on's transparent permission activity (`LaunchAddonPermissionActivity`). For that
 activity the host forwards the notification, battery-optimization and local-network
@@ -191,12 +191,9 @@ to a specific add-on through `AddonContract.EXTRA_OPEN_ADDON_PACKAGE` and
 - Android 17 blocks cross-profile loopback traffic, so MCP clients must run in the same
   profile as `app.curetto.addons`.
 - The bridge foreground service is `specialUse` (`FOREGROUND_SERVICE_SPECIAL_USE` plus the
-  `android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE` `<property>`). `specialUse` has **no**
-  platform time limit. `FOREGROUND_SERVICE_TYPE_SPECIAL_USE` only exists from API 34 and the
-  3-argument `startForeground` (API 29) throws `IllegalArgumentException` for a type that
-  is not a subset of the manifest `android:foregroundServiceType` attribute, so the service
-  passes `FOREGROUND_SERVICE_TYPE_SPECIAL_USE` from API 34 and
-  `FOREGROUND_SERVICE_TYPE_MANIFEST` on API 29 to 33.
+  `android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE` `<property>`) and passes
+  `FOREGROUND_SERVICE_TYPE_SPECIAL_USE` to `startForeground`. `specialUse` has **no** platform
+  time limit.
 - Because no declared foreground-service type has a platform time limit, `Service.onTimeout()`
   is never called and the service overrides nothing: it stops only on the configured idle
   timeout, on an explicit stop, or when it fails to start.

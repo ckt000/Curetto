@@ -1,22 +1,10 @@
 package app.curetto.player.core.scanner
 
-import java.io.IOException
 import java.io.InputStream
 
 internal object ByteStreams {
     /** Initial read buffer; the buffer only grows as bytes actually arrive. */
     private const val READ_CHUNK_BYTES = 64 * 1024
-
-    fun readFully(input: InputStream, length: Int): ByteArray {
-        val buffer = ByteArray(length)
-        var offset = 0
-        while (offset < length) {
-            val read = input.read(buffer, offset, length - offset)
-            if (read < 0) throw IOException("Unexpected end of stream")
-            if (read > 0) offset += read
-        }
-        return buffer
-    }
 
     /**
      * Reads at most [length] bytes, growing the buffer only as bytes actually arrive so a
@@ -109,17 +97,6 @@ internal object ByteOps {
             ((bytes[offset + 1].toInt() and 0x7F) shl 14) or
             ((bytes[offset + 2].toInt() and 0x7F) shl 7) or
             (bytes[offset + 3].toInt() and 0x7F)
-
-    fun toHex(bytes: ByteArray): String {
-        val digits = "0123456789abcdef"
-        val chars = CharArray(bytes.size * 2)
-        for (index in bytes.indices) {
-            val value = bytes[index].toInt() and 0xFF
-            chars[index * 2] = digits[value ushr 4]
-            chars[index * 2 + 1] = digits[value and 0x0F]
-        }
-        return String(chars)
-    }
 }
 
 internal fun parseLeadingInt(value: String?): Int? {

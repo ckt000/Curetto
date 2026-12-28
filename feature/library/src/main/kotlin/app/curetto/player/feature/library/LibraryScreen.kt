@@ -3,7 +3,6 @@ package app.curetto.player.feature.library
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -395,7 +394,7 @@ private fun EmptyLibraryCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val permission = remember { audioReadPermission() }
+    val permission = Manifest.permission.READ_MEDIA_AUDIO
     var hasPermission by remember { mutableStateOf(hasAudioPermission(context, permission)) }
     val launcher =
         rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -481,17 +480,6 @@ private fun EmptyLibraryCard(
         }
     }
 }
-
-private fun audioReadPermission(): String =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        Manifest.permission.READ_MEDIA_AUDIO
-    } else {
-        legacyExternalStoragePermission()
-    }
-
-/** Android 10-12 (API 29-32) still gate audio access behind READ_EXTERNAL_STORAGE. */
-@Suppress("DEPRECATION")
-private fun legacyExternalStoragePermission(): String = Manifest.permission.READ_EXTERNAL_STORAGE
 
 private fun hasAudioPermission(context: Context, permission: String): Boolean =
     ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
