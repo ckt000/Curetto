@@ -150,8 +150,13 @@ internal fun QueueBottomSheet(
                             .clickable {
                                 // Hide first so the sheet animates out instead of vanishing.
                                 scope.launch {
-                                    sheetState.hide()
-                                    onSelect(index)
+                                    try {
+                                        sheetState.hide()
+                                    } finally {
+                                        // onSelect is non-suspending, so a sheet dismiss mid-hide
+                                        // still delivers it.
+                                        onSelect(index)
+                                    }
                                 }
                             }
                             .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
