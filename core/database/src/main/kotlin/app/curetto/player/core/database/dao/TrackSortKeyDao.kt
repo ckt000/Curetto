@@ -63,14 +63,17 @@ abstract class TrackSortKeyDao {
      * Persists the sort keys and applies them to the current tracks in one transaction.
      * Rows are matched by fingerprint first and by semanticKey when the fingerprint misses.
      *
-     * Existing rows are read in bulk and an entry never overwrites a row that is newer than it,
-     * so restoring an older backup cannot revert a key written later by the AI/manual path; such
-     * an entry leaves both `track_sort_keys` and `tracks` untouched. Entries that carry no usable
-     * key are counted as not found.
+     * By default (`protectNewer` = false, used by live bridge writes) entries overwrite existing
+     * rows even when the stored `updatedAtMs` is newer, so a future-dated row cannot block a live AI
+     * write. Backup restore passes `protectNewer` = true to apply newer-wins protection (an older
+     * entry leaves both `track_sort_keys` and `tracks` untouched) and clamps incoming timestamps
+     * above the current time to now so future timestamps do not poison later comparisons. Entries
+     * that carry no usable key are counted as not found.
      */
     @Transaction
     open suspend fun upsertAndSyncTracks(
-        entries: List<TrackSortKeyEntity>
+        entries: List<TrackSortKeyEntity>,
+        protectNewer: Boolean = false
     ): TrackSortKeySyncResult {
         if (entries.isEmpty()) return TrackSortKeySyncResult(0, 0)
         val now = System.currentTimeMillis()
@@ -90,8 +93,14 @@ abstract class TrackSortKeyDao {
                 continue
             }
             val existing = stored[entry.trackFingerprint]
-            val incomingUpdatedAtMs = entry.updatedAtMs.coerceAtLeast(0L)
-            if (existing != null && existing.updatedAtMs > incomingUpdatedAtMs) continue
+            val incomingUpdatedAtMs = if (protectNewer) {
+                entry.updatedAtMs.coerceIn(0L, now)
+            } else {
+                entry.updatedAtMs.coerceAtLeast(0L)
+            }
+            if (protectNewer && existing != null && existing.updatedAtMs > incomingUpdatedAtMs) {
+                continue
+            }
             val merged = entry.copy(
                 semanticKey = entry.semanticKey.trim().ifEmpty { existing?.semanticKey.orEmpty() },
                 titleSortKey = titleKey ?: existing?.titleSortKey,
