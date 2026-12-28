@@ -714,9 +714,8 @@ private class NowPlayingOverlayScene(
         previousEntries.hashCode() * 31 +
         overlaidEntries.hashCode() * 31
 
-    override fun toString(): String =
-        "NowPlayingOverlayScene(key=$key, entry=$entry, " +
-            "previousEntries=$previousEntries, overlaidEntries=$overlaidEntries)"
+    override fun toString(): String = "NowPlayingOverlayScene(key=$key, entry=$entry, " +
+        "previousEntries=$previousEntries, overlaidEntries=$overlaidEntries)"
 }
 
 private enum class RootDestination {

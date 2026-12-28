@@ -325,11 +325,7 @@ private fun AddonHeader(addon: InstalledAddon, status: AddonStatus?, remainingMs
 }
 
 @Composable
-private fun HeaderBadges(
-    statusText: String?,
-    countdownText: String?,
-    forceStopped: Boolean
-) {
+private fun HeaderBadges(statusText: String?, countdownText: String?, forceStopped: Boolean) {
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)

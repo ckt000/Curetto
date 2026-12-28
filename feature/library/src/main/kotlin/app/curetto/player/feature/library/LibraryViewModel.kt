@@ -482,10 +482,7 @@ class LibraryViewModel @Inject constructor(
 private fun SortDirection.toggled(): SortDirection =
     if (this == SortDirection.ASCENDING) SortDirection.DESCENDING else SortDirection.ASCENDING
 
-private data class SongSortPreference(
-    val field: TrackSortField,
-    val direction: SortDirection
-)
+private data class SongSortPreference(val field: TrackSortField, val direction: SortDirection)
 
 private fun PagingData<TrackSummary>.toSongItems(
     sortField: TrackSortField

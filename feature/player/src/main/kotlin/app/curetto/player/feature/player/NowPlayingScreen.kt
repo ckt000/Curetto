@@ -71,8 +71,8 @@ import app.curetto.player.core.designsystem.format.formatAudioSpec
 import app.curetto.player.core.designsystem.format.formatDurationMs
 import app.curetto.player.core.designsystem.image.CurettoArtwork
 import app.curetto.player.core.model.LrcLine
-import app.curetto.player.core.model.PlaybackState
 import app.curetto.player.core.model.PlayOrderMode
+import app.curetto.player.core.model.PlaybackState
 import app.curetto.player.core.model.RepeatMode
 import app.curetto.player.core.model.SleepTimerState
 import app.curetto.player.core.model.TrackDetail
