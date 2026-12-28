@@ -2,7 +2,6 @@ package app.curetto.player.navigation
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.graphics.drawable.ColorDrawable
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -50,6 +49,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -58,6 +58,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.WindowCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -166,27 +167,13 @@ fun CurettoNavRoot(
         AppThemeMode.LIGHT -> false
         AppThemeMode.DARK -> true
     }
-    val activity = LocalActivity.current
 
     CurettoTheme(
         artwork = artwork,
         artworkColorMode = preferences.artworkColorMode,
         darkTheme = darkTheme
     ) {
-        // The launch theme paints a fixed brand color and enableEdgeToEdge() derives the system
-        // bar icon style from the system night mode, so both are restated from the resolved theme.
-        val windowBackground = MaterialTheme.colorScheme.background
-        val windowBackgroundDrawable = remember(windowBackground) {
-            ColorDrawable(windowBackground.toArgb())
-        }
-        SideEffect {
-            val window = activity?.window ?: return@SideEffect
-            window.setBackgroundDrawable(windowBackgroundDrawable)
-            WindowCompat.getInsetsController(window, window.decorView).apply {
-                isAppearanceLightStatusBars = !darkTheme
-                isAppearanceLightNavigationBars = !darkTheme
-            }
-        }
+        WindowAppearanceSync(darkTheme = darkTheme)
 
         val rootBackStack = rememberNavBackStack(ShellKey)
         val isNowPlayingOpen = rootBackStack.lastOrNull() is NowPlayingKey
@@ -264,6 +251,25 @@ fun CurettoNavRoot(
                 onBackCancelled = { predictiveBackProgress.floatValue = 0f },
                 onBackCompleted = closeNowPlaying
             )
+        }
+    }
+}
+
+@Composable
+private fun WindowAppearanceSync(darkTheme: Boolean) {
+    // Reading LocalConfiguration re-invokes only this helper on in-place config changes; its
+    // SideEffect re-applies after enableEdgeToEdge()'s onConfigurationChanged hook, which follows
+    // system night mode rather than the in-app theme override.
+    LocalConfiguration.current
+    val activity = LocalActivity.current
+    val background = MaterialTheme.colorScheme.background
+    val windowBackground = remember(background) { background.toArgb().toDrawable() }
+    SideEffect {
+        val window = activity?.window ?: return@SideEffect
+        window.setBackgroundDrawable(windowBackground)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !darkTheme
+            isAppearanceLightNavigationBars = !darkTheme
         }
     }
 }
