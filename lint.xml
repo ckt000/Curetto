@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!--
+      Repository-wide lint configuration. Every module points `lint.lintConfig` at this file
+      through the Curetto convention plugins, so a single module cannot silently weaken a
+      check. CI runs both lintDebug and lintRelease against it.
+    -->
+
+    <!--
+      Dependency and AGP version bumps are owned by Dependabot (.github/dependabot.yml), so
+      these checks must report without failing the build.
+    -->
+    <issue id="GradleDependency" severity="informational" />
+    <issue id="AndroidGradlePluginVersion" severity="informational" />
+    <issue id="NewerVersionAvailable" severity="informational" />
+
+    <!--
+      Translations are completed per release; an untranslated string must stay visible in the
+      report but must not break the build.
+    -->
+    <issue id="MissingTranslation" severity="warning" />
+</lint>

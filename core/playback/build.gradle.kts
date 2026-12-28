@@ -8,8 +8,9 @@ dependencies {
     implementation(project(":core:database"))
     implementation(project(":core:datastore"))
 
-    implementation(libs.androidx.core.ktx)
-    // CurettoPlaybackService is a MediaLibraryService; expose Media3 to the Hilt graph in :app.
+    // CurettoPlaybackService is an @AndroidEntryPoint MediaSessionService, so Hilt aggregates its
+    // generated injector into the :app component; Media3 stays on the compile classpath of
+    // consumers until that generated reference can be verified by a build.
     api(libs.androidx.media3.exoplayer)
     api(libs.androidx.media3.session)
     implementation(libs.kotlinx.coroutines.android)

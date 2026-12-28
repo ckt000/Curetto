@@ -41,12 +41,27 @@ class CurettoApplicationConventionPlugin : Plugin<Project> {
                     buildConfig = true
                 }
 
+                lint {
+                    lintConfig = file("$rootDir/lint.xml")
+                    abortOnError = true
+                    checkReleaseBuilds = true
+                    // An application module owns the whole dependency graph, so lint must look
+                    // into library modules as well; otherwise the release variant can ship
+                    // problems that only exist in a dependency.
+                    checkDependencies = true
+                    htmlReport = true
+                    xmlReport = true
+                    sarifReport = true
+                }
+
                 packaging {
                     resources {
                         excludes += "/META-INF/{AL2.0,LGPL2.1}"
                     }
                 }
             }
+
+            dependencyLocking.lockAllConfigurations()
         }
     }
 }

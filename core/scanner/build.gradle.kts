@@ -11,10 +11,12 @@ dependencies {
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.room3.runtime)
-    implementation(libs.androidx.work.runtime.ktx)
+    // work-runtime-ktx has been empty since WorkManager 2.9; CoroutineWorker now ships in
+    // work-runtime.
+    implementation(libs.androidx.work.runtime)
     implementation(libs.androidx.hilt.work)
-    implementation(libs.androidx.media3.inspector)
-    implementation(libs.androidx.paging.runtime)
+    // Pager, PagingConfig, PagingData and PagingData.map come from paging-common, which
+    // :core:database and :core:model both expose as api.
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
 

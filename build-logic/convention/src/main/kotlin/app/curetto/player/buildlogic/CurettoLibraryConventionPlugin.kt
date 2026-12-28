@@ -31,7 +31,17 @@ class CurettoLibraryConventionPlugin : Plugin<Project> {
                     sourceCompatibility = JavaVersion.VERSION_21
                     targetCompatibility = JavaVersion.VERSION_21
                 }
+
+                lint {
+                    lintConfig = file("$rootDir/lint.xml")
+                    abortOnError = true
+                    htmlReport = true
+                    xmlReport = true
+                    sarifReport = true
+                }
             }
+
+            dependencyLocking.lockAllConfigurations()
         }
     }
 }

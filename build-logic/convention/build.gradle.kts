@@ -13,6 +13,8 @@ dependencies {
     compileOnly(libs.hilt.gradlePlugin)
 }
 
+dependencyLocking.lockAllConfigurations()
+
 gradlePlugin {
     plugins {
         register("curettoApplication") {
@@ -30,6 +32,11 @@ gradlePlugin {
         register("curettoHilt") {
             id = "curetto.android.hilt"
             implementationClass = "app.curetto.player.buildlogic.CurettoHiltConventionPlugin"
+        }
+        register("curettoBuildMetadata") {
+            id = "curetto.android.buildmetadata"
+            implementationClass =
+                "app.curetto.player.buildlogic.CurettoBuildMetadataConventionPlugin"
         }
     }
 }

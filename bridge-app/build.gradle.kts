@@ -1,9 +1,15 @@
+import app.curetto.player.buildlogic.CurettoBuildMetadata
+
 plugins {
     alias(libs.plugins.curetto.android.application)
+    alias(libs.plugins.curetto.android.buildmetadata)
     alias(libs.plugins.kotlin.serialization)
 }
 
-fun readEnv(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() }
+// Read through ProviderFactory (exposed by the build-metadata convention plugin) so the
+// configuration cache records every value as a build input and the git lookup stays in this
+// module instead of travelling through rootProject.extra.
+val buildMetadata = extensions.getByType<CurettoBuildMetadata>()
 
 fun stringLiteral(value: String): String = buildString {
     append('"')
@@ -20,20 +26,21 @@ fun stringLiteral(value: String): String = buildString {
     append('"')
 }
 
-val gitShortHash = rootProject.extra["curettoGitShortHash"] as String
-val gitCommitTime = rootProject.extra["curettoGitCommitTime"] as String
-val buildTime = rootProject.extra["curettoBuildTime"] as String
-
-val releaseKeystoreFile = (readEnv("CURETTO_KEYSTORE_PATH") ?: readEnv("APK_SIGN_KEYSTORE_PATH"))
-    ?.let { file(it) }
+val releaseKeystorePath =
+    buildMetadata.env("CURETTO_KEYSTORE_PATH") ?: buildMetadata.env("APK_SIGN_KEYSTORE_PATH")
+val releaseKeystoreFile = releaseKeystorePath?.let { file(it) }
 val releaseKeystorePassword =
-    readEnv("CURETTO_KEYSTORE_PASSWORD") ?: readEnv("APK_SIGN_KEYSTORE_PASSWORD")
+    buildMetadata.env("CURETTO_KEYSTORE_PASSWORD")
+        ?: buildMetadata.env("APK_SIGN_KEYSTORE_PASSWORD")
 val releaseKeyAlias =
-    readEnv("CURETTO_KEYSTORE_KEY_ALIAS") ?: readEnv("CURETTO_KEYSTORE_ALIAS")
-        ?: readEnv("CURETTO_KEY_ALIAS") ?: readEnv("APK_SIGN_KEY_ALIAS")
-val releaseKeyPassword = readEnv("CURETTO_KEYSTORE_KEY_PASSWORD")
-    ?: readEnv("CURETTO_KEY_PASSWORD")
-    ?: readEnv("APK_SIGN_KEY_PASSWORD")
+    buildMetadata.env("CURETTO_KEYSTORE_KEY_ALIAS")
+        ?: buildMetadata.env("CURETTO_KEYSTORE_ALIAS")
+        ?: buildMetadata.env("CURETTO_KEY_ALIAS")
+        ?: buildMetadata.env("APK_SIGN_KEY_ALIAS")
+val releaseKeyPassword =
+    buildMetadata.env("CURETTO_KEYSTORE_KEY_PASSWORD")
+        ?: buildMetadata.env("CURETTO_KEY_PASSWORD")
+        ?: buildMetadata.env("APK_SIGN_KEY_PASSWORD")
 val hasReleaseSigning = releaseKeystoreFile?.isFile == true &&
     !releaseKeystorePassword.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
@@ -46,9 +53,9 @@ android {
         applicationId = "app.curetto.addons"
         versionCode = 1
         versionName = "1.0.0"
-        buildConfigField("String", "GIT_SHORT_HASH", stringLiteral(gitShortHash))
-        buildConfigField("String", "GIT_COMMIT_TIME", stringLiteral(gitCommitTime))
-        buildConfigField("String", "BUILD_TIME", stringLiteral(buildTime))
+        buildConfigField("String", "GIT_SHORT_HASH", stringLiteral(buildMetadata.gitShortHash))
+        buildConfigField("String", "GIT_COMMIT_TIME", stringLiteral(buildMetadata.gitCommitTime))
+        buildConfigField("String", "BUILD_TIME", stringLiteral(buildMetadata.buildTime))
     }
 
     @Suppress("UnstableApiUsage")

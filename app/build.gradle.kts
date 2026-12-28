@@ -1,11 +1,18 @@
+import app.curetto.player.buildlogic.CurettoBuildMetadata
+
 plugins {
     alias(libs.plugins.curetto.android.application)
     alias(libs.plugins.curetto.android.compose)
     alias(libs.plugins.curetto.android.hilt)
+    alias(libs.plugins.curetto.android.buildmetadata)
+    alias(libs.plugins.androidx.baselineprofile)
     alias(libs.plugins.kotlin.serialization)
 }
 
-fun readEnv(name: String): String? = System.getenv(name)?.takeIf { it.isNotBlank() }
+// Read through ProviderFactory (exposed by the build-metadata convention plugin) so the
+// configuration cache records every value as a build input and the git lookup stays in this
+// module instead of travelling through rootProject.extra.
+val buildMetadata = extensions.getByType<CurettoBuildMetadata>()
 
 fun stringLiteral(value: String): String = buildString {
     append('"')
@@ -22,20 +29,21 @@ fun stringLiteral(value: String): String = buildString {
     append('"')
 }
 
-val gitShortHash = rootProject.extra["curettoGitShortHash"] as String
-val gitCommitTime = rootProject.extra["curettoGitCommitTime"] as String
-val buildTime = rootProject.extra["curettoBuildTime"] as String
-
-val releaseKeystoreFile = (readEnv("CURETTO_KEYSTORE_PATH") ?: readEnv("APK_SIGN_KEYSTORE_PATH"))
-    ?.let { file(it) }
+val releaseKeystorePath =
+    buildMetadata.env("CURETTO_KEYSTORE_PATH") ?: buildMetadata.env("APK_SIGN_KEYSTORE_PATH")
+val releaseKeystoreFile = releaseKeystorePath?.let { file(it) }
 val releaseKeystorePassword =
-    readEnv("CURETTO_KEYSTORE_PASSWORD") ?: readEnv("APK_SIGN_KEYSTORE_PASSWORD")
+    buildMetadata.env("CURETTO_KEYSTORE_PASSWORD")
+        ?: buildMetadata.env("APK_SIGN_KEYSTORE_PASSWORD")
 val releaseKeyAlias =
-    readEnv("CURETTO_KEYSTORE_KEY_ALIAS") ?: readEnv("CURETTO_KEYSTORE_ALIAS")
-        ?: readEnv("CURETTO_KEY_ALIAS") ?: readEnv("APK_SIGN_KEY_ALIAS")
-val releaseKeyPassword = readEnv("CURETTO_KEYSTORE_KEY_PASSWORD")
-    ?: readEnv("CURETTO_KEY_PASSWORD")
-    ?: readEnv("APK_SIGN_KEY_PASSWORD")
+    buildMetadata.env("CURETTO_KEYSTORE_KEY_ALIAS")
+        ?: buildMetadata.env("CURETTO_KEYSTORE_ALIAS")
+        ?: buildMetadata.env("CURETTO_KEY_ALIAS")
+        ?: buildMetadata.env("APK_SIGN_KEY_ALIAS")
+val releaseKeyPassword =
+    buildMetadata.env("CURETTO_KEYSTORE_KEY_PASSWORD")
+        ?: buildMetadata.env("CURETTO_KEY_PASSWORD")
+        ?: buildMetadata.env("APK_SIGN_KEY_PASSWORD")
 val hasReleaseSigning = releaseKeystoreFile?.isFile == true &&
     !releaseKeystorePassword.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
@@ -46,9 +54,14 @@ android {
         applicationId = "app.curetto.player"
         versionCode = 1
         versionName = "1.0.0"
-        buildConfigField("String", "GIT_SHORT_HASH", stringLiteral(gitShortHash))
-        buildConfigField("String", "GIT_COMMIT_TIME", stringLiteral(gitCommitTime))
-        buildConfigField("String", "BUILD_TIME", stringLiteral(buildTime))
+        buildConfigField("String", "GIT_SHORT_HASH", stringLiteral(buildMetadata.gitShortHash))
+        buildConfigField("String", "GIT_COMMIT_TIME", stringLiteral(buildMetadata.gitCommitTime))
+        buildConfigField("String", "BUILD_TIME", stringLiteral(buildMetadata.buildTime))
+    }
+
+    testOptions {
+        // Instrumented Compose tests are timing sensitive; window animations make them flaky.
+        animationsDisabled = true
     }
 
     signingConfigs {
@@ -138,14 +151,31 @@ dependencies {
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
     implementation(libs.androidx.navigation3.runtime)
     implementation(libs.androidx.navigation3.ui)
+    // NavigationBackHandler is used directly by the Now Playing overlay scene; navigation3-ui
+    // only exposes it transitively.
+    implementation(libs.androidx.navigationevent.compose)
     implementation(libs.androidx.hilt.work)
-    implementation(libs.androidx.work.runtime.ktx)
+    // work-runtime-ktx has been empty since WorkManager 2.9; CoroutineWorker and Configuration
+    // now ship in work-runtime.
+    implementation(libs.androidx.work.runtime)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+    // Installs the baseline profile that :baselineprofile generates on a device.
+    implementation(libs.androidx.profileinstaller)
 
     ksp(libs.androidx.hilt.compiler)
 
+    // Baseline profiles are produced by the :baselineprofile test module and copied into
+    // app/src/main/generated/baselineProfiles by the androidx.baselineprofile plugin.
+    baselineProfile(project(":baselineprofile"))
+
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     testImplementation(libs.junit)
 }
