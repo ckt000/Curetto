@@ -12,7 +12,9 @@ import android.content.res.Resources
 import android.os.Build
 import android.os.PersistableBundle
 import android.provider.Settings
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarVisuals
 import androidx.core.net.toUri
 import app.curetto.addon.api.AddonContract
 import app.curetto.addon.api.AddonEffect
@@ -29,6 +31,23 @@ import java.time.format.DateTimeFormatter
 
 private val LOG_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm:ss")
 
+private const val MIN_LOG_TIMESTAMP_MS = 0L
+private const val MAX_LOG_TIMESTAMP_MS = 253_402_300_799_999L
+private const val UNKNOWN_LOG_TIME = "--:--:--"
+
+/** Snackbar visuals carrying the add-on's error flag so the host can style failures. */
+internal data class AddonSnackbarVisuals(
+    override val message: String,
+    val isError: Boolean = false,
+    override val actionLabel: String? = null,
+    override val withDismissAction: Boolean = false,
+    override val duration: SnackbarDuration = if (isError) {
+        SnackbarDuration.Long
+    } else {
+        SnackbarDuration.Short
+    }
+) : SnackbarVisuals
+
 internal suspend fun executeAddonEffect(
     effect: AddonEffect,
     context: Context,
@@ -42,7 +61,7 @@ internal suspend fun executeAddonEffect(
         is CopyToClipboard -> {
             copyToClipboard(context, effect.label, effect.text, effect.sensitive)
             snackbarHostState.showSnackbar(
-                resources.getString(R.string.addon_copied, effect.label)
+                AddonSnackbarVisuals(resources.getString(R.string.addon_copied, effect.label))
             )
         }
         is StartAddonForegroundService -> onStartService(effect.serviceClassName)
@@ -50,7 +69,10 @@ internal suspend fun executeAddonEffect(
             val started = tryStartActivity(context, appDetailsIntent(packageName))
             if (!started) {
                 snackbarHostState.showSnackbar(
-                    resources.getString(R.string.addon_open_settings_failed)
+                    AddonSnackbarVisuals(
+                        message = resources.getString(R.string.addon_open_settings_failed),
+                        isError = true
+                    )
                 )
             }
         }
@@ -62,7 +84,10 @@ internal suspend fun executeAddonEffect(
                 )
             if (!started) {
                 snackbarHostState.showSnackbar(
-                    resources.getString(R.string.addon_open_settings_failed)
+                    AddonSnackbarVisuals(
+                        message = resources.getString(R.string.addon_open_settings_failed),
+                        isError = true
+                    )
                 )
             }
         }
@@ -73,7 +98,10 @@ internal suspend fun executeAddonEffect(
                 tryStartActivity(context, appDetailsIntent(packageName))
             if (!started) {
                 snackbarHostState.showSnackbar(
-                    resources.getString(R.string.addon_open_settings_failed)
+                    AddonSnackbarVisuals(
+                        message = resources.getString(R.string.addon_open_settings_failed),
+                        isError = true
+                    )
                 )
             }
         }
@@ -81,7 +109,10 @@ internal suspend fun executeAddonEffect(
             val expectedClass = allowedPermissionActivityClassName?.takeIf { it.isNotBlank() }
             if (expectedClass == null || expectedClass != effect.activityClassName) {
                 snackbarHostState.showSnackbar(
-                    resources.getString(R.string.addon_permission_activity_failed)
+                    AddonSnackbarVisuals(
+                        message = resources.getString(R.string.addon_permission_activity_failed),
+                        isError = true
+                    )
                 )
                 return
             }
@@ -91,11 +122,16 @@ internal suspend fun executeAddonEffect(
             )
             if (!started) {
                 snackbarHostState.showSnackbar(
-                    resources.getString(R.string.addon_permission_activity_failed)
+                    AddonSnackbarVisuals(
+                        message = resources.getString(R.string.addon_permission_activity_failed),
+                        isError = true
+                    )
                 )
             }
         }
-        is ShowMessage -> snackbarHostState.showSnackbar(effect.message)
+        is ShowMessage -> snackbarHostState.showSnackbar(
+            AddonSnackbarVisuals(message = effect.message, isError = effect.isError)
+        )
     }
 }
 
@@ -111,11 +147,11 @@ private fun permissionActivityIntent(
 ): Intent = Intent().apply {
     component = ComponentName(packageName, effect.activityClassName)
     putExtra(AddonContract.EXTRA_REQUEST_NOTIFICATIONS, effect.requestNotifications)
-    putExtra(AddonContract.EXTRA_RESET_QUOTA, effect.resetQuota)
     putExtra(
         AddonContract.EXTRA_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
         effect.requestIgnoreBatteryOptimizations
     )
+    putExtra(AddonContract.EXTRA_REQUEST_LOCAL_NETWORK, effect.requestLocalNetwork)
     val locales = resources.configuration.locales
     if (!locales.isEmpty) {
         val localeTag = locales[0].toLanguageTag()
@@ -150,5 +186,9 @@ internal fun copyToClipboard(context: Context, label: String, text: String, sens
     clipboard.setPrimaryClip(clip)
 }
 
-internal fun formatLogTime(timestampMs: Long): String =
-    LOG_TIME_FORMATTER.format(Instant.ofEpochMilli(timestampMs).atZone(ZoneId.systemDefault()))
+internal fun formatLogTime(timestampMs: Long): String {
+    val clamped = timestampMs.coerceIn(MIN_LOG_TIMESTAMP_MS, MAX_LOG_TIMESTAMP_MS)
+    return runCatching {
+        LOG_TIME_FORMATTER.format(Instant.ofEpochMilli(clamped).atZone(ZoneId.systemDefault()))
+    }.getOrDefault(UNKNOWN_LOG_TIME)
+}

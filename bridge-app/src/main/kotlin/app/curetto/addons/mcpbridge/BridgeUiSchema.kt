@@ -18,7 +18,6 @@ import app.curetto.addon.api.FooterLines
 import app.curetto.addon.api.LaunchAddonPermissionActivity
 import app.curetto.addon.api.LogList
 import app.curetto.addon.api.OpenNotificationSettings
-import app.curetto.addon.api.StartAddonForegroundService
 import app.curetto.addon.api.StatusRow
 import app.curetto.addon.api.TextInputDialog
 import app.curetto.addons.R
@@ -35,7 +34,7 @@ internal data class BridgeUiState(
     val health: BridgeHealth,
     val ignoringBatteryOptimization: Boolean,
     val notificationsGranted: Boolean,
-    val quotaExhausted: Boolean,
+    val localNetworkGranted: Boolean,
     val isRunning: Boolean,
     val port: Int,
     val error: String?,
@@ -58,7 +57,7 @@ internal object BridgeUiSchema {
         val permissionElements = buildPermissionElements(
             strings = strings,
             notificationsGranted = state.notificationsGranted,
-            quotaExhausted = state.quotaExhausted
+            localNetworkGranted = state.localNetworkGranted
         )
         val serviceElements = buildServiceElements(
             strings = strings,
@@ -234,7 +233,7 @@ internal object BridgeUiSchema {
     private fun buildPermissionElements(
         strings: BridgeStringProvider,
         notificationsGranted: Boolean,
-        quotaExhausted: Boolean
+        localNetworkGranted: Boolean
     ): List<AddonUiElement> = buildList {
         if (!notificationsGranted) {
             add(
@@ -261,24 +260,24 @@ internal object BridgeUiSchema {
                 )
             )
         }
-        if (quotaExhausted) {
+        if (!localNetworkGranted) {
             add(
                 Banner(
-                    text = strings.get(R.string.service_error_timeout),
-                    tone = AddonTone.ERROR,
-                    actionLabel = strings.get(R.string.quota_reset_action),
+                    text = strings.get(R.string.local_network_permission_banner),
+                    tone = AddonTone.WARNING,
+                    actionLabel = strings.get(R.string.local_network_permission_action),
                     trigger = EffectTrigger(
                         LaunchAddonPermissionActivity(
                             activityClassName =
                             McpBridgeAddonHandler.PERMISSION_ACTIVITY_CLASS_NAME,
-                            resetQuota = true
+                            requestLocalNetwork = true
                         )
                     ),
-                    testTag = "bridge_quota_banner"
+                    testTag = "bridge_local_network_banner"
                 )
             )
         }
-        if (notificationsGranted && !quotaExhausted) {
+        if (notificationsGranted && localNetworkGranted) {
             add(
                 StatusRow(
                     label = "",
@@ -324,13 +323,15 @@ internal object BridgeUiSchema {
                         R.string.service_start_button
                     }
                 ),
-                trigger = if (isRunning) {
-                    ActionTrigger(McpBridgeAddonHandler.ACTION_STOP)
-                } else {
-                    EffectTrigger(
-                        StartAddonForegroundService(McpBridgeAddonHandler.SERVICE_CLASS_NAME)
-                    )
-                },
+                // Starting goes through the add-on's own action so it can request the local-network
+                // permission through the transparent permission activity before the endpoint binds.
+                trigger = ActionTrigger(
+                    if (isRunning) {
+                        McpBridgeAddonHandler.ACTION_STOP
+                    } else {
+                        McpBridgeAddonHandler.ACTION_START
+                    }
+                ),
                 primary = true,
                 testTag = "bridge_service_toggle_button"
             )

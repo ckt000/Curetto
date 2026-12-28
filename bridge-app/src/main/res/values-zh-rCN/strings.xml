@@ -26,11 +26,8 @@
     <string name="notification_permission_banner">尚未授予通知权限，允许后服务状态通知才能正常显示。</string>
     <string name="notification_permission_action">允许通知</string>
     <string name="notification_settings_action">打开通知设置</string>
-    <string name="quota_reset_action">恢复配额</string>
-    <string name="quota_reset_title">配额已恢复</string>
-    <string name="quota_reset_message">后台数据同步配额已刷新，可重新启动 MCP 服务。</string>
-    <string name="quota_reset_confirm">知道了</string>
-    <string name="quota_badge">配额已用尽</string>
+    <string name="local_network_permission_banner">尚未授予本地网络访问权限，MCP 端点无法接受连接。</string>
+    <string name="local_network_permission_action">允许本地网络</string>
     <string name="badge_running">运行中</string>
     <string name="service_title">MCP 服务</string>
     <string name="service_running">运行中 http://127.0.0.1:%1$d/mcp</string>
@@ -69,8 +66,8 @@
     <string name="clipboard_label_bearer_token">Bearer Token</string>
     <string name="clipboard_label_config">MCP 客户端配置</string>
     <string name="clipboard_label_prompt">AI 排序任务 Prompt</string>
-    <string name="service_error_timeout">系统后台数据同步配额已达上限，服务已自动停止</string>
     <string name="service_error_start_failed">无法启动 MCP 服务</string>
+    <string name="service_error_local_network">未授予本地网络访问权限，端点未启动</string>
     <string name="ipc_error_no_response">Curetto 主应用未响应</string>
     <string name="ipc_error_not_ready">Curetto 主应用未就绪</string>
     <string name="ipc_error_no_response_method">Curetto 主应用未响应 %1$s</string>

@@ -2,9 +2,7 @@ package app.curetto.addons.runtime
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ActivityNotFoundException
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -12,18 +10,13 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.core.net.toUri
 import app.curetto.addon.api.AddonContract
-import app.curetto.addons.R
 
 /**
  * Transparent helper activity requested by the host to prompt for the notification permission,
- * request battery-optimization exemption, and/or acknowledge that the dataSync
- * foreground-service quota has been reset.
+ * request the local-network permission, and/or request battery-optimization exemption.
  */
 class AddonPermissionActivity : Activity() {
-    private var resetQuota = false
     private var requestIgnoreBatteryOptimizations = false
-    private var localizedContext: Context? = null
-    private var quotaDialog: AlertDialog? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,7 +24,6 @@ class AddonPermissionActivity : Activity() {
             AddonContract.EXTRA_REQUEST_NOTIFICATIONS,
             false
         )
-        resetQuota = intent.getBooleanExtra(AddonContract.EXTRA_RESET_QUOTA, false)
         requestIgnoreBatteryOptimizations = intent.getBooleanExtra(
             AddonContract.EXTRA_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
             false
@@ -41,8 +33,6 @@ class AddonPermissionActivity : Activity() {
         if (requestedLocale != null) {
             AddonHostPreferences.updateHostLocaleTagAsync(applicationContext, requestedLocale)
         }
-        val effectiveLocaleTag = requestedLocale ?: AddonHostPreferences.cachedHostLocaleTag()
-        localizedContext = AddonLocaleHelper.localizedContext(this, effectiveLocaleTag)
         val needsNotificationPermission = requestNotifications &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
@@ -57,46 +47,39 @@ class AddonPermissionActivity : Activity() {
         }
     }
 
-    override fun onDestroy() {
-        quotaDialog?.dismiss()
-        quotaDialog = null
-        super.onDestroy()
-    }
-
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_CODE_POST_NOTIFICATIONS) {
-            proceedAfterNotifications()
+        when (requestCode) {
+            REQUEST_CODE_POST_NOTIFICATIONS -> proceedAfterNotifications()
+            REQUEST_CODE_LOCAL_NETWORK -> proceedAfterLocalNetwork()
         }
     }
 
     private fun proceedAfterNotifications() {
-        if (!resetQuota) {
-            proceedAfterQuota()
-            return
+        // The add-on's only function is a loopback endpoint, and Android 17 requires
+        // ACCESS_LOCAL_NETWORK for accepting an incoming TCP connection. The request is made
+        // whenever the permission is still missing, not only when the host forwarded the extra,
+        // because a host that predates EXTRA_REQUEST_LOCAL_NETWORK never sends it.
+        if (needsLocalNetworkPermission()) {
+            requestPermissions(
+                arrayOf(Manifest.permission.ACCESS_LOCAL_NETWORK),
+                REQUEST_CODE_LOCAL_NETWORK
+            )
+        } else {
+            proceedAfterLocalNetwork()
         }
-        val context = localizedContext ?: this
-        quotaDialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(context.getString(R.string.quota_reset_title))
-            .setMessage(context.getString(R.string.quota_reset_message))
-            .setPositiveButton(context.getString(R.string.quota_reset_confirm)) { _, _ ->
-                quotaDialog = null
-                AddonRuntimeState.clearQuotaExhausted()
-                proceedAfterQuota()
-            }
-            .setOnCancelListener {
-                quotaDialog = null
-                // Canceling must NOT clear the quota-exhausted warning state.
-                finish()
-            }
-            .show()
     }
 
-    private fun proceedAfterQuota() {
+    private fun needsLocalNetworkPermission(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.CINNAMON_BUN &&
+            checkSelfPermission(Manifest.permission.ACCESS_LOCAL_NETWORK) !=
+            PackageManager.PERMISSION_GRANTED
+
+    private fun proceedAfterLocalNetwork() {
         if (!requestIgnoreBatteryOptimizations) {
             finish()
             return
@@ -137,5 +120,6 @@ class AddonPermissionActivity : Activity() {
 
     companion object {
         private const val REQUEST_CODE_POST_NOTIFICATIONS = 1
+        private const val REQUEST_CODE_LOCAL_NETWORK = 2
     }
 }

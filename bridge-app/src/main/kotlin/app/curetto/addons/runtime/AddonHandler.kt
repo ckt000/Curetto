@@ -5,20 +5,26 @@ import app.curetto.addon.api.AddonActionResponse
 import app.curetto.addon.api.AddonDescriptor
 import app.curetto.addon.api.AddonStatus
 
-/** One headless add-on hosted by this package. */
+/**
+ * One headless add-on hosted by this package.
+ *
+ * Every entry point suspends so an implementation can do nested IPC and disk reads without
+ * blocking a thread; [AddonsControlProvider] runs them on its own worker dispatcher and bounds
+ * how long the Binder caller waits.
+ */
 interface AddonHandler {
     val addonId: String
 
-    fun describe(context: Context, localeTag: String?): AddonDescriptor
+    suspend fun describe(context: Context, localeTag: String?): AddonDescriptor
 
-    fun status(context: Context, localeTag: String?): AddonStatus
+    suspend fun status(context: Context, localeTag: String?): AddonStatus
 
-    fun performAction(
+    suspend fun performAction(
         context: Context,
         actionId: String,
         input: String?,
         localeTag: String?
     ): AddonActionResponse
 
-    fun stop(context: Context)
+    suspend fun stop(context: Context)
 }

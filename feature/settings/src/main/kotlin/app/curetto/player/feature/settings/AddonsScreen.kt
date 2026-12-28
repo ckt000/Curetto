@@ -3,7 +3,6 @@ package app.curetto.player.feature.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -125,14 +124,12 @@ fun AddonsScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AddonRow(addon: InstalledAddon, onOpen: () -> Unit) {
     val status = addon.status
     val statusText = status?.statusLabel?.takeIf { it.isNotBlank() }
         ?: status?.badgeText?.takeIf { it.isNotBlank() }
     val forceStopped = addon.isForceStopped || !addon.isAvailable
-    val quotaExhausted = status?.quotaExhausted == true
     Card(
         onClick = onOpen,
         modifier = Modifier
@@ -170,7 +167,7 @@ private fun AddonRow(addon: InstalledAddon, onOpen: () -> Unit) {
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (statusText != null || forceStopped || quotaExhausted) {
+                if (statusText != null || forceStopped) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -187,13 +184,6 @@ private fun AddonRow(addon: InstalledAddon, onOpen: () -> Unit) {
                                 text = stringResource(R.string.addon_badge_force_stopped),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                        if (quotaExhausted) {
-                            Text(
-                                text = stringResource(R.string.addon_badge_quota_exhausted),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.tertiary
                             )
                         }
                     }

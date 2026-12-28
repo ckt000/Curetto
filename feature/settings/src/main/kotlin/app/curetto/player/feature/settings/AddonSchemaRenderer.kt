@@ -2,13 +2,16 @@ package app.curetto.player.feature.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -24,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,6 +56,23 @@ import app.curetto.addon.api.StatusRow
 import app.curetto.addon.api.TextInputDialog
 
 private const val SENSITIVE_PREVIEW_MAX_LINES = 3
+
+/** Bounds applied to an add-on supplied schema before any of it is rendered. */
+internal const val MAX_TOP_LEVEL_SECTIONS = 64
+private const val MAX_SECTION_ELEMENTS = 64
+private const val MAX_NESTING_DEPTH = 4
+private const val MAX_LOG_ENTRIES = 100
+private const val MAX_CHIP_OPTIONS = 64
+private const val MAX_FOOTER_LINES = 32
+private const val MAX_RENDERED_STRING_LENGTH = 512
+
+/** Clamps one add-on supplied string so a single element cannot flood the composition. */
+private fun String.clampedForRender(): String {
+    if (length <= MAX_RENDERED_STRING_LENGTH) return this
+    var end = MAX_RENDERED_STRING_LENGTH - 1
+    if (this[end - 1].isHighSurrogate()) end -= 1
+    return substring(0, end) + "…"
+}
 
 internal data class KeyedElement(val stableKey: String, val element: AddonUiElement)
 
@@ -89,11 +110,13 @@ internal fun RenderAddonElement(
     isActionInFlight: Boolean,
     onAction: (String, String?) -> Unit,
     onEffect: (AddonEffect) -> Unit,
-    onCopy: (CopyableField) -> Unit
+    onCopy: (CopyableField) -> Unit,
+    depth: Int = 0
 ) {
     when (element) {
         is AddonCardSection -> AddonCardSectionView(
             element = element,
+            depth = depth,
             isActionInFlight = isActionInFlight,
             onAction = onAction,
             onEffect = onEffect,
@@ -125,6 +148,7 @@ private fun dispatchTrigger(
 @Composable
 private fun AddonCardSectionView(
     element: AddonCardSection,
+    depth: Int,
     isActionInFlight: Boolean,
     onAction: (String, String?) -> Unit,
     onEffect: (AddonEffect) -> Unit,
@@ -140,25 +164,28 @@ private fun AddonCardSectionView(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = element.title,
+                text = element.title.clampedForRender(),
                 style = MaterialTheme.typography.titleMedium
             )
             element.subtitle?.takeIf { it.isNotBlank() }?.let { subtitle ->
                 Text(
-                    text = subtitle,
+                    text = subtitle.clampedForRender(),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            keyElements(element.elements).forEach { keyed ->
-                key(keyed.stableKey) {
-                    RenderAddonElement(
-                        element = keyed.element,
-                        isActionInFlight = isActionInFlight,
-                        onAction = onAction,
-                        onEffect = onEffect,
-                        onCopy = onCopy
-                    )
+            if (depth < MAX_NESTING_DEPTH) {
+                keyElements(element.elements.take(MAX_SECTION_ELEMENTS)).forEach { keyed ->
+                    key(keyed.stableKey) {
+                        RenderAddonElement(
+                            element = keyed.element,
+                            depth = depth + 1,
+                            isActionInFlight = isActionInFlight,
+                            onAction = onAction,
+                            onEffect = onEffect,
+                            onCopy = onCopy
+                        )
+                    }
                 }
             }
         }
@@ -182,13 +209,13 @@ private fun StatusRowView(element: StatusRow) {
     ) {
         if (element.label.isNotBlank()) {
             Text(
-                text = element.label,
+                text = element.label.clampedForRender(),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
         Text(
-            text = element.value,
+            text = element.value.clampedForRender(),
             style = MaterialTheme.typography.bodyMedium,
             color = valueColor
         )
@@ -229,7 +256,7 @@ private fun BannerView(
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
-                text = element.text,
+                text = element.text.clampedForRender(),
                 style = MaterialTheme.typography.bodySmall
             )
             val label = element.actionLabel
@@ -240,7 +267,7 @@ private fun BannerView(
                     onClick = { dispatchTrigger(trigger, onAction, onEffect) },
                     enabled = !actionDisabled
                 ) {
-                    Text(text = label)
+                    Text(text = label.clampedForRender())
                 }
             }
         }
@@ -265,7 +292,7 @@ private fun ActionButtonView(
             enabled = enabled,
             modifier = buttonModifier
         ) {
-            Text(text = element.label)
+            Text(text = element.label.clampedForRender())
         }
     } else {
         OutlinedButton(
@@ -273,12 +300,11 @@ private fun ActionButtonView(
             enabled = enabled,
             modifier = buttonModifier
         ) {
-            Text(text = element.label)
+            Text(text = element.label.clampedForRender())
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChoiceChipsView(
     element: ChoiceChips,
@@ -293,7 +319,7 @@ private fun ChoiceChipsView(
     ) {
         if (element.label.isNotBlank()) {
             Text(
-                text = element.label,
+                text = element.label.clampedForRender(),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -302,7 +328,7 @@ private fun ChoiceChipsView(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            element.options.forEach { option ->
+            element.options.take(MAX_CHIP_OPTIONS).forEach { option ->
                 FilterChip(
                     selected = option.id == element.selectedId,
                     onClick = {
@@ -311,7 +337,7 @@ private fun ChoiceChipsView(
                             AddonCodec.encodeSingleValueInput(option.id)
                         )
                     },
-                    label = { Text(text = option.label) },
+                    label = { Text(text = option.label.clampedForRender()) },
                     enabled = element.enabled && !isActionInFlight,
                     modifier = Modifier.optionalTestTag(option.testTag)
                 )
@@ -327,12 +353,24 @@ private fun TextInputDialogView(
     onAction: (String, String?) -> Unit
 ) {
     var showDialog by rememberSaveable { mutableStateOf(false) }
-    var input by rememberSaveable { mutableStateOf(element.initialValue) }
+    val inputState = rememberTextFieldState(element.initialValue.clampedForRender())
+    val input = inputState.text.toString()
     val minValue = element.minValue ?: Int.MIN_VALUE
     val maxValue = element.maxValue ?: Int.MAX_VALUE
+    // Applied to user edits only, exactly like the previous onValueChange guard: resetting the
+    // field from the trigger button bypasses it.
+    val numericFilter = remember(element.numeric, minValue) {
+        if (element.numeric) {
+            InputTransformation.byValue { _, proposed ->
+                filterNumericInput(proposed.toString(), allowNegative = minValue < 0)
+            }
+        } else {
+            null
+        }
+    }
     OutlinedButton(
         onClick = {
-            input = element.initialValue
+            inputState.setTextAndPlaceCursorAtEnd(element.initialValue.clampedForRender())
             showDialog = true
         },
         enabled = element.enabled && !isActionInFlight,
@@ -340,7 +378,7 @@ private fun TextInputDialogView(
             .fillMaxWidth()
             .optionalTestTag(element.testTag)
     ) {
-        Text(text = element.triggerLabel)
+        Text(text = element.triggerLabel.clampedForRender())
     }
     if (showDialog) {
         val valid = if (element.numeric) {
@@ -351,28 +389,22 @@ private fun TextInputDialogView(
         val showError = input.isNotEmpty() && !valid
         AlertDialog(
             onDismissRequest = { showDialog = false },
-            title = { Text(text = element.title) },
+            title = { Text(text = element.title.clampedForRender()) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     element.message?.let { message ->
                         Text(
-                            text = message,
+                            text = message.clampedForRender(),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     OutlinedTextField(
-                        value = input,
-                        onValueChange = { value ->
-                            input = if (element.numeric) {
-                                filterNumericInput(value, allowNegative = minValue < 0)
-                            } else {
-                                value
-                            }
-                        },
-                        label = { Text(text = element.fieldLabel) },
-                        singleLine = true,
+                        state = inputState,
+                        label = { Text(text = element.fieldLabel.clampedForRender()) },
+                        lineLimits = TextFieldLineLimits.SingleLine,
                         isError = showError,
+                        inputTransformation = numericFilter,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = if (element.numeric && minValue >= 0) {
                                 KeyboardType.Number
@@ -384,7 +416,7 @@ private fun TextInputDialogView(
                     val errorMessage = element.errorMessage
                     if (showError && errorMessage != null) {
                         Text(
-                            text = errorMessage,
+                            text = errorMessage.clampedForRender(),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -399,12 +431,12 @@ private fun TextInputDialogView(
                     },
                     enabled = valid && !isActionInFlight
                 ) {
-                    Text(text = element.confirmLabel)
+                    Text(text = element.confirmLabel.clampedForRender())
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDialog = false }) {
-                    Text(text = element.dismissLabel)
+                    Text(text = element.dismissLabel.clampedForRender())
                 }
             }
         )
@@ -425,13 +457,13 @@ private fun ConfirmDialogView(
             .fillMaxWidth()
             .optionalTestTag(element.testTag)
     ) {
-        Text(text = element.triggerLabel)
+        Text(text = element.triggerLabel.clampedForRender())
     }
     if (showDialog) {
         AlertDialog(
             onDismissRequest = { showDialog = false },
-            title = { Text(text = element.title) },
-            text = { Text(text = element.message) },
+            title = { Text(text = element.title.clampedForRender()) },
+            text = { Text(text = element.message.clampedForRender()) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -447,12 +479,12 @@ private fun ConfirmDialogView(
                         ButtonDefaults.textButtonColors()
                     }
                 ) {
-                    Text(text = element.confirmLabel)
+                    Text(text = element.confirmLabel.clampedForRender())
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDialog = false }) {
-                    Text(text = element.dismissLabel)
+                    Text(text = element.dismissLabel.clampedForRender())
                 }
             }
         )
@@ -471,12 +503,12 @@ private fun CopyableFieldView(element: CopyableField, onCopy: (CopyableField) ->
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                text = element.label,
+                text = element.label.clampedForRender(),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                text = element.value,
+                text = element.value.clampedForRender(),
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = if (element.sensitive) {
                     SENSITIVE_PREVIEW_MAX_LINES
@@ -493,7 +525,7 @@ private fun CopyableFieldView(element: CopyableField, onCopy: (CopyableField) ->
                 onClick = { onCopy(element) },
                 enabled = element.enabled && element.value.isNotEmpty()
             ) {
-                Text(text = element.copyLabel)
+                Text(text = element.copyLabel.clampedForRender())
             }
         }
     }
@@ -522,7 +554,7 @@ private fun LogListView(
             ) {
                 if (title != null) {
                     Text(
-                        text = title,
+                        text = title.clampedForRender(),
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f)
                     )
@@ -534,19 +566,19 @@ private fun LogListView(
                         onClick = { onAction(clearActionId, null) },
                         enabled = element.enabled && !isActionInFlight
                     ) {
-                        Text(text = clearLabel)
+                        Text(text = clearLabel.clampedForRender())
                     }
                 }
             }
         }
         if (element.entries.isEmpty()) {
             Text(
-                text = element.emptyText,
+                text = element.emptyText.clampedForRender(),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
-            element.entries.forEach { entry ->
+            element.entries.take(MAX_LOG_ENTRIES).forEach { entry ->
                 LogEntryRow(entry = entry)
             }
         }
@@ -575,7 +607,7 @@ private fun LogEntryRow(entry: AddonLogItem) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = entry.title,
+                    text = entry.title.clampedForRender(),
                     style = MaterialTheme.typography.labelLarge,
                     color = if (entry.isError) {
                         MaterialTheme.colorScheme.error
@@ -588,14 +620,14 @@ private fun LogEntryRow(entry: AddonLogItem) {
                 )
                 entry.badgeText?.let { badge ->
                     Text(
-                        text = badge,
+                        text = badge.clampedForRender(),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
             Text(
-                text = entry.summary,
+                text = entry.summary.clampedForRender(),
                 style = MaterialTheme.typography.bodySmall,
                 color = if (entry.isError) {
                     MaterialTheme.colorScheme.error
@@ -618,9 +650,9 @@ private fun FooterLinesView(element: FooterLines) {
             .optionalTestTag(element.testTag),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        element.lines.forEach { line ->
+        element.lines.take(MAX_FOOTER_LINES).forEach { line ->
             Text(
-                text = line,
+                text = line.clampedForRender(),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -104,7 +104,6 @@
     <string name="addon_detail_title">Add-on Details</string>
     <string name="addon_unavailable">This add-on is unavailable or not compatible</string>
     <string name="addon_badge_force_stopped">Force-stopped</string>
-    <string name="addon_badge_quota_exhausted">Quota exhausted</string>
     <string name="addon_force_stopped_warning">This add-on was force-stopped by the system. Activate it once to re-enable it.</string>
     <string name="addon_activate_addon">Activate Add-on</string>
     <string name="addon_auto_stop_countdown">Auto-stop in %1$s</string>

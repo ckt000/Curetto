@@ -90,6 +90,19 @@ internal fun hasNotificationPermission(context: Context): Boolean {
     ) == PackageManager.PERMISSION_GRANTED
 }
 
+/**
+ * Android 17 (API 37) gates "accepting an incoming TCP connection" behind the
+ * `ACCESS_LOCAL_NETWORK` runtime permission. Older platforms do not know the permission at all
+ * and would report it as denied, so they are treated as granted.
+ */
+internal fun hasLocalNetworkPermission(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN) return true
+    return ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.ACCESS_LOCAL_NETWORK
+    ) == PackageManager.PERMISSION_GRANTED
+}
+
 internal sealed interface BridgeHealth {
     data object Checking : BridgeHealth
 

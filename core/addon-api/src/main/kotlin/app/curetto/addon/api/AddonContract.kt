@@ -24,7 +24,12 @@ object AddonContract {
     const val EXTRA_INPUT = "input"
     const val RESULT_JSON = "result"
     const val EXTRA_REQUEST_NOTIFICATIONS = "requestNotifications"
-    const val EXTRA_RESET_QUOTA = "resetQuota"
     const val EXTRA_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS =
         "requestIgnoreBatteryOptimizations"
+
+    /**
+     * Asks the add-on's permission activity to request `ACCESS_LOCAL_NETWORK`. Hosts that predate
+     * this constant simply omit the extra; the add-on must therefore still prompt for it.
+     */
+    const val EXTRA_REQUEST_LOCAL_NETWORK = "requestLocalNetwork"
 }

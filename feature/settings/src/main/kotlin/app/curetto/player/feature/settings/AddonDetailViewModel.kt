@@ -111,6 +111,9 @@ class AddonDetailViewModel @AssistedInject constructor(
             try {
                 addonGateway.performAction(key.packageName, key.addonId, actionId, input)
                     .onSuccess { response ->
+                        response.effects.forEach { effect ->
+                            _events.send(AddonDetailEvent.Effect(effect))
+                        }
                         val message = response.message
                         if (message != null) {
                             _events.send(
@@ -125,9 +128,6 @@ class AddonDetailViewModel @AssistedInject constructor(
                                     detail = null
                                 )
                             )
-                        }
-                        response.effects.forEach { effect ->
-                            _events.send(AddonDetailEvent.Effect(effect))
                         }
                         syncStatus()
                     }

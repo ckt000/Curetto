@@ -22,7 +22,6 @@ data class AddonStatus(
     val isRunning: Boolean = false,
     val statusLabel: String = "",
     val badgeText: String? = null,
-    val quotaExhausted: Boolean = false,
     val countdownRemainingMs: Long? = null,
     val serverElapsedRealtimeMs: Long? = null,
     val schema: AddonUiSchema = AddonUiSchema()
@@ -103,16 +102,17 @@ data object OpenNotificationSettings : AddonEffect
 
 /**
  * Starts the add-on's transparent permission activity. The host forwards the corresponding
- * flags as [AddonContract.EXTRA_REQUEST_NOTIFICATIONS], [AddonContract.EXTRA_RESET_QUOTA],
- * and [AddonContract.EXTRA_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS].
+ * flags as [AddonContract.EXTRA_REQUEST_NOTIFICATIONS],
+ * [AddonContract.EXTRA_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS] and
+ * [AddonContract.EXTRA_REQUEST_LOCAL_NETWORK].
  */
 @Serializable
 @SerialName("launch_permission_activity")
 data class LaunchAddonPermissionActivity(
     val activityClassName: String,
     val requestNotifications: Boolean = false,
-    val resetQuota: Boolean = false,
-    val requestIgnoreBatteryOptimizations: Boolean = false
+    val requestIgnoreBatteryOptimizations: Boolean = false,
+    val requestLocalNetwork: Boolean = false
 ) : AddonEffect
 
 /** Shows a host message; [isError] selects the error presentation. */

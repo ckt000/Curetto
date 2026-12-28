@@ -41,8 +41,11 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
         protocolVersionHeader: String? = null
     ): McpDispatchResponse {
         val root = try {
+            if (exceedsMaxNestingDepth(body)) {
+                return errorResponse(null, -32700, "Parse error")
+            }
             json.parseToJsonElement(body)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             return errorResponse(null, -32700, "Parse error")
         }
         return when (root) {
@@ -186,6 +189,12 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
     private fun callSearchTracks(arguments: JsonObject): ToolCallOutcome {
         val query = arguments["query"].strictString()
             ?: return ToolCallOutcome.ProtocolError(-32602, "query is required")
+        if (query.length > MAX_QUERY_LENGTH) {
+            return ToolCallOutcome.ProtocolError(
+                -32602,
+                "query exceeds maximum length of $MAX_QUERY_LENGTH characters"
+            )
+        }
         return ipcClient.searchTracks(query).fold(
             onSuccess = { jsonText ->
                 McpLogBus.record(
@@ -210,13 +219,15 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
                 "items exceeds maximum batch size of $MAX_UPSERT_ITEMS"
             )
         }
+        val sanitizedItems = ArrayList<JsonElement>(items.size)
         for (element in items) {
             val item = element as? JsonObject
             if (item == null || !isValidUpsertItem(item)) {
                 return ToolCallOutcome.ProtocolError(-32602, INVALID_UPSERT_ITEM_MESSAGE)
             }
+            sanitizedItems.add(sanitizedUpsertItem(item))
         }
-        return ipcClient.upsertSortKeys(items.toString()).fold(
+        return ipcClient.upsertSortKeys(JsonArray(sanitizedItems).toString()).fold(
             onSuccess = { jsonText ->
                 val counts = parseUpsertCounts(json, jsonText)
                 val updated = counts?.first ?: 0
@@ -230,6 +241,40 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
             },
             onFailure = { error -> recordAndReturnError(TOOL_UPSERT_SORT_KEYS, error) }
         )
+    }
+
+    /** Rebuilds one item from the schema's known keys so unknown fields never reach the host. */
+    private fun sanitizedUpsertItem(item: JsonObject): JsonObject = buildJsonObject {
+        item["trackFingerprint"].strictString()?.let { put("trackFingerprint", it) }
+        item["semanticKey"].strictString()?.let { put("semanticKey", it) }
+        item["titleSortKey"].strictString()?.let { put("titleSortKey", it) }
+        item["artistSortKey"].strictString()?.let { put("artistSortKey", it) }
+    }
+
+    /** Returns whether [body] nests containers deeper than the recursive parser tolerates. */
+    private fun exceedsMaxNestingDepth(body: String): Boolean {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (char in body) {
+            if (inString) {
+                when {
+                    escaped -> escaped = false
+                    char == '\\' -> escaped = true
+                    char == '"' -> inString = false
+                }
+                continue
+            }
+            when (char) {
+                '"' -> inString = true
+                '{', '[' -> {
+                    depth += 1
+                    if (depth > MAX_JSON_DEPTH) return true
+                }
+                '}', ']' -> depth -= 1
+            }
+        }
+        return false
     }
 
     private fun callGetPlaybackStats(arguments: JsonObject): ToolCallOutcome {
@@ -471,6 +516,8 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
         const val ERROR_CODE_HEADER_MISMATCH = -32020
         const val ERROR_CODE_UNSUPPORTED_PROTOCOL_VERSION = -32022
         const val MAX_UPSERT_ITEMS = McpToolSchemas.MAX_UPSERT_ITEMS
+        private const val MAX_JSON_DEPTH = 64
+        private const val MAX_QUERY_LENGTH = 200
         private const val SERVER_NAME = "curetto-sortkey-bridge"
         private const val SERVER_VERSION = "1.0.0"
         private const val DEFAULT_LIMIT = 50

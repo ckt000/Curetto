@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -25,9 +28,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -43,6 +48,9 @@ import app.curetto.player.core.designsystem.component.SectionHeader
 import app.curetto.player.core.model.FilterRule
 import app.curetto.player.core.model.RuleMatchType
 import app.curetto.player.core.model.RuleTargetField
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.snapshotFlow
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun FilterRulesSection(
@@ -53,6 +61,11 @@ internal fun FilterRulesSection(
     onDelete: (FilterRule) -> Unit,
     onAddClick: () -> Unit
 ) {
+    val testerState = rememberTextFieldState(testText)
+    val currentOnTestTextChange by rememberUpdatedState(onTestTextChange)
+    LaunchedEffect(testerState) {
+        snapshotFlow { testerState.text.toString() }.collect { currentOnTestTextChange(it) }
+    }
     Column {
         SectionHeader(
             title = stringResource(R.string.filter_rules_title),
@@ -86,12 +99,11 @@ internal fun FilterRulesSection(
                     style = MaterialTheme.typography.titleSmall
                 )
                 OutlinedTextField(
-                    value = testText,
-                    onValueChange = onTestTextChange,
+                    state = testerState,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("settings_rule_tester_input"),
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     label = { Text(text = stringResource(R.string.rule_tester_input_label)) },
                     placeholder = {
                         Text(text = stringResource(R.string.rule_tester_placeholder))
@@ -139,7 +151,11 @@ internal fun FilterRulesSection(
 
 @Composable
 private fun RuleTesterResults(rules: List<FilterRule>, testText: String) {
-    val evaluations = remember(rules, testText) { evaluateFilterRules(rules, testText) }
+    // Evaluation is bounded but still off the main thread so a keystroke never blocks a frame.
+    var evaluations by remember { mutableStateOf<List<RuleTestEvaluation>>(emptyList()) }
+    LaunchedEffect(rules, testText) {
+        evaluations = withContext(Dispatchers.Default) { evaluateFilterRules(rules, testText) }
+    }
     if (rules.isEmpty()) {
         Text(
             text = stringResource(R.string.rule_tester_empty),
@@ -300,13 +316,23 @@ internal fun AddRuleDialog(
         maxDurationSec: Int?
     ) -> Unit
 ) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var pattern by rememberSaveable { mutableStateOf("") }
     var matchType by rememberSaveable { mutableStateOf(RuleMatchType.CONTAINS_IGNORE_CASE) }
     var targetField by rememberSaveable { mutableStateOf(RuleTargetField.TITLE_OR_FILENAME) }
-    var maxDurationSecText by rememberSaveable { mutableStateOf("") }
+    val nameState = rememberTextFieldState()
+    val patternState = rememberTextFieldState()
+    val maxDurationState = rememberTextFieldState()
+    val name = nameState.text.toString()
+    val patternText = patternState.text.toString()
+    val maxDurationSecText = maxDurationState.text.toString()
+    // Digits only, matching the previous onValueChange guard; a pasted "1a2" now keeps "12"
+    // instead of rejecting the whole edit.
+    val digitsOnly = remember {
+        InputTransformation.byValue { _, proposed ->
+            proposed.filter { char -> char.isDigit() }
+        }
+    }
 
-    val trimmedPattern = pattern.trim()
+    val trimmedPattern = patternText.trim()
     val patternInvalid = matchType == RuleMatchType.REGEX &&
         trimmedPattern.isNotEmpty() &&
         !isValidRulePattern(trimmedPattern, matchType)
@@ -327,16 +353,15 @@ internal fun AddRuleDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedTextField(
-                    value = name,
-                    onValueChange = { value -> name = value },
+                    state = nameState,
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text(text = stringResource(R.string.rule_name_label)) },
-                    singleLine = true
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    label = { Text(text = stringResource(R.string.rule_name_label)) }
                 )
                 OutlinedTextField(
-                    value = pattern,
-                    onValueChange = { value -> pattern = value },
+                    state = patternState,
                     modifier = Modifier.fillMaxWidth(),
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     label = { Text(text = stringResource(R.string.rule_pattern_label)) },
                     placeholder = {
                         Text(
@@ -347,7 +372,6 @@ internal fun AddRuleDialog(
                             }
                         )
                     },
-                    singleLine = true,
                     isError = patternInvalid,
                     supportingText = if (patternInvalid) {
                         { Text(text = stringResource(R.string.rule_invalid_regex)) }
@@ -389,15 +413,11 @@ internal fun AddRuleDialog(
                     onClick = { targetField = RuleTargetField.ARTIST }
                 )
                 OutlinedTextField(
-                    value = maxDurationSecText,
-                    onValueChange = { value ->
-                        if (value.all { it.isDigit() }) {
-                            maxDurationSecText = value
-                        }
-                    },
+                    state = maxDurationState,
                     modifier = Modifier.fillMaxWidth(),
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    inputTransformation = digitsOnly,
                     label = { Text(text = stringResource(R.string.rule_max_duration_label)) },
-                    singleLine = true,
                     isError = maxDurationInvalid,
                     supportingText = if (maxDurationInvalid) {
                         { Text(text = stringResource(R.string.rule_max_duration_error)) }

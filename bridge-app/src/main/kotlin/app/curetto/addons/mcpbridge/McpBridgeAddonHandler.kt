@@ -7,6 +7,7 @@ import app.curetto.addon.api.AddonCodec
 import app.curetto.addon.api.AddonContract
 import app.curetto.addon.api.AddonDescriptor
 import app.curetto.addon.api.AddonStatus
+import app.curetto.addon.api.LaunchAddonPermissionActivity
 import app.curetto.addon.api.ShowMessage
 import app.curetto.addon.api.StartAddonForegroundService
 import app.curetto.addons.BuildConfig
@@ -17,9 +18,8 @@ import app.curetto.addons.mcpbridge.service.BridgeMcpService
 import app.curetto.addons.mcpbridge.service.BridgeRuntime
 import app.curetto.addons.runtime.AddonHandler
 import app.curetto.addons.runtime.AddonLocaleHelper
-import app.curetto.addons.runtime.AddonRuntimeState
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Headless add-on handler for the local MCP bridge. */
@@ -32,7 +32,7 @@ class McpBridgeAddonHandler : AddonHandler {
     private val settingsCacheLock = Any()
     private var lastKnownSettings: CachedSettings? = null
 
-    override fun describe(context: Context, localeTag: String?): AddonDescriptor {
+    override suspend fun describe(context: Context, localeTag: String?): AddonDescriptor {
         val localizedContext = AddonLocaleHelper.localizedContext(context, localeTag)
         return AddonDescriptor(
             addonId = ADDON_ID,
@@ -46,7 +46,7 @@ class McpBridgeAddonHandler : AddonHandler {
         )
     }
 
-    override fun status(context: Context, localeTag: String?): AddonStatus {
+    override suspend fun status(context: Context, localeTag: String?): AddonStatus {
         val localizedContext = AddonLocaleHelper.localizedContext(context, localeTag)
         val snapshot = runBounded(PROVIDER_CALL_TIMEOUT_MS) {
             val preferences = BridgePreferences(context)
@@ -75,7 +75,6 @@ class McpBridgeAddonHandler : AddonHandler {
         }
         val settings = snapshot.settings
         val serviceState = BridgeRuntime.state.value
-        val quotaExhausted = AddonRuntimeState.dataSyncQuotaExhausted.value
         val strings = object : BridgeStringProvider {
             override fun get(id: Int, vararg args: Any): String = if (args.isEmpty()) {
                 localizedContext.getString(id)
@@ -89,7 +88,7 @@ class McpBridgeAddonHandler : AddonHandler {
                 health = snapshot.health,
                 ignoringBatteryOptimization = isIgnoringBatteryOptimizations(context),
                 notificationsGranted = hasNotificationPermission(context),
-                quotaExhausted = quotaExhausted,
+                localNetworkGranted = hasLocalNetworkPermission(context),
                 isRunning = serviceState.isRunning,
                 port = if (serviceState.isRunning) serviceState.port else settings.port,
                 error = serviceState.error,
@@ -106,16 +105,15 @@ class McpBridgeAddonHandler : AddonHandler {
         } else {
             localizedContext.getString(R.string.service_stopped)
         }
-        val badgeText = when {
-            quotaExhausted -> localizedContext.getString(R.string.quota_badge)
-            serviceState.isRunning -> localizedContext.getString(R.string.badge_running)
-            else -> localizedContext.getString(R.string.service_stopped)
+        val badgeText = if (serviceState.isRunning) {
+            localizedContext.getString(R.string.badge_running)
+        } else {
+            localizedContext.getString(R.string.service_stopped)
         }
         return AddonStatus(
             isRunning = serviceState.isRunning,
             statusLabel = statusLabel,
             badgeText = badgeText,
-            quotaExhausted = quotaExhausted,
             countdownRemainingMs = serviceState.remainingMs.takeIf { serviceState.isRunning },
             serverElapsedRealtimeMs = SystemClock.elapsedRealtime()
                 .takeIf { serviceState.isRunning },
@@ -123,7 +121,7 @@ class McpBridgeAddonHandler : AddonHandler {
         )
     }
 
-    override fun performAction(
+    override suspend fun performAction(
         context: Context,
         actionId: String,
         input: String?,
@@ -139,10 +137,27 @@ class McpBridgeAddonHandler : AddonHandler {
                 }
                 AddonActionResponse(success = true)
             }
-            ACTION_START -> AddonActionResponse(
-                success = true,
-                effects = listOf(StartAddonForegroundService(SERVICE_CLASS_NAME))
-            )
+            ACTION_START -> if (!hasLocalNetworkPermission(context)) {
+                // The endpoint cannot accept a connection without the permission, so the request
+                // is raised through the transparent permission activity before anything starts.
+                AddonActionResponse(
+                    success = false,
+                    message = localizedContext.getString(
+                        R.string.local_network_permission_banner
+                    ),
+                    effects = listOf(
+                        LaunchAddonPermissionActivity(
+                            activityClassName = PERMISSION_ACTIVITY_CLASS_NAME,
+                            requestLocalNetwork = true
+                        )
+                    )
+                )
+            } else {
+                AddonActionResponse(
+                    success = true,
+                    effects = listOf(StartAddonForegroundService(SERVICE_CLASS_NAME))
+                )
+            }
             ACTION_STOP -> {
                 stop(context)
                 AddonActionResponse(success = true)
@@ -223,12 +238,12 @@ class McpBridgeAddonHandler : AddonHandler {
         }
     }
 
-    override fun stop(context: Context) {
+    override suspend fun stop(context: Context) {
         BridgeMcpService.stop(context)
     }
 
-    private fun <T> runBounded(timeoutMs: Long, block: suspend () -> T): T? =
-        runBlocking(Dispatchers.IO) {
+    private suspend fun <T> runBounded(timeoutMs: Long, block: suspend () -> T): T? =
+        withContext(Dispatchers.IO) {
             withTimeoutOrNull(timeoutMs) { block() }
         }
 

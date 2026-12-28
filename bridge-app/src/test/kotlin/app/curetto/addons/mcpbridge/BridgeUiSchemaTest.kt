@@ -15,7 +15,6 @@ import app.curetto.addon.api.FooterLines
 import app.curetto.addon.api.LaunchAddonPermissionActivity
 import app.curetto.addon.api.LogList
 import app.curetto.addon.api.OpenNotificationSettings
-import app.curetto.addon.api.StartAddonForegroundService
 import app.curetto.addon.api.StatusRow
 import app.curetto.addon.api.TextInputDialog
 import app.curetto.addons.R
@@ -37,7 +36,7 @@ class BridgeUiSchemaTest {
                 health = BridgeHealth.Ok(version = "1.0.0", missingSortKeyCount = 2),
                 ignoringBatteryOptimization = false,
                 notificationsGranted = false,
-                quotaExhausted = true,
+                localNetworkGranted = false,
                 isRunning = false,
                 port = 38420,
                 error = null,
@@ -116,7 +115,7 @@ class BridgeUiSchemaTest {
         val toggle = elements.filterIsInstance<ActionButton>()
             .single { it.testTag == "bridge_service_toggle_button" }
         assertEquals(
-            EffectTrigger(StartAddonForegroundService(McpBridgeAddonHandler.SERVICE_CLASS_NAME)),
+            ActionTrigger(McpBridgeAddonHandler.ACTION_START),
             toggle.trigger
         )
 
@@ -136,17 +135,6 @@ class BridgeUiSchemaTest {
         assertEquals(McpBridgeAddonHandler.ACTION_SET_IDLE_TIMEOUT, chips.actionId)
         assertTrue(chips.enabled)
 
-        val quotaBanner = elements.filterIsInstance<Banner>()
-            .single { it.testTag == "bridge_quota_banner" }
-        assertEquals(
-            EffectTrigger(
-                LaunchAddonPermissionActivity(
-                    activityClassName = McpBridgeAddonHandler.PERMISSION_ACTIVITY_CLASS_NAME,
-                    resetQuota = true
-                )
-            ),
-            quotaBanner.trigger
-        )
         val notificationBanner = elements.filterIsInstance<Banner>()
             .single { it.testTag == "bridge_notification_banner" }
         assertEquals(
@@ -162,6 +150,18 @@ class BridgeUiSchemaTest {
             .single { it.testTag == "bridge_notification_settings_button" }
         assertEquals(EffectTrigger(OpenNotificationSettings), notificationSettingsButton.trigger)
         assertFalse(notificationSettingsButton.primary)
+
+        val localNetworkBanner = elements.filterIsInstance<Banner>()
+            .single { it.testTag == "bridge_local_network_banner" }
+        assertEquals(
+            EffectTrigger(
+                LaunchAddonPermissionActivity(
+                    activityClassName = McpBridgeAddonHandler.PERMISSION_ACTIVITY_CLASS_NAME,
+                    requestLocalNetwork = true
+                )
+            ),
+            localNetworkBanner.trigger
+        )
 
         val logList = elements.filterIsInstance<LogList>()
             .single { it.testTag == "bridge_logs_list" }
@@ -187,7 +187,7 @@ class BridgeUiSchemaTest {
                 health = BridgeHealth.Ok(version = "1.0.0", missingSortKeyCount = 0),
                 ignoringBatteryOptimization = true,
                 notificationsGranted = true,
-                quotaExhausted = false,
+                localNetworkGranted = true,
                 isRunning = true,
                 port = 40000,
                 error = null,
@@ -222,8 +222,8 @@ class BridgeUiSchemaTest {
             }
         )
         val banners = elements.filterIsInstance<Banner>()
-        assertFalse(banners.any { it.testTag == "bridge_quota_banner" })
         assertFalse(banners.any { it.testTag == "bridge_notification_banner" })
+        assertFalse(banners.any { it.testTag == "bridge_local_network_banner" })
 
         val logList = elements.filterIsInstance<LogList>()
             .single { it.testTag == "bridge_logs_list" }

@@ -48,7 +48,6 @@ class AddonCodecTest {
             isRunning = true,
             statusLabel = "Running",
             badgeText = "Active",
-            quotaExhausted = false,
             countdownRemainingMs = 15_000L,
             serverElapsedRealtimeMs = 1_234_567L,
             schema = AddonUiSchema(
@@ -59,24 +58,23 @@ class AddonCodecTest {
                         testTag = "overview_card",
                         elements = listOf(
                             StatusRow(
-                                label = "Quota",
+                                label = "Limit",
                                 value = "5 left",
                                 tone = AddonTone.SUCCESS,
-                                testTag = "quota_row"
+                                testTag = "limit_row"
                             ),
                             Banner(
-                                text = "Quota is low",
+                                text = "Limit is low",
                                 tone = AddonTone.WARNING,
-                                actionLabel = "Reset",
+                                actionLabel = "Adjust",
                                 trigger = EffectTrigger(
                                     LaunchAddonPermissionActivity(
                                         activityClassName = "app.curetto.addon.PermissionActivity",
                                         requestNotifications = true,
-                                        resetQuota = true,
                                         requestIgnoreBatteryOptimizations = true
                                     )
                                 ),
-                                testTag = "quota_banner"
+                                testTag = "limit_banner"
                             ),
                             ChoiceChips(
                                 label = "Mode",
@@ -181,7 +179,6 @@ class AddonCodecTest {
             effect = LaunchAddonPermissionActivity(
                 activityClassName = "app.curetto.addon.PermissionActivity",
                 requestNotifications = true,
-                resetQuota = true,
                 requestIgnoreBatteryOptimizations = true
             ),
             expectedType = "launch_permission_activity"
@@ -260,6 +257,38 @@ class AddonCodecTest {
         val status = AddonCodec.decode<AddonStatus>(statusJson)
         assertTrue(status.isRunning)
         assertEquals("Running", status.statusLabel)
+    }
+
+    @Test
+    fun decodesPayloadsFromAPeerThatStillSendsRemovedQuotaFields() {
+        // Mixed-version pairing: a peer built before the quota fields were dropped must still
+        // parse, which holds because AddonCodec ignores unknown keys.
+        val statusJson = """
+            {
+              "isRunning": false,
+              "statusLabel": "Stopped",
+              "quotaExhausted": true
+            }
+        """.trimIndent()
+        val status = AddonCodec.decode<AddonStatus>(statusJson)
+        assertFalse(status.isRunning)
+        assertEquals("Stopped", status.statusLabel)
+
+        val effectJson = """
+            {
+              "type": "launch_permission_activity",
+              "activityClassName": "app.curetto.addon.PermissionActivity",
+              "requestNotifications": true,
+              "resetQuota": true
+            }
+        """.trimIndent()
+        assertEquals(
+            LaunchAddonPermissionActivity(
+                activityClassName = "app.curetto.addon.PermissionActivity",
+                requestNotifications = true
+            ),
+            AddonCodec.decode<AddonEffect>(effectJson)
+        )
     }
 
     @Test

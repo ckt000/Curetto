@@ -12,10 +12,13 @@ import java.net.Socket
 import java.net.URI
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.Semaphore
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.buildJsonObject
@@ -54,17 +57,20 @@ class LoopbackHttpServer(
     private var acceptThread: Thread? = null
     private val expectedAuthBytes =
         "Bearer $bearerToken".toByteArray(StandardCharsets.UTF_8)
+    private val openSockets: MutableSet<Socket> =
+        Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
+    private val connectionPermits = Semaphore(MAX_CONCURRENT_CONNECTIONS)
     private val workers: ExecutorService = ThreadPoolExecutor(
-        WORKER_CORE_THREADS,
-        WORKER_MAX_THREADS,
+        MAX_CONCURRENT_CONNECTIONS,
+        MAX_CONCURRENT_CONNECTIONS,
         WORKER_KEEP_ALIVE_SEC,
         TimeUnit.SECONDS,
-        ArrayBlockingQueue(WORKER_QUEUE_CAPACITY),
+        ArrayBlockingQueue(MAX_CONCURRENT_CONNECTIONS),
         { runnable ->
             Thread(runnable, "curetto-bridge-http-worker").apply { isDaemon = true }
         },
         ThreadPoolExecutor.AbortPolicy()
-    )
+    ).apply { allowCoreThreadTimeOut(true) }
 
     @Throws(IOException::class)
     fun start() {
@@ -90,6 +96,8 @@ class LoopbackHttpServer(
         val thread = acceptThread
         acceptThread = null
         thread?.interrupt()
+        openSockets.forEach { socket -> runCatching { socket.close() } }
+        openSockets.clear()
         workers.shutdownNow()
         runCatching { thread?.join(STOP_TIMEOUT_MS) }
         runCatching { workers.awaitTermination(STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS) }
@@ -103,25 +111,49 @@ class LoopbackHttpServer(
                 if (!running || socket.isClosed) break
                 continue
             }
+            openSockets.add(client)
+            if (!connectionPermits.tryAcquire()) {
+                rejectBusy(client)
+                continue
+            }
             try {
-                workers.execute { handleConnection(client) }
-            } catch (e: RejectedExecutionException) {
-                runCatching {
-                    client.getOutputStream().let { output ->
-                        writeResponse(output, 503, errorJson("server_busy"))
+                workers.execute {
+                    try {
+                        handleConnection(client)
+                    } finally {
+                        connectionPermits.release()
                     }
                 }
-                runCatching { client.close() }
+            } catch (e: RejectedExecutionException) {
+                connectionPermits.release()
+                rejectBusy(client)
             }
         }
     }
 
+    private fun rejectBusy(client: Socket) {
+        runCatching {
+            client.getOutputStream().let { output ->
+                writeResponse(output, 503, errorJson("server_busy"))
+            }
+        }
+        closeClient(client)
+    }
+
+    private fun closeClient(client: Socket) {
+        openSockets.remove(client)
+        runCatching { client.close() }
+    }
+
     private fun handleConnection(client: Socket) {
         try {
-            client.soTimeout = READ_TIMEOUT_MS
+            // The request line and headers are parsed before authentication, so the header
+            // phase is bounded by a per-read timeout and a total deadline.
+            client.soTimeout = HEADER_READ_TIMEOUT_MS
+            val headerDeadlineNanos = System.nanoTime() + HEADER_PHASE_TIMEOUT_NANOS
             val input = BufferedInputStream(client.getInputStream())
             val output = client.getOutputStream()
-            val requestLine = readLine(input)
+            val requestLine = readLine(input, MAX_REQUEST_LINE_BYTES, headerDeadlineNanos)
             if (requestLine.isNullOrBlank()) {
                 writeResponse(output, 400, errorJson("bad_request"))
                 return
@@ -133,7 +165,7 @@ class LoopbackHttpServer(
             }
             val method = parts[0].uppercase(Locale.ROOT)
             val path = parts[1].substringBefore('?')
-            val headers = readHeaders(input)
+            val headers = readHeaders(input, headerDeadlineNanos)
             if (headers == null) {
                 writeResponse(output, 400, errorJson("bad_request"))
                 return
@@ -148,19 +180,20 @@ class LoopbackHttpServer(
                 path == PATH_HEALTH ->
                     writeResponse(output, 405, errorJson("method_not_allowed"))
                 path == PATH_MCP && method == "POST" ->
-                    handleMcpPost(input, output, headers)
+                    handleMcpPost(client, input, output, headers)
                 path == PATH_MCP ->
                     writeResponse(output, 405, errorJson("method_not_allowed"))
                 else -> writeResponse(output, 404, errorJson("not_found"))
             }
         } catch (e: IOException) {
-            // Client disconnected or timed out.
+            // Client disconnected, timed out, or exceeded the header-phase deadline.
         } finally {
-            runCatching { client.close() }
+            closeClient(client)
         }
     }
 
     private fun handleMcpPost(
+        client: Socket,
         input: InputStream,
         output: OutputStream,
         headers: Map<String, String>
@@ -175,6 +208,7 @@ class LoopbackHttpServer(
             )
             return
         }
+        client.soTimeout = READ_TIMEOUT_MS
         val mcpMethod = headers[HEADER_MCP_METHOD]?.trim()?.takeIf { it.isNotEmpty() }
         val mcpName = headers[HEADER_MCP_NAME]?.trim()?.takeIf { it.isNotEmpty() }
         val protocolVersion = headers[HEADER_MCP_PROTOCOL_VERSION]?.trim()
@@ -201,7 +235,7 @@ class LoopbackHttpServer(
                 mcpNameHeader = mcpName,
                 protocolVersionHeader = protocolVersion
             )
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             McpDispatchResponse(statusCode = 500, body = errorJson("internal_error"))
         }
         if (response.statusCode == 200 || response.statusCode == 202) {
@@ -298,11 +332,14 @@ class LoopbackHttpServer(
         }
     }
 
-    private fun readHeaders(input: InputStream): Map<String, String>? {
+    private fun readHeaders(
+        input: InputStream,
+        deadlineNanos: Long = Long.MAX_VALUE
+    ): Map<String, String>? {
         val headers = LinkedHashMap<String, String>()
         var totalBytes = 0
         while (true) {
-            val line = readLine(input, MAX_HEADER_LINE_BYTES) ?: return null
+            val line = readLine(input, MAX_HEADER_LINE_BYTES, deadlineNanos) ?: return null
             if (line.isEmpty()) return headers
             totalBytes += line.length
             if (totalBytes > MAX_HEADER_BYTES) return null
@@ -310,20 +347,32 @@ class LoopbackHttpServer(
             if (separator <= 0) continue
             val name = line.substring(0, separator).trim().lowercase(Locale.ROOT)
             val value = line.substring(separator + 1).trim()
+            // A repeated header (notably Content-Length) is ambiguous and is rejected.
+            if (headers.containsKey(name)) return null
             headers[name] = value
         }
     }
 
-    private fun readLine(input: InputStream, maxBytes: Int = MAX_REQUEST_LINE_BYTES): String? {
+    private fun readLine(
+        input: InputStream,
+        maxBytes: Int = MAX_REQUEST_LINE_BYTES,
+        deadlineNanos: Long = Long.MAX_VALUE
+    ): String? {
         val out = ByteArrayOutputStream(LINE_INITIAL_CAPACITY)
         while (true) {
+            if (System.nanoTime() > deadlineNanos) throw IOException("HTTP header phase deadline")
             val value = input.read()
             if (value == -1) {
                 if (out.size() == 0) return null
                 break
             }
             if (value == '\n'.code) break
-            if (value != '\r'.code) out.write(value)
+            if (value == '\r'.code) {
+                // Only CRLF terminates a line; a bare CR anywhere in the line is rejected.
+                if (input.read() != '\n'.code) throw IOException("Bare CR in HTTP line")
+                break
+            }
+            out.write(value)
             if (out.size() > maxBytes) throw IOException("HTTP line too long")
         }
         return out.toString(StandardCharsets.UTF_8.name())
@@ -427,10 +476,10 @@ class LoopbackHttpServer(
         const val MAX_HEADER_BYTES = 64 * 1024
         const val LINE_INITIAL_CAPACITY = 128
         const val READ_TIMEOUT_MS = 10_000
-        const val WORKER_CORE_THREADS = 2
-        const val WORKER_MAX_THREADS = 8
+        const val HEADER_READ_TIMEOUT_MS = 2_000
+        const val HEADER_PHASE_TIMEOUT_NANOS = 5_000L * 1_000_000L
+        const val MAX_CONCURRENT_CONNECTIONS = 8
         const val WORKER_KEEP_ALIVE_SEC = 60L
-        const val WORKER_QUEUE_CAPACITY = 32
         const val STOP_TIMEOUT_MS = 1_000L
     }
 }

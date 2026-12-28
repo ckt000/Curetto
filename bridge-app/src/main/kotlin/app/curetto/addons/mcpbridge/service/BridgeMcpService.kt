@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import android.provider.Settings
@@ -19,11 +20,11 @@ import app.curetto.addons.R
 import app.curetto.addons.mcpbridge.McpBridgeAddonHandler
 import app.curetto.addons.mcpbridge.data.BridgePreferences
 import app.curetto.addons.mcpbridge.data.CurettoIpcClient
+import app.curetto.addons.mcpbridge.hasLocalNetworkPermission
 import app.curetto.addons.mcpbridge.mcp.LoopbackHttpServer
 import app.curetto.addons.mcpbridge.mcp.McpDispatcher
 import app.curetto.addons.runtime.AddonHostPreferences
 import app.curetto.addons.runtime.AddonLocaleHelper
-import app.curetto.addons.runtime.AddonRuntimeState
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
@@ -100,9 +101,11 @@ object BridgeRuntime {
 }
 
 /**
- * Short-lived dataSync foreground service running the loopback MCP endpoint.
+ * Short-lived `specialUse` foreground service running the loopback MCP endpoint.
  * It stops itself after the configured idle timeout without a valid request and exposes a
- * "Stop Now" notification action.
+ * "Stop Now" notification action. The `specialUse` type is only passed from API 34; on API 29
+ * to 33 the platform is asked to use the manifest-declared type instead (see
+ * [foregroundServiceType]).
  */
 class BridgeMcpService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -165,27 +168,56 @@ class BridgeMcpService : Service() {
                 createNotificationChannel(this, activeLocaleTag)
             }
         }
-        ServiceCompat.startForeground(
-            this,
-            NOTIFICATION_ID,
-            buildNotification(activePort, activeLocaleTag),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        )
+        try {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                buildNotification(activePort, activeLocaleTag),
+                foregroundServiceType()
+            )
+        } catch (e: Exception) {
+            // ForegroundServiceStartNotAllowedException (IllegalStateException) and
+            // SecurityException must surface as runtime state, never as a process crash.
+            val fallback = localizedContext().getString(R.string.service_error_start_failed)
+            BridgeRuntime.onError(serviceGeneration, e.message ?: fallback)
+            stopSelf()
+            return Service.START_NOT_STICKY
+        }
         if (server == null && startJob?.isActive != true) {
             startJob = serviceScope.launch { startServer() }
         }
         return Service.START_NOT_STICKY
     }
 
-    override fun onTimeout(startId: Int, fgsType: Int) {
-        val message = localizedContext().getString(R.string.service_error_timeout)
-        AddonRuntimeState.markQuotaExhausted(message)
-        BridgeRuntime.onError(serviceGeneration, message)
-        stopSelf()
-    }
+    /**
+     * `FOREGROUND_SERVICE_TYPE_SPECIAL_USE` was added in API 34, while the 3-argument
+     * `startForeground` (API 29) throws `IllegalArgumentException` for a type that is not a
+     * subset of the manifest `android:foregroundServiceType` attribute. Below API 34 the
+     * platform knows no `specialUse` type and enforces neither a per-type permission nor a
+     * per-type time limit, so `FOREGROUND_SERVICE_TYPE_MANIFEST` (API 29) is passed to use
+     * whatever the manifest declares. `FOREGROUND_SERVICE_TYPE_NONE` is deliberately not used
+     * because it is deprecated in API 34.
+     */
+    private fun foregroundServiceType(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_MANIFEST
+        }
 
     private suspend fun startServer() {
         try {
+            // Android 17 blocks accepting an incoming TCP connection without this permission and
+            // fails silently (a TCP timeout) rather than throwing, so the check happens before the
+            // socket is bound instead of relying on an exception.
+            if (!hasLocalNetworkPermission(this)) {
+                BridgeRuntime.onError(
+                    serviceGeneration,
+                    localizedContext().getString(R.string.service_error_local_network)
+                )
+                stopSelf()
+                return
+            }
             val port = preferences.currentPort()
             val token = preferences.ensureBearerToken()
             val idleTimeoutMinutes = preferences.currentIdleTimeoutMinutes()
@@ -201,7 +233,6 @@ class BridgeMcpService : Service() {
                 ).also { it.start() }
             }
             server = newServer
-            AddonRuntimeState.clearQuotaExhausted()
             markActivity()
             getSystemService(NotificationManager::class.java)?.notify(
                 NOTIFICATION_ID,

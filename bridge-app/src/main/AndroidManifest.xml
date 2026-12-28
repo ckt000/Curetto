@@ -8,7 +8,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="app.curetto.player.permission.ADDON_ACCESS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!--
+        Android 17 (API 37) gates "accepting an incoming TCP connection" behind this runtime
+        permission, and no official page carves out the loopback interface. The bridge binds a
+        ServerSocket on 127.0.0.1, so it declares and requests the permission.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
@@ -39,7 +45,11 @@
             android:name=".mcpbridge.service.BridgeMcpService"
             android:exported="true"
             android:permission="app.curetto.player.permission.ADDON_ACCESS"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Hosts a user-started, loopback-only (127.0.0.1) HTTP endpoint that serves the local MCP bridge for the companion Curetto music player. It is not a data-transfer, media or device-connection service, and it stops itself after a configurable idle timeout without a valid request." />
+        </service>
 
         <activity
             android:name=".runtime.AddonPermissionActivity"

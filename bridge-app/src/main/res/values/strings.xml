@@ -26,11 +26,8 @@
     <string name="notification_permission_banner">Notification permission is not granted; allow it so the service status stays visible.</string>
     <string name="notification_permission_action">Allow Notifications</string>
     <string name="notification_settings_action">Open Notification Settings</string>
-    <string name="quota_reset_action">Reset Quota</string>
-    <string name="quota_reset_title">Quota Reset</string>
-    <string name="quota_reset_message">Background data sync quota has been refreshed. Start the MCP service again.</string>
-    <string name="quota_reset_confirm">OK</string>
-    <string name="quota_badge">Quota reached</string>
+    <string name="local_network_permission_banner">Local network access is not granted; the MCP endpoint cannot accept connections without it.</string>
+    <string name="local_network_permission_action">Allow Local Network</string>
     <string name="badge_running">Running</string>
     <string name="service_title">MCP Service</string>
     <string name="service_running">Running at http://127.0.0.1:%1$d/mcp</string>
@@ -69,8 +66,8 @@
     <string name="clipboard_label_bearer_token">Bearer Token</string>
     <string name="clipboard_label_config">MCP client config</string>
     <string name="clipboard_label_prompt">AI sort-key prompt</string>
-    <string name="service_error_timeout">Background data sync quota reached; the service stopped automatically</string>
     <string name="service_error_start_failed">Unable to start MCP service</string>
+    <string name="service_error_local_network">Local network access is not granted, so the endpoint was not started</string>
     <string name="ipc_error_no_response">Curetto main app did not respond</string>
     <string name="ipc_error_not_ready">Curetto main app is not ready</string>
     <string name="ipc_error_no_response_method">Curetto main app did not respond to %1$s</string>

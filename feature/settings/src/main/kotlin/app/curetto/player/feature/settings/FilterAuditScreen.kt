@@ -14,6 +14,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.Icon
@@ -49,6 +52,7 @@ import app.curetto.player.core.designsystem.text.resolve
 import app.curetto.player.core.designsystem.theme.LocalMiniPlayerPadding
 import app.curetto.player.core.model.ExclusionAuditItem
 import app.curetto.player.core.model.TrackSummary
+import kotlinx.coroutines.flow.snapshotFlow
 
 /** Audit list of tracks hidden by filter rules, with a one-tap per-track exemption. */
 @Composable
@@ -59,6 +63,12 @@ fun FilterAuditScreen(onBack: () -> Unit = {}, modifier: Modifier = Modifier) {
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val searchState = rememberTextFieldState(searchQuery)
+    val hasQuery = searchState.text.isNotEmpty()
+
+    LaunchedEffect(viewModel, searchState) {
+        snapshotFlow { searchState.text.toString() }.collect { viewModel.onSearchQueryChange(it) }
+    }
 
     LaunchedEffect(viewModel, snackbarHostState) {
         viewModel.statusMessage.collect { message ->
@@ -89,12 +99,11 @@ fun FilterAuditScreen(onBack: () -> Unit = {}, modifier: Modifier = Modifier) {
                 .padding(innerPadding)
         ) {
             OutlinedTextField(
-                value = searchQuery,
-                onValueChange = viewModel::onSearchQueryChange,
+                state = searchState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp),
-                singleLine = true,
+                lineLimits = TextFieldLineLimits.SingleLine,
                 placeholder = {
                     Text(text = stringResource(R.string.audit_search_placeholder))
                 },
@@ -104,9 +113,14 @@ fun FilterAuditScreen(onBack: () -> Unit = {}, modifier: Modifier = Modifier) {
                         contentDescription = null
                     )
                 },
-                trailingIcon = if (searchQuery.isNotEmpty()) {
+                trailingIcon = if (hasQuery) {
                     {
-                        IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
+                        IconButton(
+                            onClick = {
+                                searchState.clearText()
+                                viewModel.onSearchQueryChange("")
+                            }
+                        ) {
                             Icon(
                                 painter = painterResource(DesignR.drawable.ic_close),
                                 contentDescription = stringResource(R.string.audit_clear_search)

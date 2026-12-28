@@ -3,7 +3,6 @@ package app.curetto.player.feature.settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +18,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -48,7 +49,6 @@ import app.curetto.addon.api.AddonStatus
 import app.curetto.addon.api.LaunchAddonPermissionActivity
 import app.curetto.addon.api.OpenAppDetails
 import app.curetto.player.core.designsystem.R as DesignR
-import app.curetto.player.core.designsystem.component.CurettoSnackbarHost
 import app.curetto.player.core.designsystem.theme.LocalMiniPlayerPadding
 import app.curetto.player.core.model.InstalledAddon
 import app.curetto.player.feature.settings.navigation.AddonDetailKey
@@ -88,28 +88,34 @@ fun AddonDetailScreen(
     }
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
-            when (event) {
-                is AddonDetailEvent.Effect -> executeAddonEffect(
-                    effect = event.effect,
-                    context = currentContext,
-                    resources = currentResources,
-                    packageName = packageName,
-                    allowedPermissionActivityClassName = currentPermissionActivity,
-                    snackbarHostState = snackbarHostState,
-                    onStartService = viewModel::startService
-                )
-                is AddonDetailEvent.Message -> {
-                    val text = when {
-                        event.detail != null ->
-                            currentResources.getString(event.messageRes, event.detail)
-                        event.messageRes == R.string.addon_action_failed ->
-                            currentResources.getString(
-                                event.messageRes,
-                                currentResources.getString(R.string.unknown_error)
-                            )
-                        else -> currentResources.getString(event.messageRes)
+            // Each event runs on its own coroutine: a snackbar suspends until it is dismissed,
+            // so effects such as a service start must not queue behind it.
+            launch {
+                when (event) {
+                    is AddonDetailEvent.Effect -> executeAddonEffect(
+                        effect = event.effect,
+                        context = currentContext,
+                        resources = currentResources,
+                        packageName = packageName,
+                        allowedPermissionActivityClassName = currentPermissionActivity,
+                        snackbarHostState = snackbarHostState,
+                        onStartService = viewModel::startService
+                    )
+                    is AddonDetailEvent.Message -> {
+                        val text = when {
+                            event.detail != null ->
+                                currentResources.getString(event.messageRes, event.detail)
+                            event.messageRes == R.string.addon_action_failed ->
+                                currentResources.getString(
+                                    event.messageRes,
+                                    currentResources.getString(R.string.unknown_error)
+                                )
+                            else -> currentResources.getString(event.messageRes)
+                        }
+                        snackbarHostState.showSnackbar(
+                            AddonSnackbarVisuals(message = text, isError = true)
+                        )
                     }
-                    snackbarHostState.showSnackbar(text)
                 }
             }
         }
@@ -162,7 +168,7 @@ fun AddonDetailScreen(
                 }
             )
         },
-        snackbarHost = { CurettoSnackbarHost(hostState = snackbarHostState) }
+        snackbarHost = { AddonSnackbarHost(hostState = snackbarHostState) }
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -188,7 +194,11 @@ fun AddonDetailScreen(
             } else {
                 val schema = status?.schema ?: currentAddon.status?.schema
                 val keyedElements = remember(schema) {
-                    if (schema == null) emptyList() else keyElements(schema.sections)
+                    if (schema == null) {
+                        emptyList()
+                    } else {
+                        keyElements(schema.sections.take(MAX_TOP_LEVEL_SECTIONS))
+                    }
                 }
                 LazyColumn(
                     modifier = Modifier
@@ -245,12 +255,34 @@ fun AddonDetailScreen(
 }
 
 @Composable
+private fun AddonSnackbarHost(hostState: SnackbarHostState) {
+    SnackbarHost(
+        hostState = hostState,
+        modifier = Modifier.padding(bottom = LocalMiniPlayerPadding.current)
+    ) { data ->
+        val isError = (data.visuals as? AddonSnackbarVisuals)?.isError == true
+        Snackbar(
+            snackbarData = data,
+            containerColor = if (isError) {
+                MaterialTheme.colorScheme.errorContainer
+            } else {
+                MaterialTheme.colorScheme.inverseSurface
+            },
+            contentColor = if (isError) {
+                MaterialTheme.colorScheme.onErrorContainer
+            } else {
+                MaterialTheme.colorScheme.inverseOnSurface
+            }
+        )
+    }
+}
+
+@Composable
 private fun AddonHeader(addon: InstalledAddon, status: AddonStatus?, remainingMs: Long?) {
     val descriptor = addon.descriptor
     val statusText = status?.badgeText?.takeIf { it.isNotBlank() }
         ?: status?.statusLabel?.takeIf { it.isNotBlank() }
     val forceStopped = addon.isForceStopped || !addon.isAvailable
-    val quotaExhausted = status?.quotaExhausted == true
     val countdownText = if (status?.isRunning == true && remainingMs != null) {
         stringResource(R.string.addon_auto_stop_countdown, formatCountdown(remainingMs))
     } else {
@@ -281,25 +313,22 @@ private fun AddonHeader(addon: InstalledAddon, status: AddonStatus?, remainingMs
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (statusText != null || countdownText != null || forceStopped || quotaExhausted) {
+            if (statusText != null || countdownText != null || forceStopped) {
                 HeaderBadges(
                     statusText = statusText,
                     countdownText = countdownText,
-                    forceStopped = forceStopped,
-                    quotaExhausted = quotaExhausted
+                    forceStopped = forceStopped
                 )
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HeaderBadges(
     statusText: String?,
     countdownText: String?,
-    forceStopped: Boolean,
-    quotaExhausted: Boolean
+    forceStopped: Boolean
 ) {
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -324,13 +353,6 @@ private fun HeaderBadges(
                 text = stringResource(R.string.addon_badge_force_stopped),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.error
-            )
-        }
-        if (quotaExhausted) {
-            Text(
-                text = stringResource(R.string.addon_badge_quota_exhausted),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.tertiary
             )
         }
     }
