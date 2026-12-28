@@ -86,6 +86,66 @@ class FlacTagReaderTest {
         assertEquals(listOf("未知流派"), tags.genres)
     }
 
+    @Test
+    fun handlesOverflowingVendorLengthWithoutCrashing() {
+        for (badVendorLength in intArrayOf(Int.MAX_VALUE, -1)) {
+            val comment = ByteArrayOutputStream()
+            writeIntLE(comment, badVendorLength)
+            comment.write("vendor".toByteArray(Charsets.UTF_8))
+            writeIntLE(comment, 1)
+            val bytes = buildFlacWithVorbisPayload(comment.toByteArray())
+
+            val tags = FlacTagReader.read(bytes)
+            assertNotNull(tags)
+            tags!!
+            assertEquals(44100, tags.sampleRate)
+            assertNull(tags.title)
+            assertTrue(tags.artists.isEmpty())
+            assertTrue(tags.hasArtwork)
+        }
+    }
+
+    @Test
+    fun stopsAtOverflowingCommentLengthAndKeepsEarlierTags() {
+        for (badLength in intArrayOf(Int.MAX_VALUE, -1)) {
+            val comment = ByteArrayOutputStream()
+            writeIntLE(comment, 4)
+            comment.write("test".toByteArray(Charsets.UTF_8))
+            writeIntLE(comment, 2)
+            val first = "TITLE=Keep Me".toByteArray(Charsets.UTF_8)
+            writeIntLE(comment, first.size)
+            comment.write(first)
+            writeIntLE(comment, badLength)
+            comment.write(byteArrayOf(1, 2, 3, 4))
+            val bytes = buildFlacWithVorbisPayload(comment.toByteArray())
+
+            val tags = FlacTagReader.read(bytes)
+            assertNotNull(tags)
+            tags!!
+            assertEquals("Keep Me", tags.title)
+            assertEquals(44100, tags.sampleRate)
+            assertTrue(tags.hasArtwork)
+        }
+    }
+
+    private fun buildFlacWithVorbisPayload(vorbisPayload: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write("fLaC".toByteArray(Charsets.ISO_8859_1))
+        val info = ByteArray(34)
+        info[0] = 0x10
+        info[1] = 0x00
+        info[2] = 0x10
+        info[3] = 0x00
+        val packed = (44100L shl 44) or (1L shl 41) or (15L shl 36) or 132300L
+        for (index in 0 until 8) {
+            info[10 + index] = (packed ushr (56 - index * 8)).toByte()
+        }
+        writeBlock(out, 0, info, last = false)
+        writeBlock(out, 4, vorbisPayload, last = false)
+        writeBlock(out, 6, ByteArray(10) { 7 }, last = true)
+        return out.toByteArray()
+    }
+
     private fun buildFlac(
         comments: List<String>,
         md5: ByteArray,

@@ -101,6 +101,55 @@ class WavTagReaderTest {
         assertNull(WavTagReader.read("not a riff file".toByteArray()))
     }
 
+    @Test
+    fun handlesOverflowingListInfoSubchunkSizesWithoutCrashing() {
+        for (badSize in intArrayOf(Int.MAX_VALUE, -1)) {
+            val out = ByteArrayOutputStream()
+            out.write("RIFF".toByteArray(Charsets.ISO_8859_1))
+            out.write(byteArrayOf(0, 0, 0, 0))
+            out.write("WAVE".toByteArray(Charsets.ISO_8859_1))
+            writeChunk(out, "fmt ", fmtPayload())
+            val info = ByteArrayOutputStream()
+            info.write("INFO".toByteArray(Charsets.ISO_8859_1))
+            writeChunk(info, "INAM", "Before Corrupt\u0000".toByteArray(Charsets.UTF_8))
+            info.write("IART".toByteArray(Charsets.ISO_8859_1))
+            info.write(intLE(badSize))
+            info.write(byteArrayOf(65, 0))
+            writeChunk(out, "LIST", info.toByteArray())
+            writeChunk(out, "data", ByteArray(44100) { 1 })
+
+            val tags = WavTagReader.read(out.toByteArray())
+            assertNotNull(tags)
+            tags!!
+            assertEquals("WAV", tags.format)
+            assertEquals("Before Corrupt", tags.title)
+            assertEquals(emptyList<String>(), tags.artists)
+            assertEquals(44100, tags.sampleRate)
+            assertEquals(250L, tags.durationMs)
+        }
+    }
+
+    @Test
+    fun handlesOverflowingFirstListInfoSubchunkSize() {
+        val out = ByteArrayOutputStream()
+        out.write("RIFF".toByteArray(Charsets.ISO_8859_1))
+        out.write(byteArrayOf(0, 0, 0, 0))
+        out.write("WAVE".toByteArray(Charsets.ISO_8859_1))
+        val info = ByteArrayOutputStream()
+        info.write("INFO".toByteArray(Charsets.ISO_8859_1))
+        info.write("INAM".toByteArray(Charsets.ISO_8859_1))
+        info.write(intLE(Int.MAX_VALUE))
+        info.write(byteArrayOf(65, 0))
+        writeChunk(out, "LIST", info.toByteArray())
+
+        val tags = WavTagReader.read(out.toByteArray())
+        assertNotNull(tags)
+        tags!!
+        assertEquals("WAV", tags.format)
+        assertNull(tags.title)
+        assertTrue(tags.artists.isEmpty())
+    }
+
     private fun fmtPayload(): ByteArray {
         val out = ByteArrayOutputStream()
         out.write(shortLE(1))

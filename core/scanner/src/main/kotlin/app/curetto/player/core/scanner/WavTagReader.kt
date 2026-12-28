@@ -193,7 +193,7 @@ object WavTagReader {
             val id = String(data, position, 4, StandardCharsets.ISO_8859_1)
             val size = ByteOps.readIntLE(data, position + 4)
             position += 8
-            if (size < 0 || position + size > data.size) break
+            if (position > data.size || size < 0 || size > data.size - position) break
             val text = decodeInfoText(data, position, size)
             position += size
             if ((size and 1) == 1) position++

@@ -138,7 +138,7 @@ object FlacTagReader {
         if (position + 4 > data.size) return
         val vendorLength = ByteOps.readIntLE(data, position)
         position += 4
-        if (vendorLength < 0 || position + vendorLength > data.size) return
+        if (position > data.size || vendorLength < 0 || vendorLength > data.size - position) return
         position += vendorLength
         if (position + 4 > data.size) return
         val commentCount = ByteOps.readIntLE(data, position)
@@ -148,7 +148,7 @@ object FlacTagReader {
         while (parsed < commentCount && position + 4 <= data.size) {
             val length = ByteOps.readIntLE(data, position)
             position += 4
-            if (length < 0 || position + length > data.size) break
+            if (position > data.size || length < 0 || length > data.size - position) break
             val entry = SafeCharsetDecoder.decode(data.copyOfRange(position, position + length))
             position += length
             parsed++
