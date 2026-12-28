@@ -28,6 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -364,9 +365,15 @@ class PlayerGatewayImpl @Inject constructor(
                 originalTracks.forEach { track ->
                     knownTracks[track.fileId.toString()] = track
                 }
-                if (isManualSelection) controller.markManualSelection()
-                controller.shuffleModeEnabled = false
-                controller.setMediaItems(mediaItems, startIndex.coerceIn(0, mediaItems.lastIndex), 0L)
+                withContext(NonCancellable) {
+                    if (isManualSelection) controller.markManualSelection()
+                    controller.shuffleModeEnabled = false
+                    controller.setMediaItems(
+                        mediaItems,
+                        startIndex.coerceIn(0, mediaItems.lastIndex),
+                        0L
+                    )
+                }
                 controller.prepare()
                 controller.play()
                 refreshState(controller, rebuildQueue = true)
@@ -430,10 +437,12 @@ class PlayerGatewayImpl @Inject constructor(
             hasLocalQueueInteraction = true
             val controller = connectedController() ?: return@withContext
             if (index in 0 until controller.mediaItemCount) {
-                controller.markManualSelection(
-                    markCurrentSession = index == controller.currentMediaItemIndex
-                )
-                controller.seekTo(index, 0L)
+                withContext(NonCancellable) {
+                    controller.markManualSelection(
+                        markCurrentSession = index == controller.currentMediaItemIndex
+                    )
+                    controller.seekTo(index, 0L)
+                }
                 controller.play()
                 refreshState(controller, rebuildQueue = false)
             }
@@ -570,12 +579,13 @@ class PlayerGatewayImpl @Inject constructor(
             try {
                 if (hydrateRestored) {
                     hydrateRestoredQueue(controller)
-                } else {
-                    pendingRestoredQueue = false
                 }
                 if (!controller.isConnected) {
                     releaseController(controller)
                     return@withLock null
+                }
+                if (!hydrateRestored) {
+                    pendingRestoredQueue = false
                 }
                 currentController = controller
                 controller.addListener(playerListener)
@@ -605,7 +615,7 @@ class PlayerGatewayImpl @Inject constructor(
     }
 
     private suspend fun hydrateRestoredQueue(controller: MediaController) {
-        if (!pendingRestoredQueue) return
+        if (!controller.isConnected || !pendingRestoredQueue) return
         if (controller.mediaItemCount > 0) {
             pendingRestoredQueue = false
             return
@@ -621,6 +631,7 @@ class PlayerGatewayImpl @Inject constructor(
         val mediaItems = withContext(Dispatchers.Default) {
             restoredQueue.map { track -> track.toMediaItem() }
         }
+        if (!controller.isConnected) return
         if (!pendingRestoredQueue || controller.mediaItemCount > 0) {
             pendingRestoredQueue = false
             return
@@ -1006,9 +1017,7 @@ class PlayerGatewayImpl @Inject constructor(
         clearReorderGuard()
     }
 
-    private suspend fun MediaController.markManualSelection(
-        markCurrentSession: Boolean = false
-    ) {
+    private suspend fun MediaController.markManualSelection(markCurrentSession: Boolean = false) {
         try {
             sendCustomCommand(
                 SessionCommand(CMD_MARK_MANUAL_SELECTION, Bundle.EMPTY),
