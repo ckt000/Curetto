@@ -7,6 +7,7 @@ import app.curetto.player.core.model.RankedTrackStat
 import app.curetto.player.core.model.RecapReport
 import app.curetto.player.core.model.StatsPeriod
 import app.curetto.player.core.model.TrackSummary
+import app.curetto.player.core.model.UNKNOWN_ARTIST
 import java.time.ZoneId
 import java.util.Locale
 import kotlinx.coroutines.flow.Flow
@@ -24,7 +25,6 @@ import kotlinx.coroutines.flow.combine
  * group and each of its members at once, crowding the ranking with the same songs.
  */
 object StatsCalculator {
-    const val UNKNOWN_ARTIST: String = "Unknown Artist"
     const val NO_PEAK_HOUR_LABEL: String = "—"
 
     private const val TOP_TRACKS_LIMIT = 10
@@ -43,7 +43,12 @@ object StatsCalculator {
         topAlbumsLimit: Int = TOP_ALBUMS_LIMIT
     ): RecapReport {
         val validEvents = events.filter { it.isValidPlay }
+        // Both whole-library indexes are built once per calculation and dropped with it. They used
+        // to live in a process-wide single-entry memo, which pinned the latest List<TrackSummary>
+        // for the lifetime of the process; a caller that emitted only new events kept re-deriving
+        // the same indexes, which a per-calculation build also does, without the retained list.
         val resolution = TrackResolution(currentTracks)
+        val libraryAlbumTrackCounts = libraryAlbumTrackCounts(currentTracks)
         val totalValidPlays = validEvents.size
         val hiResPlayRatio = if (totalValidPlays == 0) {
             0f
@@ -55,12 +60,19 @@ object StatsCalculator {
             generatedAtMs = generatedAtMs,
             totalListenedMs = validEvents.sumOf { it.listenedMs },
             totalValidPlays = totalValidPlays,
-            distinctTracksPlayed = validEvents.mapTo(HashSet()) { trackKey(it) }.size,
+            distinctTracksPlayed = validEvents
+                .mapTo(HashSet()) { event -> canonicalTrackKey(event, resolution.resolve(event)) }
+                .size,
             hiResPlayRatio = hiResPlayRatio,
             peakHourRangeLabel = peakHourLabel(validEvents),
             topTracks = buildTopTracks(validEvents, resolution, topTracksLimit),
             topArtists = buildTopArtists(validEvents, resolution, topArtistsLimit),
-            topAlbums = buildTopAlbums(validEvents, currentTracks, resolution, topAlbumsLimit)
+            topAlbums = buildTopAlbums(
+                validEvents,
+                libraryAlbumTrackCounts,
+                resolution,
+                topAlbumsLimit
+            )
         )
     }
 
@@ -198,11 +210,10 @@ object StatsCalculator {
 
     private fun buildTopAlbums(
         validEvents: List<PlayEventRecord>,
-        currentTracks: List<TrackSummary>,
+        libraryAlbumTrackCounts: Map<String, Int>,
         resolution: TrackResolution,
         limit: Int
     ): List<RankedAlbumStat> {
-        val libraryAlbumTrackCounts = currentTracks.groupingBy { it.albumKey }.eachCount()
         val aggregates = LinkedHashMap<String, AlbumAggregate>()
         for (event in validEvents) {
             val resolved = resolution.resolve(event)
@@ -279,6 +290,15 @@ object StatsCalculator {
         val endHour = (bestStartHour + PEAK_WINDOW_HOURS) % HOURS_PER_DAY
         return String.format(Locale.ROOT, "%02d:00 - %02d:00", bestStartHour, endHour)
     }
+
+    /**
+     * Album grouping of the visible library: an album is exempt from the "at least two distinct
+     * tracks played" rule only when the library holds exactly one visible track for it.
+     */
+    private fun libraryAlbumTrackCounts(tracks: List<TrackSummary>): Map<String, Int> = tracks
+        .filterNot { track -> track.isExcluded && !track.isForceIncluded }
+        .groupingBy { it.albumKey }
+        .eachCount()
 
     private class TrackResolution(tracks: List<TrackSummary>) {
         private val byFingerprint = HashMap<String, TrackSummary>()

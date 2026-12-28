@@ -13,9 +13,15 @@ import java.time.ZoneId
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+
+/** Coalesces the burst of table invalidations a track change produces into one recomputation. */
+private const val PLAY_EVENT_DEBOUNCE_MS = 300L
 
 /**
  * Room-backed statistics repository. Play-event insertion is idempotent on `eventUuid`
@@ -26,6 +32,7 @@ class StatsRepositoryImpl @Inject constructor(
     private val playEventDao: PlayEventDao,
     private val trackDao: TrackDao
 ) : StatsRepository {
+    @OptIn(FlowPreview::class)
     override fun observeRecapReport(period: StatsPeriod): Flow<RecapReport> {
         val nowMs = System.currentTimeMillis()
         val zoneId = ZoneId.systemDefault()
@@ -52,9 +59,11 @@ class StatsRepositoryImpl @Inject constructor(
         }.map { projections ->
             val artistsCache = HashMap<String, List<String>>()
             projections.map { projection -> projection.toRecord(artistsCache) }
-        }
+        }.distinctUntilChanged()
+            .debounce(PLAY_EVENT_DEBOUNCE_MS)
         val tracks = trackDao.observeAllTrackProjections()
             .map { projections -> projections.map { projection -> projection.toSummary() } }
+            .distinctUntilChanged()
         return StatsCalculator.observe(
             events = events,
             currentTracks = tracks,

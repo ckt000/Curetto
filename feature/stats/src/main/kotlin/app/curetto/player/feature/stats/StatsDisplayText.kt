@@ -3,12 +3,12 @@ package app.curetto.player.feature.stats
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import app.curetto.player.core.designsystem.R as DesignR
-import app.curetto.player.core.stats.StatsCalculator
+import app.curetto.player.core.model.UNKNOWN_ARTIST
 
 /** Maps the calculator sentinel and blank artist names to the localized unknown-artist label. */
 @Composable
 internal fun localizedArtistName(artistName: String): String =
-    if (artistName.isBlank() || artistName == StatsCalculator.UNKNOWN_ARTIST) {
+    if (artistName.isBlank() || artistName == UNKNOWN_ARTIST) {
         stringResource(DesignR.string.unknown_artist)
     } else {
         artistName

@@ -2,6 +2,7 @@ package app.curetto.player.feature.stats
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,7 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -580,17 +580,28 @@ internal fun PosterSection(
             title = stringResource(R.string.section_poster_title),
             subtitle = stringResource(R.string.section_poster_subtitle)
         )
-        RecapPoster(
-            report = report,
-            periodLabel = periodLabel,
+        Box(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
-                .drawWithContent {
+        ) {
+            // On-screen preview: the footer line is raised to WCAG AA contrast.
+            RecapPoster(
+                report = report,
+                periodLabel = periodLabel,
+                accessibleFooterText = true
+            )
+            // Export source: the unchanged poster, composed at the same size and recorded into
+            // [layer] every draw, but never painted, so the saved and shared PNG keeps its
+            // original footer contrast.
+            RecapPoster(
+                report = report,
+                periodLabel = periodLabel,
+                modifier = Modifier.drawWithContent {
                     layer.record { this@drawWithContent.drawContent() }
-                    drawLayer(layer)
                 }
-        )
+            )
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()

@@ -54,13 +54,33 @@ private const val POSTER_ALBUM_COLUMNS = 5
 private val POSTER_BASE_COLOR = Color(0xFF0A0612)
 
 /**
+ * Footer text alpha kept for the exported PNG so already shared posters stay pixel-identical.
+ * On #0A0612 this is about 4.4:1, just under WCAG AA 4.5:1 for text this small.
+ */
+private const val POSTER_FOOTER_TEXT_ALPHA_EXPORTED = 0.45f
+
+/**
+ * Footer text alpha used while the poster is on screen: white at 0.62 over #0A0612 is about
+ * 7.8:1, comfortably above WCAG AA 4.5:1 for the 8sp footer line.
+ */
+private const val POSTER_FOOTER_TEXT_ALPHA_ON_SCREEN = 0.62f
+
+/**
  * 9:21 streaming-style listening recap poster. The gradient background is derived from the top
  * album/track cover through [rememberArtworkColorScheme]. Its fixed-height stack is a brand
  * header, the recap hero numbers, a 5 x 2 wall of the Top 10 albums and single-line Top 10
  * track and artist rankings, with Curetto branding pinned to the bottom edge.
+ *
+ * [accessibleFooterText] raises the footer line's contrast for the on-screen preview; the
+ * exported PNG keeps the original alpha.
  */
 @Composable
-fun RecapPoster(report: RecapReport, periodLabel: String, modifier: Modifier = Modifier) {
+fun RecapPoster(
+    report: RecapReport,
+    periodLabel: String,
+    modifier: Modifier = Modifier,
+    accessibleFooterText: Boolean = false
+) {
     val albums = remember(report) { report.topAlbums.take(POSTER_TOP_LIST_LIMIT) }
     val tracks = remember(report) { report.topTracks.take(POSTER_TOP_LIST_LIMIT) }
     val artists = remember(report) { report.topArtists.take(POSTER_TOP_LIST_LIMIT) }
@@ -145,7 +165,7 @@ fun RecapPoster(report: RecapReport, periodLabel: String, modifier: Modifier = M
                     )
                 }
                 Spacer(modifier = Modifier.weight(1f))
-                PosterFooter()
+                PosterFooter(accessibleFooterText = accessibleFooterText)
             }
         }
     }
@@ -448,7 +468,7 @@ private fun PosterArtistRow(rank: Int, stat: RankedArtistStat) {
 }
 
 @Composable
-private fun PosterFooter() {
+private fun PosterFooter(accessibleFooterText: Boolean) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
@@ -464,7 +484,13 @@ private fun PosterFooter() {
         Spacer(modifier = Modifier.weight(1f))
         Text(
             text = stringResource(R.string.poster_footer),
-            color = Color.White.copy(alpha = 0.45f),
+            color = Color.White.copy(
+                alpha = if (accessibleFooterText) {
+                    POSTER_FOOTER_TEXT_ALPHA_ON_SCREEN
+                } else {
+                    POSTER_FOOTER_TEXT_ALPHA_EXPORTED
+                }
+            ),
             fontSize = 8.sp,
             lineHeight = 10.sp
         )
