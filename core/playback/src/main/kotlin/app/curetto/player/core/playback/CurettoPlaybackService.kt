@@ -1,5 +1,8 @@
 package app.curetto.player.core.playback
 
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.Intent
 import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
@@ -8,6 +11,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.UnstableApi
@@ -17,6 +21,7 @@ import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
 import app.curetto.player.core.model.PlayEndReason
 import app.curetto.player.core.model.PlayEventRecord
@@ -44,13 +49,14 @@ import kotlinx.coroutines.withContext
 /**
  * Owns the single ExoPlayer instance and exposes it to the rest of the app through Media3.
  *
- * The service keeps no UI state and no artwork cache. All playback commands arrive through
+ * The service keeps no UI state. All playback commands arrive through
  * [MediaController][androidx.media3.session.MediaController]; the activity and feature modules
  * only talk to it through [app.curetto.player.core.model.PlayerGateway].
  *
  * It extends [MediaSessionService] rather than `MediaLibraryService` because Curetto publishes no
- * browsable content tree: only its own in-process controller connects, and every library callback
- * would answer `ERROR_NOT_SUPPORTED`.
+ * browsable content tree. SystemUI, Bluetooth AVRCP, wired media buttons and external Media3
+ * controllers may connect with standard session and player commands, while custom internal
+ * commands remain restricted to this app's own UID.
  */
 @AndroidEntryPoint
 @OptIn(UnstableApi::class)
@@ -72,37 +78,86 @@ class CurettoPlaybackService : MediaSessionService() {
     private lateinit var artworkBitmapLoader: ArtworkBitmapLoader
     private var mediaSession: MediaSession? = null
     private var pendingManualSelection = false
-    private val allowedControllerPackages: Set<String> by lazy { setOf(packageName) }
+    private var pendingManualMediaId: String? = null
+    private var pendingManualSelectionAtMs = 0L
+    private var consecutivePlayerErrors = 0
+    private val alarmManager: AlarmManager? by lazy { getSystemService(AlarmManager::class.java) }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val eventWriterScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val activeEventWrites = mutableSetOf<Job>()
 
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            val manualSelection = !isNaturalTransition(reason) && pendingManualSelection
-            pendingManualSelection = false
+            val manualSelection = consumePendingManualSelection(reason, mediaItem)
+            if (isNaturalTransition(reason) &&
+                sleepTimerCoordinator.consumeStopAfterCurrentTrack()
+            ) {
+                exoPlayer.pauseAtEndOfMediaItems = false
+                playEventTracker.onPlaybackStopped(endReasonForTransition(reason))
+                exoPlayer.pause()
+                playEventTracker.onPlayingChanged(false)
+                playEventTracker.onTrackChanged(
+                    mediaItem?.toPlaybackTrackSnapshot(),
+                    isManualSelection = false,
+                    previousEndReason = PlayEndReason.UNKNOWN
+                )
+                return
+            }
             playEventTracker.onTrackChanged(
                 mediaItem?.toPlaybackTrackSnapshot(),
                 isManualSelection = manualSelection,
                 previousEndReason = endReasonForTransition(reason)
             )
-            if (isNaturalTransition(reason)) {
-                if (sleepTimerCoordinator.consumeStopAfterCurrentTrack()) {
-                    exoPlayer.pause()
-                }
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady &&
+                reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
+                sleepTimerCoordinator.consumeStopAfterCurrentTrack()
+            ) {
+                exoPlayer.pauseAtEndOfMediaItems = false
+                playEventTracker.onPlaybackStopped(PlayEndReason.COMPLETED)
             }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) {
+                consecutivePlayerErrors = 0
+                val durationMs = exoPlayer.duration
+                if (durationMs > 0L) {
+                    playEventTracker.onDurationResolved(durationMs)
+                }
+            }
             playEventTracker.onPlayingChanged(isPlaying)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            if (playbackState == Player.STATE_ENDED) {
+            if (playbackState == Player.STATE_READY) {
+                consecutivePlayerErrors = 0
+                val durationMs = exoPlayer.duration
+                if (durationMs > 0L) {
+                    playEventTracker.onDurationResolved(durationMs)
+                }
+            } else if (playbackState == Player.STATE_ENDED) {
                 playEventTracker.onPlaybackStopped(PlayEndReason.COMPLETED)
-                sleepTimerCoordinator.consumeStopAfterCurrentTrack()
+                if (sleepTimerCoordinator.consumeStopAfterCurrentTrack()) {
+                    exoPlayer.pauseAtEndOfMediaItems = false
+                }
             } else if (playbackState == Player.STATE_IDLE) {
                 playEventTracker.onPlaybackStopped(PlayEndReason.STOPPED)
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val mediaId = exoPlayer.currentMediaItem?.mediaId
+            Log.w(TAG, "Playback error on mediaId=$mediaId code=${error.errorCodeName}", error)
+            playEventTracker.onPlaybackStopped(PlayEndReason.STOPPED)
+            val maxRetries = minOf(MAX_CONSECUTIVE_PLAYER_ERRORS, exoPlayer.mediaItemCount)
+            if (exoPlayer.hasNextMediaItem() && consecutivePlayerErrors < maxRetries) {
+                consecutivePlayerErrors += 1
+                exoPlayer.seekToNextMediaItem()
+                exoPlayer.prepare()
+                exoPlayer.play()
             }
         }
 
@@ -149,10 +204,20 @@ class CurettoPlaybackService : MediaSessionService() {
         observeSleepTimer()
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_SLEEP_TIMER_EXPIRED) {
+            if (sleepTimerCoordinator.onAlarmWakeup()) {
+                exoPlayer.pause()
+            }
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         mediaSession
 
     override fun onDestroy() {
+        cancelSleepTimerAlarm()
         playEventTracker.onDestroy()
         sleepTimerCoordinator.cancel()
         serviceScope.cancel()
@@ -170,20 +235,19 @@ class CurettoPlaybackService : MediaSessionService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo
         ): ListenableFuture<MediaSession.ConnectionResult> {
-            if (controller.uid != Process.myUid() &&
-                controller.packageName.orEmpty() !in allowedControllerPackages
-            ) {
-                Log.w(TAG, "Rejected media controller from ${controller.packageName}")
-                return Futures.immediateFuture(MediaSession.ConnectionResult.reject())
-            }
-            val sessionCommands = MediaSession.ConnectionResult
+            val isInternalController = controller.uid == Process.myUid()
+            val sessionCommandsBuilder = MediaSession.ConnectionResult
                 .DEFAULT_SESSION_COMMANDS
                 .buildUpon()
-                .add(SessionCommand(CMD_MARK_MANUAL_SELECTION, Bundle.EMPTY))
-                .build()
+            if (isInternalController) {
+                sessionCommandsBuilder.add(SessionCommand(CMD_MARK_MANUAL_SELECTION, Bundle.EMPTY))
+            }
             return Futures.immediateFuture(
                 MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
-                    .setAvailableSessionCommands(sessionCommands)
+                    .setAvailableSessionCommands(sessionCommandsBuilder.build())
+                    .setAvailablePlayerCommands(
+                        MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                    )
                     .build()
             )
         }
@@ -197,17 +261,43 @@ class CurettoPlaybackService : MediaSessionService() {
             if (customCommand.commandCode == SessionCommand.COMMAND_CODE_CUSTOM &&
                 customCommand.customAction == CMD_MARK_MANUAL_SELECTION
             ) {
+                if (controller.uid != Process.myUid()) {
+                    Log.w(TAG, "Denied $CMD_MARK_MANUAL_SELECTION from uid=${controller.uid}")
+                    return Futures.immediateFuture(
+                        SessionResult(SessionError.ERROR_PERMISSION_DENIED)
+                    )
+                }
+                val expectedMediaId = args.getString(ARG_EXPECTED_MEDIA_ID)
+                    ?.takeIf { it.isNotBlank() }
                 if (args.getBoolean(ARG_MARK_CURRENT_SESSION, false)) {
                     // Re-selecting the current item produces no transition, so the armed session
                     // has to be marked here instead of leaving the flag for the next skip.
-                    playEventTracker.markCurrentSessionManual()
+                    val currentMediaId = exoPlayer.currentMediaItem?.mediaId
+                    if (expectedMediaId == null || expectedMediaId == currentMediaId) {
+                        playEventTracker.markCurrentSessionManual()
+                    }
                 } else {
                     pendingManualSelection = true
+                    pendingManualMediaId = expectedMediaId
+                    pendingManualSelectionAtMs = SystemClock.elapsedRealtime()
                 }
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
             return super.onCustomCommand(session, controller, customCommand, args)
         }
+    }
+
+    private fun consumePendingManualSelection(reason: Int, mediaItem: MediaItem?): Boolean {
+        val wasPending = pendingManualSelection
+        val expectedMediaId = pendingManualMediaId
+        val armedAtMs = pendingManualSelectionAtMs
+        pendingManualSelection = false
+        pendingManualMediaId = null
+        pendingManualSelectionAtMs = 0L
+        if (!wasPending || isNaturalTransition(reason)) return false
+        val ageMs = SystemClock.elapsedRealtime() - armedAtMs
+        if (ageMs > MANUAL_SELECTION_MAX_AGE_MS) return false
+        return expectedMediaId == null || expectedMediaId == mediaItem?.mediaId
     }
 
     private fun observePreferences() {
@@ -230,14 +320,55 @@ class CurettoPlaybackService : MediaSessionService() {
 
     private fun observeSleepTimer() {
         serviceScope.launch {
+            sleepTimerCoordinator.state
+                .map { state -> state.isActive && state.stopAfterCurrentTrack }
+                .distinctUntilChanged()
+                .collect { stopAfterCurrent ->
+                    exoPlayer.pauseAtEndOfMediaItems = stopAfterCurrent
+                }
+        }
+        serviceScope.launch {
+            sleepTimerCoordinator.countdownDeadlineElapsedMs.collect { deadlineElapsedMs ->
+                if (deadlineElapsedMs != null) {
+                    scheduleSleepTimerAlarm(deadlineElapsedMs)
+                } else {
+                    cancelSleepTimerAlarm()
+                }
+            }
+        }
+        serviceScope.launch {
             sleepTimerCoordinator.expiryEvents.collect {
-                // Ignore an expiry superseded by a new timer, and one replayed to a freshly
-                // created service that has no queue to pause yet.
+                // Ignore an expiry superseded by a new timer, or when there is no queue to pause.
                 if (!sleepTimerCoordinator.state.value.isActive && exoPlayer.mediaItemCount > 0) {
                     exoPlayer.pause()
                 }
             }
         }
+    }
+
+    private fun sleepTimerPendingIntent(): PendingIntent {
+        val intent = Intent(this, CurettoPlaybackService::class.java).apply {
+            action = ACTION_SLEEP_TIMER_EXPIRED
+        }
+        return PendingIntent.getService(
+            this,
+            SLEEP_TIMER_REQUEST_CODE,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    }
+
+    private fun scheduleSleepTimerAlarm(deadlineElapsedMs: Long) {
+        val manager = alarmManager ?: return
+        manager.setAndAllowWhileIdle(
+            AlarmManager.ELAPSED_REALTIME_WAKEUP,
+            deadlineElapsedMs,
+            sleepTimerPendingIntent()
+        )
+    }
+
+    private fun cancelSleepTimerAlarm() {
+        alarmManager?.cancel(sleepTimerPendingIntent())
     }
 
     private fun applyAudioOffloadPreference(enabled: Boolean) {
@@ -314,6 +445,9 @@ class CurettoPlaybackService : MediaSessionService() {
         const val TAG = "CurettoPlayback"
         const val PLAYBACK_NOTIFICATION_ID = 1001
         const val PLAYBACK_CHANNEL_ID = "curetto_playback"
+        const val SLEEP_TIMER_REQUEST_CODE = 1002
+        const val MANUAL_SELECTION_MAX_AGE_MS = 5_000L
+        const val MAX_CONSECUTIVE_PLAYER_ERRORS = 3
         const val PREFERENCE_READ_RETRY_DELAY_MS = 1_000L
         const val MAX_PREFERENCE_READ_RETRY_DELAY_MS = 10_000L
     }

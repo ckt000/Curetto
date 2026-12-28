@@ -58,14 +58,16 @@ class SmartQueueRankerTest {
         isValidPlay: Boolean = true,
         isManualSelection: Boolean = false,
         semanticKey: String = "semantic-$fingerprint",
-        endReason: String = "UNKNOWN"
+        endReason: String = "UNKNOWN",
+        listenedMs: Long = 0L
     ): PlaySignalProjection = PlaySignalProjection(
         trackFingerprint = fingerprint,
         semanticKey = semanticKey,
         startedAtMs = nowMs - ageMs,
         isValidPlay = isValidPlay,
         isManualSelection = isManualSelection,
-        endReason = endReason
+        endReason = endReason,
+        listenedMs = listenedMs
     )
 
     private fun hours(count: Long): Long = count * 60L * 60L * 1_000L
@@ -103,7 +105,8 @@ class SmartQueueRankerTest {
                     "a",
                     days(1),
                     isValidPlay = false,
-                    isManualSelection = true
+                    isManualSelection = true,
+                    listenedMs = 10_000L
                 )
             ),
             nowMs
@@ -363,7 +366,15 @@ class SmartQueueRankerTest {
         )
         val manualNonSkipped = ranker().weightFor(
             track,
-            listOf(signal("a", days(1), isValidPlay = false, isManualSelection = true)),
+            listOf(
+                signal(
+                    "a",
+                    days(1),
+                    isValidPlay = false,
+                    isManualSelection = true,
+                    listenedMs = 10_000L
+                )
+            ),
             nowMs
         )
 
@@ -412,6 +423,70 @@ class SmartQueueRankerTest {
         val ranked = ranker().rank(listOf(a1, a2, b1), signals)
 
         assertEquals(listOf(a1, b1, a2), ranked)
+    }
+
+    @Test
+    fun `invalid replaced manual mistap is penalized instead of rewarded`() {
+        val track = track("mistap")
+        val unplayed = ranker().weightFor(track, emptyList(), nowMs)
+        val replacedMistap = ranker().weightFor(
+            track,
+            listOf(
+                signal(
+                    "mistap",
+                    days(1),
+                    isValidPlay = false,
+                    isManualSelection = true,
+                    endReason = "REPLACED",
+                    listenedMs = 1_000L
+                )
+            ),
+            nowMs
+        )
+
+        assertTrue(replacedMistap < unplayed)
+    }
+
+    @Test
+    fun `short invalid unknown manual selection does not receive manual bonus`() {
+        val track = track("short-manual")
+        val unplayed = ranker().weightFor(track, emptyList(), nowMs)
+        val shortUnknown = ranker().weightFor(
+            track,
+            listOf(
+                signal(
+                    "short-manual",
+                    days(1),
+                    isValidPlay = false,
+                    isManualSelection = true,
+                    endReason = "UNKNOWN",
+                    listenedMs = 4_999L
+                )
+            ),
+            nowMs
+        )
+
+        assertEquals(unplayed, shortUnknown, 1e-9)
+    }
+
+    @Test
+    fun `anchorTracks fingerprints prevent orphan semanticKey bleed`() {
+        val sharedKey = "shared-semantic"
+        val anchor = track("fp-anchor", semanticKey = sharedKey)
+        val candidateA = track("fp-candidate-a", semanticKey = sharedKey)
+        val candidateB = track("fp-candidate-b", semanticKey = "other-semantic")
+        val signals = listOf(
+            signal("fp-anchor", days(1), isValidPlay = true, semanticKey = sharedKey)
+        )
+
+        // With anchorTracks included, fp-anchor is NOT an orphan, so candidateA gets no bonus.
+        val ranked = ranker().rank(
+            tracks = listOf(candidateB, candidateA),
+            signals = signals,
+            anchorTracks = listOf(anchor)
+        )
+
+        assertEquals(listOf(candidateB, candidateA), ranked)
     }
 
     private open class FixedRandom(private val value: Double) : Random() {

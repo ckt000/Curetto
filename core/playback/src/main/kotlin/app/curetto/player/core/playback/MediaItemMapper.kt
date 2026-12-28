@@ -9,7 +9,9 @@ import app.curetto.player.core.model.TrackSummary
 private const val KEY_TRACK_FINGERPRINT = "app.curetto.player.extra.TRACK_FINGERPRINT"
 private const val KEY_SEMANTIC_KEY = "app.curetto.player.extra.SEMANTIC_KEY"
 private const val KEY_ALBUM_KEY = "app.curetto.player.extra.ALBUM_KEY"
+private const val KEY_ALBUM_ARTISTS = "app.curetto.player.extra.ALBUM_ARTISTS"
 private const val KEY_ARTISTS = "app.curetto.player.extra.ARTISTS"
+private const val KEY_CONTENT_URI = "app.curetto.player.extra.CONTENT_URI"
 private const val KEY_DURATION_MS = "app.curetto.player.extra.DURATION_MS"
 private const val KEY_IS_HIRES = "app.curetto.player.extra.IS_HIRES"
 private const val KEY_HAS_ARTWORK = "app.curetto.player.extra.HAS_ARTWORK"
@@ -19,7 +21,9 @@ internal fun TrackSummary.toMediaItem(): MediaItem {
         putString(KEY_TRACK_FINGERPRINT, trackFingerprint)
         putString(KEY_SEMANTIC_KEY, semanticKey)
         putString(KEY_ALBUM_KEY, albumKey)
+        putStringArrayList(KEY_ALBUM_ARTISTS, ArrayList(albumArtists))
         putStringArrayList(KEY_ARTISTS, ArrayList(artists))
+        putString(KEY_CONTENT_URI, contentUri)
         putLong(KEY_DURATION_MS, durationMs)
         putBoolean(KEY_IS_HIRES, isHiRes)
         putBoolean(KEY_HAS_ARTWORK, hasArtwork)
@@ -79,6 +83,9 @@ internal fun MediaItem.toPlaybackTrackSnapshot(): PlaybackTrackSnapshot {
 internal fun MediaItem.toFallbackTrackSummary(): TrackSummary {
     val metadata = mediaMetadata
     val extras = metadata.extras
+    val contentUri = localConfiguration?.uri?.toString()?.takeIf { it.isNotBlank() }
+        ?: extras?.getString(KEY_CONTENT_URI).orEmpty()
+    val albumArtists = extras?.getStringArrayList(KEY_ALBUM_ARTISTS)?.toList().orEmpty()
     val artists = extras?.getStringArrayList(KEY_ARTISTS)?.toList()
         ?: metadata.artist?.toString()?.takeIf { it.isNotBlank() }?.let { listOf(it) }.orEmpty()
     val extraDurationMs = extras?.getLong(KEY_DURATION_MS, -1L)?.takeIf { it >= 0L }
@@ -86,7 +93,7 @@ internal fun MediaItem.toFallbackTrackSummary(): TrackSummary {
         fileId = mediaId.toLongOrNull() ?: -1L,
         trackFingerprint = extras?.getString(KEY_TRACK_FINGERPRINT).orEmpty(),
         semanticKey = extras?.getString(KEY_SEMANTIC_KEY).orEmpty(),
-        contentUri = localConfiguration?.uri?.toString().orEmpty(),
+        contentUri = contentUri,
         relativePath = "",
         fileName = "",
         title = metadata.title?.toString().orEmpty(),
@@ -94,7 +101,7 @@ internal fun MediaItem.toFallbackTrackSummary(): TrackSummary {
         artistSortKey = null,
         albumKey = extras?.getString(KEY_ALBUM_KEY).orEmpty(),
         albumName = metadata.albumTitle?.toString().orEmpty(),
-        albumArtists = emptyList(),
+        albumArtists = albumArtists,
         artists = artists,
         genres = emptyList(),
         year = null,

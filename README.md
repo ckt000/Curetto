@@ -92,9 +92,10 @@ factory.
   (`MediaSessionService`, foreground service type `mediaPlayback`). UI talks to it only
   through `PlayerGateway`, which wraps a `MediaController`. The service publishes no
   browsable tree, so the manifest declares only `androidx.media3.session.MediaSessionService`
-  and no `MediaLibraryService` browse action or library callbacks remain. `exported="false"`
-  is intentional: only the app's own in-process controller may connect, which blocks
-  Android Auto, Wear, Assistant and external AVRCP controllers.
+  and no `MediaLibraryService` browse action or library callbacks remain. `exported="true"`
+  allows SystemUI lockscreen/notification controls, Bluetooth AVRCP, wired media buttons and
+  external Media3 controllers to connect with standard session and player commands, while
+  the internal `CMD_MARK_MANUAL_SELECTION` custom command is restricted to the app's own UID.
 - Audio offload uses Media3's `TrackSelectionParameters.AudioOffloadPreferences`; no
   `AudioProcessor` is installed, and gapless playback is requested while offload is on.
 - Playback statistics accumulate listening time only while `isPlaying` is true using

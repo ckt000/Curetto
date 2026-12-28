@@ -6,17 +6,20 @@ import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.LruCache
 import androidx.annotation.OptIn
 import androidx.core.graphics.scale
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
+import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.ListeningExecutorService
-import com.google.common.util.concurrent.MoreExecutors
+import com.google.common.util.concurrent.SettableFuture
 import java.io.IOException
 import java.nio.ByteBuffer
-import java.util.concurrent.Callable
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
 /**
@@ -25,43 +28,91 @@ import kotlin.math.roundToInt
  * bitmap whose longest edge is at most [MAX_ARTWORK_SIZE] pixels.
  *
  * Decoding executes on a dedicated background thread so Media3 notification updates never
- * block the main thread.
+ * block the main thread. Superseded requests cancel cleanly, and a small LRU cache speeds up
+ * repeated lookups.
  */
 @OptIn(UnstableApi::class)
 internal class ArtworkBitmapLoader(context: Context) : BitmapLoader {
     private val appContext: Context = context.applicationContext
     private val resolver: ContentResolver = appContext.contentResolver
-    private val executor: ListeningExecutorService = MoreExecutors.listeningDecorator(
-        Executors.newSingleThreadExecutor { runnable ->
-            Thread(runnable, "curetto-notification-artwork").apply {
-                isDaemon = true
-                priority = Thread.NORM_PRIORITY - 1
-            }
+    private val requestGeneration = AtomicLong(0L)
+    private val bitmapCache = LruCache<String, Bitmap>(MAX_CACHE_ENTRIES)
+    private val executor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "curetto-notification-artwork").apply {
+            isDaemon = true
+            priority = Thread.NORM_PRIORITY - 1
         }
-    )
+    }
 
     override fun supportsMimeType(mimeType: String): Boolean = mimeType.startsWith("image/")
 
-    override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> = executor.submit(
-        Callable {
-            decodeImage(ImageDecoder.createSource(ByteBuffer.wrap(data)))
-        }
-    )
+    override fun decodeBitmap(data: ByteArray): ListenableFuture<Bitmap> = submitRequest(
+        cacheKey = null
+    ) {
+        decodeImage(ImageDecoder.createSource(ByteBuffer.wrap(data)))
+    }
 
-    override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> = executor.submit(
-        Callable {
-            decodeEmbeddedArtwork(uri)?.let { return@Callable it }
-            val mimeType = resolver.getType(uri)
-            if (mimeType != null && supportsMimeType(mimeType)) {
-                decodeImage(ImageDecoder.createSource(resolver, uri))
-            } else {
-                throw IOException("No embedded artwork for non-image URI: $uri")
-            }
+    override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> = submitRequest(
+        cacheKey = uri.toString()
+    ) {
+        decodeEmbeddedArtwork(uri)?.let { return@submitRequest it }
+        val mimeType = resolver.getType(uri)
+        if (mimeType != null && supportsMimeType(mimeType)) {
+            decodeImage(ImageDecoder.createSource(resolver, uri))
+        } else {
+            throw IOException("No embedded artwork for non-image URI: $uri")
         }
-    )
+    }
 
     fun release() {
+        requestGeneration.incrementAndGet()
         executor.shutdownNow()
+        synchronized(bitmapCache) {
+            bitmapCache.evictAll()
+        }
+    }
+
+    private fun submitRequest(
+        cacheKey: String?,
+        loader: () -> Bitmap
+    ): ListenableFuture<Bitmap> {
+        if (cacheKey != null) {
+            val cached = synchronized(bitmapCache) { bitmapCache.get(cacheKey) }
+            if (cached != null && !cached.isRecycled) {
+                return Futures.immediateFuture(cached)
+            }
+        }
+        if (executor.isShutdown) {
+            return Futures.immediateCancelledFuture()
+        }
+        val generation = requestGeneration.incrementAndGet()
+        val resultFuture = SettableFuture.create<Bitmap>()
+        try {
+            executor.execute {
+                if (generation != requestGeneration.get() || resultFuture.isCancelled) {
+                    resultFuture.cancel(false)
+                    return@execute
+                }
+                try {
+                    val bitmap = loader()
+                    if (cacheKey != null && !bitmap.isRecycled) {
+                        synchronized(bitmapCache) {
+                            bitmapCache.put(cacheKey, bitmap)
+                        }
+                    }
+                    if (generation != requestGeneration.get()) {
+                        resultFuture.cancel(false)
+                    } else {
+                        resultFuture.set(bitmap)
+                    }
+                } catch (error: Throwable) {
+                    resultFuture.setException(error)
+                }
+            }
+        } catch (_: RejectedExecutionException) {
+            resultFuture.cancel(false)
+        }
+        return resultFuture
     }
 
     private fun decodeEmbeddedArtwork(uri: Uri): Bitmap? {
@@ -116,5 +167,6 @@ internal class ArtworkBitmapLoader(context: Context) : BitmapLoader {
 
     companion object {
         const val MAX_ARTWORK_SIZE = 256
+        private const val MAX_CACHE_ENTRIES = 12
     }
 }

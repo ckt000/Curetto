@@ -13,7 +13,8 @@ data class PlaySignalProjection(
     val startedAtMs: Long,
     val isValidPlay: Boolean,
     val isManualSelection: Boolean,
-    val endReason: String
+    val endReason: String,
+    val listenedMs: Long = 0L
 )
 
 data class PlayEventStatsProjection(
@@ -103,7 +104,7 @@ interface PlayEventDao {
 
     @Query(
         "SELECT trackFingerprint, semanticKey, startedAtMs, isValidPlay, isManualSelection, " +
-            "endReason " +
+            "endReason, listenedMs " +
             "FROM play_events WHERE startedAtMs >= :sinceMs"
     )
     suspend fun getSmartPickSignals(sinceMs: Long): List<PlaySignalProjection>

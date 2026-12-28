@@ -28,7 +28,7 @@ class SmartQueueRanker(
     ): List<TrackSummary> {
         if (tracks.size <= 1) return tracks
         val now = nowMs()
-        val signalIndex = indexSignals(signals, libraryFingerprints(tracks))
+        val signalIndex = indexSignals(signals, libraryFingerprints(tracks + anchorTracks))
         val weighted = tracks
             .map { track ->
                 val weight = computeWeight(signalIndex.signalsFor(track), now)
@@ -86,7 +86,10 @@ class SmartQueueRanker(
         for (signal in signals) {
             val ageDays = (now - signal.startedAtMs).coerceAtLeast(0L) / MILLIS_PER_DAY
             val endReason = parseEndReason(signal.endReason)
-            val isInvalidSkip = !signal.isValidPlay && endReason == PlayEndReason.SKIPPED
+            val isInvalidSkip = !signal.isValidPlay &&
+                (endReason == PlayEndReason.SKIPPED || endReason == PlayEndReason.REPLACED)
+            val qualifiesManualBonus = signal.isManualSelection &&
+                (signal.isValidPlay || signal.listenedMs >= MIN_MANUAL_LISTENED_MS)
 
             when {
                 isInvalidSkip -> {
@@ -96,7 +99,7 @@ class SmartQueueRanker(
                     positiveScore +=
                         VALID_MANUAL_WEIGHT * exp(-ageDays / MANUAL_SELECTION_DECAY_DAYS)
                 }
-                signal.isManualSelection -> {
+                qualifiesManualBonus -> {
                     positiveScore += MANUAL_SELECTION_WEIGHT *
                         exp(-ageDays / MANUAL_SELECTION_DECAY_DAYS)
                 }
@@ -106,7 +109,7 @@ class SmartQueueRanker(
             }
 
             val countsForCooldown = signal.isValidPlay ||
-                signal.isManualSelection ||
+                qualifiesManualBonus ||
                 isInvalidSkip
             if (countsForCooldown && (lastPlayedMs == null || signal.startedAtMs > lastPlayedMs)) {
                 lastPlayedMs = signal.startedAtMs
@@ -168,6 +171,7 @@ class SmartQueueRanker(
         private const val SHORT_COOLDOWN_MULTIPLIER = 0.45
         private const val INVALID_SKIP_PENALTY = 0.25
         private const val INVALID_SKIP_DECAY_DAYS = 14.0
+        private const val MIN_MANUAL_LISTENED_MS = 5_000L
         private const val MIN_WEIGHT_FLOOR = 0.05
     }
 }

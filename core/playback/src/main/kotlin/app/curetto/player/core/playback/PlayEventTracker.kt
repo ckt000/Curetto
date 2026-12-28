@@ -22,9 +22,22 @@ class PlayEventTracker(
     private val elapsedRealtimeMs: () -> Long,
     private val currentTimeMs: () -> Long,
     private val onRecord: (PlayEventRecord) -> Unit,
-    private val zoneId: ZoneId = ZoneId.systemDefault(),
+    private val zoneIdProvider: () -> ZoneId = { ZoneId.systemDefault() },
     private val newEventUuid: () -> String = { UUID.randomUUID().toString() }
 ) {
+    constructor(
+        elapsedRealtimeMs: () -> Long,
+        currentTimeMs: () -> Long,
+        onRecord: (PlayEventRecord) -> Unit,
+        zoneId: ZoneId,
+        newEventUuid: () -> String = { UUID.randomUUID().toString() }
+    ) : this(
+        elapsedRealtimeMs = elapsedRealtimeMs,
+        currentTimeMs = currentTimeMs,
+        onRecord = onRecord,
+        zoneIdProvider = { zoneId },
+        newEventUuid = newEventUuid
+    )
     private var pendingSnapshot: PlaybackTrackSnapshot? = null
     private var pendingManualSelection: Boolean = false
     private var activeSession: ActiveSession? = null
@@ -79,13 +92,38 @@ class PlayEventTracker(
                 playing = false
             }
             listeningSinceMs = null
+            val session = activeSession
+            if (session != null && session.listenedMs == 0L) {
+                // Discard a zero-listened session so a pause right after transition cannot stamp
+                // startedAtMs/hourOfDay long before audible listening resumes.
+                pendingSnapshot = session.snapshot
+                pendingManualSelection = pendingManualSelection || session.isManualSelection
+                activeSession = null
+            }
+        }
+    }
+
+    /**
+     * Backfills a missing (`<= 0L`) track duration once the player resolves it, so short-track
+     * validity is evaluated against the real duration rather than treating it as unknown.
+     */
+    fun onDurationResolved(durationMs: Long) {
+        if (durationMs <= 0L) return
+        val session = activeSession
+        if (session != null && session.snapshot.durationMs <= 0L) {
+            session.snapshot = session.snapshot.copy(durationMs = durationMs)
+        }
+        val pending = pendingSnapshot
+        if (pending != null && pending.durationMs <= 0L) {
+            pendingSnapshot = pending.copy(durationMs = durationMs)
         }
     }
 
     /**
      * Reports a seek/discontinuity. It must never split the session or add the seeked-to
      * position; it only closes the current monotonic interval so the gap around the seek is not
-     * counted if the player stays in the playing state.
+     * counted if the player leaves the playing state. While still playing, [flushListening]
+     * advances the anchor in place and intentionally acts as a continuity checkpoint.
      */
     fun onSeek() {
         if (playing && activeSession != null) {
@@ -150,7 +188,7 @@ class PlayEventTracker(
                 albumNameSnapshot = snapshot.albumName,
                 artistsSnapshot = snapshot.artists,
                 startedAtMs = session.startedAtMs,
-                hourOfDay = Instant.ofEpochMilli(session.startedAtMs).atZone(zoneId).hour,
+                hourOfDay = Instant.ofEpochMilli(session.startedAtMs).atZone(zoneIdProvider()).hour,
                 listenedMs = listenedMs,
                 trackDurationMs = trackDurationMs,
                 isValidPlay = isValidPlay,
@@ -162,7 +200,7 @@ class PlayEventTracker(
     }
 
     private class ActiveSession(
-        val snapshot: PlaybackTrackSnapshot,
+        var snapshot: PlaybackTrackSnapshot,
         val startedAtMs: Long,
         isManualSelection: Boolean = false,
         var listenedMs: Long = 0L

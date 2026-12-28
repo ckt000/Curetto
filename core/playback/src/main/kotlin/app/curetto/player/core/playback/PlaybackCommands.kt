@@ -10,3 +10,14 @@ internal const val CMD_MARK_MANUAL_SELECTION =
  */
 internal const val ARG_MARK_CURRENT_SESSION =
     "app.curetto.player.playback.extra.MARK_CURRENT_SESSION"
+
+/**
+ * Optional string extra of [CMD_MARK_MANUAL_SELECTION]: the media ID the manual selection targets,
+ * preventing an intervening natural transition from consuming the flag.
+ */
+internal const val ARG_EXPECTED_MEDIA_ID =
+    "app.curetto.player.playback.extra.EXPECTED_MEDIA_ID"
+
+/** Internal service action delivered by AlarmManager when a sleep countdown expires. */
+internal const val ACTION_SLEEP_TIMER_EXPIRED =
+    "app.curetto.player.playback.action.SLEEP_TIMER_EXPIRED"

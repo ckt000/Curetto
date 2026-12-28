@@ -23,24 +23,30 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * The countdown uses [SystemClock.elapsedRealtime], so it is unaffected by wall-clock changes.
  * Remaining time is recomputed from the monotonic deadline on every tick; if the process is
- * suspended, the timer fires as soon as execution resumes. All state transitions happen on the
- * main thread.
+ * suspended (e.g., during audio offload or Doze), the service can pair [countdownDeadlineElapsedMs]
+ * with AlarmManager and call [onAlarmWakeup]. All state transitions happen on the main thread.
  */
-class SleepTimerCoordinator {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+class SleepTimerCoordinator(
+    private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() },
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+) {
     private val _state = MutableStateFlow(SleepTimerState())
+    private val _countdownDeadlineElapsedMs = MutableStateFlow<Long?>(null)
     private val _expiryEvents = MutableSharedFlow<Unit>(
-        replay = 1,
+        replay = 0,
+        extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
     private var timerJob: Job? = null
 
     val state: StateFlow<SleepTimerState> = _state.asStateFlow()
 
+    /** Active countdown deadline in `elapsedRealtime` milliseconds, or `null` when none runs. */
+    val countdownDeadlineElapsedMs: StateFlow<Long?> = _countdownDeadlineElapsedMs.asStateFlow()
+
     /**
      * Emits when a countdown reaches zero. A stop-after-current-track request is consumed by the
-     * playback service through [consumeStopAfterCurrentTrack] and does not emit here. The latest
-     * expiry is replayed, so an expiry that fires while nothing collects is still delivered.
+     * playback service through [consumeStopAfterCurrentTrack] and does not emit here.
      */
     val expiryEvents: SharedFlow<Unit> = _expiryEvents.asSharedFlow()
 
@@ -48,11 +54,13 @@ class SleepTimerCoordinator {
     fun setTimerMinutes(minutes: Int) {
         cancelTimerJob()
         if (minutes <= 0) {
+            _countdownDeadlineElapsedMs.value = null
             _state.value = SleepTimerState()
             return
         }
         val durationMs = minutes.toLong() * MILLIS_PER_MINUTE
-        val deadlineMs = SystemClock.elapsedRealtime() + durationMs
+        val deadlineMs = elapsedRealtimeMs() + durationMs
+        _countdownDeadlineElapsedMs.value = deadlineMs
         _state.value = SleepTimerState(isActive = true, remainingMs = durationMs)
         timerJob = scope.launch {
             runCountdown(deadlineMs)
@@ -62,6 +70,7 @@ class SleepTimerCoordinator {
     /** Replaces any countdown with "pause after the current track finishes". */
     fun setStopAfterCurrentTrack() {
         cancelTimerJob()
+        _countdownDeadlineElapsedMs.value = null
         _state.value = SleepTimerState(
             isActive = true,
             remainingMs = 0L,
@@ -72,7 +81,22 @@ class SleepTimerCoordinator {
     /** Cancels whichever timer mode is active. */
     fun cancel() {
         cancelTimerJob()
+        _countdownDeadlineElapsedMs.value = null
         _state.value = SleepTimerState()
+    }
+
+    /**
+     * Handles an AlarmManager wakeup for an active countdown. Returns `true` when the deadline has
+     * elapsed and the countdown was consumed (emitting on [expiryEvents]).
+     */
+    fun onAlarmWakeup(): Boolean {
+        val deadlineMs = _countdownDeadlineElapsedMs.value ?: return false
+        if (elapsedRealtimeMs() < deadlineMs) return false
+        cancelTimerJob()
+        _countdownDeadlineElapsedMs.value = null
+        _state.value = SleepTimerState()
+        _expiryEvents.tryEmit(Unit)
+        return true
     }
 
     /**
@@ -89,8 +113,9 @@ class SleepTimerCoordinator {
 
     private suspend fun runCountdown(deadlineMs: Long) {
         while (true) {
-            val remainingMs = (deadlineMs - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+            val remainingMs = (deadlineMs - elapsedRealtimeMs()).coerceAtLeast(0L)
             if (remainingMs == 0L) {
+                _countdownDeadlineElapsedMs.value = null
                 _state.value = SleepTimerState()
                 _expiryEvents.tryEmit(Unit)
                 return

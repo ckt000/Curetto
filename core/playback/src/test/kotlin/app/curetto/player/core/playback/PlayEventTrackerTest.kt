@@ -408,4 +408,59 @@ class PlayEventTrackerTest {
 
         assertEquals(PlayEndReason.STOPPED, records.single().endReason)
     }
+
+    @Test
+    fun `pausing immediately with zero listened time discards stale active session`() {
+        val tracker = newTracker()
+        val nightMs = wallMs
+        tracker.onTrackChanged(snapshot(), isManualSelection = true)
+        tracker.onPlayingChanged(true)
+        tracker.onPlayingChanged(false)
+        // Simulate resuming eight hours later.
+        advance(8L * 60L * 60L * 1_000L)
+        tracker.onPlayingChanged(true)
+        advance(31_000L)
+        tracker.onDestroy()
+
+        val record = records.single()
+        assertEquals(nightMs + 8L * 60L * 60L * 1_000L, record.startedAtMs)
+        assertEquals(6, record.hourOfDay)
+        assertEquals(31_000L, record.listenedMs)
+        assertTrue(record.isManualSelection)
+    }
+
+    @Test
+    fun `dynamic zoneIdProvider reflects timezone changes at finalization`() {
+        var currentZone = ZoneId.of("UTC")
+        val tracker = PlayEventTracker(
+            elapsedRealtimeMs = { elapsedMs },
+            currentTimeMs = { wallMs },
+            onRecord = { record -> records += record },
+            zoneIdProvider = { currentZone },
+            newEventUuid = { "event-tz" }
+        )
+        tracker.onTrackChanged(snapshot())
+        tracker.onPlayingChanged(true)
+        currentZone = ZoneId.of("Asia/Tokyo")
+        advance(31_000L)
+        tracker.onDestroy()
+
+        val record = records.single()
+        // 22:30 UTC is 07:30 JST the next morning.
+        assertEquals(7, record.hourOfDay)
+    }
+
+    @Test
+    fun `onDurationResolved backfills missing duration for short track validity`() {
+        val tracker = newTracker()
+        tracker.onTrackChanged(snapshot(durationMs = 0L))
+        tracker.onPlayingChanged(true)
+        tracker.onDurationResolved(20_000L)
+        advance(16_000L)
+        tracker.onPlaybackStopped()
+
+        val record = records.single()
+        assertEquals(20_000L, record.trackDurationMs)
+        assertTrue(record.isValidPlay)
+    }
 }
