@@ -18,15 +18,13 @@ class CurettoHiltConventionPlugin : Plugin<Project> {
             plugins.apply("com.google.dagger.hilt.android")
 
             val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
-            val hiltVersion = libs.findVersion("hilt").get().requiredVersion
-            val kotlinVersion = libs.findVersion("kotlin").get().requiredVersion
 
             dependencies {
-                add("implementation", "com.google.dagger:hilt-android:$hiltVersion")
-                add("ksp", "com.google.dagger:hilt-compiler:$hiltVersion")
+                add("implementation", libs.findLibrary("hilt-android").get().get())
+                add("ksp", libs.findLibrary("hilt-compiler").get().get())
                 // Hilt's processor bundles an older kotlin-metadata-jvm that lags behind
                 // the project Kotlin version. Keep it aligned with the catalog Kotlin version.
-                add("ksp", "org.jetbrains.kotlin:kotlin-metadata-jvm:$kotlinVersion")
+                add("ksp", libs.findLibrary("kotlin-metadata-jvm").get().get())
             }
         }
     }
