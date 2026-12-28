@@ -5,7 +5,6 @@ plugins {
     alias(libs.plugins.curetto.android.compose)
     alias(libs.plugins.curetto.android.hilt)
     alias(libs.plugins.curetto.android.buildmetadata)
-    alias(libs.plugins.androidx.baselineprofile)
     alias(libs.plugins.kotlin.serialization)
 }
 
@@ -154,14 +153,8 @@ dependencies {
     implementation(libs.androidx.work.runtime)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
-    // Installs the baseline profile that :baselineprofile generates on a device.
-    implementation(libs.androidx.profileinstaller)
 
     ksp(libs.androidx.hilt.compiler)
-
-    // Baseline profiles are produced by the :baselineprofile test module and copied into
-    // app/src/main/generated/baselineProfiles by the androidx.baselineprofile plugin.
-    baselineProfile(project(":baselineprofile"))
 
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

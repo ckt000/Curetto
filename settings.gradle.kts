@@ -31,7 +31,6 @@ rootProject.name = "Curetto"
 
 include(":app")
 include(":bridge-app")
-include(":baselineprofile")
 include(":core:model")
 include(":core:addon-api")
 include(":core:database")
