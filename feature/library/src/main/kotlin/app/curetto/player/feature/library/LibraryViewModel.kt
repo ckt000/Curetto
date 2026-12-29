@@ -597,10 +597,7 @@ class LibraryViewModel @Inject constructor(
 internal const val MAX_SEARCH_QUERY_LENGTH = 512
 private const val SEARCH_DEBOUNCE_MS = 180L
 
-internal fun truncateSearchQuery(
-    value: String,
-    maxLength: Int = MAX_SEARCH_QUERY_LENGTH
-): String {
+internal fun truncateSearchQuery(value: String, maxLength: Int = MAX_SEARCH_QUERY_LENGTH): String {
     if (value.length <= maxLength) return value
     var end = maxLength.coerceAtLeast(0)
     if (end > 0 && value[end - 1].isHighSurrogate()) {
