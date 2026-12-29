@@ -17,10 +17,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -44,15 +46,19 @@ import app.curetto.player.core.model.ArtworkColorMode
 import app.curetto.player.core.model.GridDensity
 import app.curetto.player.core.model.ImportResult
 import app.curetto.player.core.model.InstalledAddon
+import app.curetto.player.core.model.ScanProgress
 import app.curetto.player.core.model.UserPreferences
 
 @Composable
 internal fun WhitelistSection(
     paths: List<String>,
     preferencesRepaired: Boolean,
+    scanProgress: ScanProgress,
     onAddDirectory: () -> Unit,
     onRemovePath: (String) -> Unit,
-    onReset: () -> Unit
+    onReset: () -> Unit,
+    onTriggerScan: () -> Unit,
+    onTriggerFullScan: () -> Unit
 ) {
     Column {
         SectionHeader(
@@ -165,6 +171,64 @@ internal fun WhitelistSection(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                val canScan = !scanProgress.isScanning && paths.isNotEmpty() && !preferencesRepaired
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onTriggerScan,
+                        enabled = canScan,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_rescan_button")
+                    ) {
+                        Icon(
+                            painter = painterResource(DesignR.drawable.ic_refresh),
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(
+                                if (scanProgress.isScanning) {
+                                    R.string.whitelist_scanning
+                                } else {
+                                    R.string.whitelist_rescan_button
+                                }
+                            )
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onTriggerFullScan,
+                        enabled = canScan,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_full_rescan_button")
+                    ) {
+                        Text(text = stringResource(R.string.whitelist_full_rescan_button))
+                    }
+                }
+                val scanError = scanProgress.lastScanError
+                if (scanProgress.isScanning) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = stringResource(
+                            R.string.whitelist_scan_progress,
+                            scanProgress.scannedCount,
+                            scanProgress.totalFound
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else if (scanError != null) {
+                    Text(
+                        text = stringResource(R.string.whitelist_scan_failed, scanError),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         }
     }

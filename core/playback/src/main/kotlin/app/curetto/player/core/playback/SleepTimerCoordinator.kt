@@ -31,6 +31,7 @@ class SleepTimerCoordinator(
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 ) {
     private val _state = MutableStateFlow(SleepTimerState())
+    private val _stopAfterCurrentTrack = MutableStateFlow(false)
     private val _countdownDeadlineElapsedMs = MutableStateFlow<Long?>(null)
     private val _expiryEvents = MutableSharedFlow<Unit>(
         replay = 0,
@@ -40,6 +41,9 @@ class SleepTimerCoordinator(
     private var timerJob: Job? = null
 
     val state: StateFlow<SleepTimerState> = _state.asStateFlow()
+
+    /** Whether playback should pause after the current track finishes. */
+    val stopAfterCurrentTrack: StateFlow<Boolean> = _stopAfterCurrentTrack.asStateFlow()
 
     /** Active countdown deadline in `elapsedRealtime` milliseconds, or `null` when none runs. */
     val countdownDeadlineElapsedMs: StateFlow<Long?> = _countdownDeadlineElapsedMs.asStateFlow()
@@ -53,6 +57,7 @@ class SleepTimerCoordinator(
     /** Starts (or replaces) a countdown. Non-positive values cancel the sleep timer. */
     fun setTimerMinutes(minutes: Int) {
         cancelTimerJob()
+        _stopAfterCurrentTrack.value = false
         if (minutes <= 0) {
             _countdownDeadlineElapsedMs.value = null
             _state.value = SleepTimerState()
@@ -71,6 +76,7 @@ class SleepTimerCoordinator(
     fun setStopAfterCurrentTrack() {
         cancelTimerJob()
         _countdownDeadlineElapsedMs.value = null
+        _stopAfterCurrentTrack.value = true
         _state.value = SleepTimerState(
             isActive = true,
             remainingMs = 0L,
@@ -82,6 +88,7 @@ class SleepTimerCoordinator(
     fun cancel() {
         cancelTimerJob()
         _countdownDeadlineElapsedMs.value = null
+        _stopAfterCurrentTrack.value = false
         _state.value = SleepTimerState()
     }
 
@@ -94,6 +101,7 @@ class SleepTimerCoordinator(
         if (elapsedRealtimeMs() < deadlineMs) return false
         cancelTimerJob()
         _countdownDeadlineElapsedMs.value = null
+        _stopAfterCurrentTrack.value = false
         _state.value = SleepTimerState()
         _expiryEvents.tryEmit(Unit)
         return true
@@ -107,6 +115,7 @@ class SleepTimerCoordinator(
     fun consumeStopAfterCurrentTrack(): Boolean {
         val current = _state.value
         if (!current.isActive || !current.stopAfterCurrentTrack) return false
+        _stopAfterCurrentTrack.value = false
         _state.value = SleepTimerState()
         return true
     }
@@ -116,6 +125,7 @@ class SleepTimerCoordinator(
             val remainingMs = (deadlineMs - elapsedRealtimeMs()).coerceAtLeast(0L)
             if (remainingMs == 0L) {
                 _countdownDeadlineElapsedMs.value = null
+                _stopAfterCurrentTrack.value = false
                 _state.value = SleepTimerState()
                 _expiryEvents.tryEmit(Unit)
                 return

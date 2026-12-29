@@ -58,7 +58,7 @@ interface LibraryRepository {
 
     suspend fun getTrackDetail(fileId: Long): TrackDetail?
 
-    suspend fun getTrackLyrics(fileId: Long): List<LrcLine>
+    fun observeTrackLyrics(fileId: Long): Flow<List<LrcLine>>
 
     suspend fun createPlaylist(name: String): Long
 

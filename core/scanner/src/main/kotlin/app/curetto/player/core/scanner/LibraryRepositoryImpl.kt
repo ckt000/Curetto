@@ -55,6 +55,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.withContext
 
@@ -514,15 +515,23 @@ class LibraryRepositoryImpl @Inject constructor(
      * Prefers a readable external `.lrc` file (usually time-synced) and falls back to embedded
      * lyrics (plain text is handled by [LrcParser] as untimed lines).
      */
-    override suspend fun getTrackLyrics(fileId: Long): List<LrcLine> = withContext(Dispatchers.IO) {
-        val entity = trackDao.getEntity(fileId) ?: return@withContext emptyList()
-        LyricsResolver.resolveLines(
-            externalLrcUri = entity.externalLrcUri,
-            embeddedLyrics = entity.embeddedLyrics,
-            readExternalBytes = ::readExternalLyricsBytes,
-            preferredLocale = effectiveAppLocale()
-        )
-    }
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun observeTrackLyrics(fileId: Long): Flow<List<LrcLine>> =
+        trackDao.observeLyricsSource(fileId)
+            .distinctUntilChanged()
+            .mapLatest { source ->
+                if (source == null) {
+                    emptyList()
+                } else {
+                    LyricsResolver.resolveLines(
+                        externalLrcUri = source.externalLrcUri,
+                        embeddedLyrics = source.embeddedLyrics,
+                        readExternalBytes = ::readExternalLyricsBytes,
+                        preferredLocale = effectiveAppLocale()
+                    )
+                }
+            }
+            .flowOn(Dispatchers.IO)
 
     override suspend fun createPlaylist(name: String): Long {
         val cleanedName = name.trim().ifEmpty {

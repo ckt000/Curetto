@@ -79,6 +79,7 @@ fun SettingsScreen(
     val viewModel: SettingsViewModel = hiltViewModel()
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val preferencesRepaired by viewModel.preferencesRepaired.collectAsStateWithLifecycle()
+    val scanProgress by viewModel.scanProgress.collectAsStateWithLifecycle()
     val rules by viewModel.rules.collectAsStateWithLifecycle()
     val addons by viewModel.addons.collectAsStateWithLifecycle()
     val operationStatus by viewModel.operationStatus.collectAsStateWithLifecycle()
@@ -188,6 +189,7 @@ fun SettingsScreen(
                     WhitelistSection(
                         paths = preferences.whitelistPaths,
                         preferencesRepaired = preferencesRepaired,
+                        scanProgress = scanProgress,
                         onAddDirectory = {
                             launchPickerSafely(viewModel) { directoryPicker.launch(null) }
                         },
@@ -200,7 +202,9 @@ fun SettingsScreen(
                             viewModel.resetWhitelist { uris ->
                                 releasePersistableGrants(context, uris)
                             }
-                        }
+                        },
+                        onTriggerScan = { viewModel.triggerScan(forceFull = false) },
+                        onTriggerFullScan = { viewModel.triggerScan(forceFull = true) }
                     )
                 }
                 item {

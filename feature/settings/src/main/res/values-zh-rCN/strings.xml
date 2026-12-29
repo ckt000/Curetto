@@ -60,6 +60,11 @@
     <string name="whitelist_add_button">添加目录</string>
     <string name="whitelist_reset_button">重置默认</string>
     <string name="whitelist_default_path">默认目录：%1$s</string>
+    <string name="whitelist_rescan_button">重新扫描</string>
+    <string name="whitelist_full_rescan_button">全量重扫</string>
+    <string name="whitelist_scanning">扫描中…</string>
+    <string name="whitelist_scan_progress">已扫描 %1$d / %2$d</string>
+    <string name="whitelist_scan_failed">扫描失败：%1$s</string>
     <string name="filter_rules_title">过滤规则</string>
     <string name="filter_rules_subtitle">命中规则的曲目会被自动屏蔽，可在审计页单曲豁免</string>
     <string name="filter_rules_add">新增规则</string>

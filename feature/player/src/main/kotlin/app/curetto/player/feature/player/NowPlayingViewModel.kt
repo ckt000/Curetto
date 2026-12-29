@@ -15,11 +15,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -39,17 +42,13 @@ class NowPlayingViewModel @Inject constructor(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val lyrics: StateFlow<List<LrcLine>> = currentFileId
-        .transformLatest { fileId ->
-            emit(emptyList())
-            if (fileId != null) {
-                val loaded = try {
-                    libraryRepository.getTrackLyrics(fileId)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    emptyList()
-                }
-                emit(loaded)
+        .flatMapLatest { fileId ->
+            if (fileId == null) {
+                flowOf(emptyList())
+            } else {
+                libraryRepository.observeTrackLyrics(fileId)
+                    .onStart { emit(emptyList()) }
+                    .catch { emit(emptyList()) }
             }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())

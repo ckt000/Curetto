@@ -19,6 +19,7 @@ import app.curetto.player.core.model.PreferencesRepository
 import app.curetto.player.core.model.RuleMatchType
 import app.curetto.player.core.model.RuleTargetField
 import app.curetto.player.core.model.SafTreeUriStore
+import app.curetto.player.core.model.ScanProgress
 import app.curetto.player.core.model.UserPreferences
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.IOException
@@ -72,6 +73,9 @@ class SettingsViewModel @Inject constructor(
 
     val addons: StateFlow<List<InstalledAddon>> = addonGateway.addons
 
+    val scanProgress: StateFlow<ScanProgress> = libraryRepository.observeScanProgress()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ScanProgress())
+
     private val _operationStatus = MutableStateFlow(BackupOperationStatus.IDLE)
     val operationStatus: StateFlow<BackupOperationStatus> = _operationStatus.asStateFlow()
 
@@ -121,6 +125,16 @@ class SettingsViewModel @Inject constructor(
             forcePersist = true,
             onReleaseUris = onReleaseUris
         ) { listOf(DEFAULT_WHITELIST_PATH) }
+    }
+
+    fun triggerScan(forceFull: Boolean = false) {
+        if (scanProgress.value.isScanning) return
+        viewModelScope.launch {
+            runSuspendCatching { libraryRepository.triggerIncrementalScan(forceFull = forceFull) }
+                .onFailure { error ->
+                    _errorMessage.value = failureMessage(R.string.whitelist_scan_failed, error)
+                }
+        }
     }
 
     fun addFilterRule(

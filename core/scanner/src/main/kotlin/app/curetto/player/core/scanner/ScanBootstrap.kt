@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import androidx.core.net.toUri
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -20,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -36,15 +38,16 @@ class ScanBootstrap @Inject constructor(
     private val scanner: LibraryScanner
 ) {
     private val lock = Any()
+    private val gate = ScanObserverGate()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val registeredUris = HashSet<Uri>()
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
-            scheduleDebouncedScan()
+            handleMediaChanged(null)
         }
 
         override fun onChange(selfChange: Boolean, uri: Uri?) {
-            scheduleDebouncedScan()
+            handleMediaChanged(uri?.toString())
         }
     }
     private var started = false
@@ -77,6 +80,32 @@ class ScanBootstrap @Inject constructor(
         }
     }
 
+    fun onForegroundChanged(foreground: Boolean) {
+        val decision: ScanObserverDecision
+        val shouldRegisterObserver: Boolean
+        synchronized(lock) {
+            decision = gate.onForegroundChanged(foreground)
+            if (!foreground) {
+                debounceJob?.cancel()
+                debounceJob = null
+            }
+            shouldRegisterObserver = foreground && !observerRegistered
+        }
+        if (shouldRegisterObserver) {
+            registerMediaObserver()
+        }
+        if (decision is ScanObserverDecision.ScheduleScan) {
+            scheduleScan(decision)
+        }
+    }
+
+    private fun handleMediaChanged(uriString: String?) {
+        val decision = synchronized(lock) { gate.onMediaChanged(uriString) }
+        if (decision is ScanObserverDecision.ScheduleScan) {
+            scheduleScan(decision)
+        }
+    }
+
     private fun registerMediaObserver() {
         val uris = listOf(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -90,7 +119,7 @@ class ScanBootstrap @Inject constructor(
                 context.contentResolver.registerContentObserver(uri, true, observer)
                 synchronized(lock) { registeredUris.add(uri) }
             } catch (_: SecurityException) {
-                // Missing media permission: retry on a later start() once granted.
+                // Missing media permission: retry on a later start() or foreground transition.
                 allRegistered = false
             }
         }
@@ -99,20 +128,79 @@ class ScanBootstrap @Inject constructor(
         }
     }
 
-    private fun scheduleDebouncedScan() {
+    private fun scheduleScan(decision: ScanObserverDecision.ScheduleScan) {
         synchronized(lock) {
             debounceJob?.cancel()
             debounceJob = scope.launch {
-                delay(DEBOUNCE_MS)
+                delay(decision.delayMs)
+                val shouldContinue = synchronized(lock) {
+                    if (!isActive || !gate.isForeground) {
+                        false
+                    } else {
+                        gate.onScanDispatched()
+                        debounceJob = null
+                        true
+                    }
+                }
+                if (!shouldContinue) return@launch
+                val uriToInspect = decision.uriToInspect
+                if (uriToInspect != null && shouldSkipSingleFilesUri(uriToInspect)) {
+                    return@launch
+                }
                 try {
                     scanner.scan(forceFull = false)
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: Exception) {
+                } catch (_: Exception) {
                     // The failure is recorded in ScanProgress.lastScanError.
                 }
             }
         }
+    }
+
+    private fun shouldSkipSingleFilesUri(uriString: String): Boolean {
+        val uri = uriString.toUri()
+        if (!isInspectableMediaFilesItemUri(uri)) return false
+        return try {
+            val projection = arrayOf(
+                MediaStore.Files.FileColumns.MEDIA_TYPE,
+                MediaStore.MediaColumns.DISPLAY_NAME
+            )
+            context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                if (!cursor.moveToFirst()) return false
+                val mediaTypeIndex = cursor.getColumnIndex(MediaStore.Files.FileColumns.MEDIA_TYPE)
+                val displayNameIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val mediaType = if (mediaTypeIndex >= 0 && !cursor.isNull(mediaTypeIndex)) {
+                    cursor.getInt(mediaTypeIndex)
+                } else {
+                    null
+                }
+                val displayName = if (displayNameIndex >= 0 && !cursor.isNull(displayNameIndex)) {
+                    cursor.getString(displayNameIndex)
+                } else {
+                    null
+                }
+                !isRelevantMediaFilesRow(
+                    mediaType = mediaType,
+                    displayName = displayName,
+                    audioMediaType = MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO
+                )
+            } ?: false
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun isInspectableMediaFilesItemUri(uri: Uri): Boolean {
+        val authority = uri.authority ?: return false
+        if (authority != MediaStore.AUTHORITY) return false
+        val segments = uri.pathSegments
+        if (segments.size < 3) return false
+        if (segments.any { it.equals("audio", ignoreCase = true) }) return false
+        if (!segments[segments.lastIndex - 1].equals("file", ignoreCase = true)) return false
+        return segments.last().toLongOrNull() != null
     }
 
     private fun schedulePeriodicScan() {
@@ -136,7 +224,6 @@ class ScanBootstrap @Inject constructor(
     }
 
     companion object {
-        private const val DEBOUNCE_MS = 1500L
         private const val PERIODIC_INTERVAL_HOURS = 12L
     }
 }

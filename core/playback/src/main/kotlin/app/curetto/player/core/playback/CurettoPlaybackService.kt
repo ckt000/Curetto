@@ -14,6 +14,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
+import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.CacheBitmapLoader
@@ -60,7 +61,7 @@ import kotlinx.coroutines.withContext
  * commands remain restricted to this app's own UID.
  */
 @AndroidEntryPoint
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, ExperimentalApi::class)
 class CurettoPlaybackService : MediaSessionService() {
     @Inject
     lateinit var preferencesRepository: PreferencesRepository
@@ -184,6 +185,7 @@ class CurettoPlaybackService : MediaSessionService() {
                 true
             )
             .setHandleAudioBecomingNoisy(true)
+            .experimentalSetDynamicSchedulingEnabled(true)
             .build()
         playEventTracker = PlayEventTracker(
             elapsedRealtimeMs = { SystemClock.elapsedRealtime() },
@@ -323,12 +325,9 @@ class CurettoPlaybackService : MediaSessionService() {
 
     private fun observeSleepTimer() {
         serviceScope.launch {
-            sleepTimerCoordinator.state
-                .map { state -> state.isActive && state.stopAfterCurrentTrack }
-                .distinctUntilChanged()
-                .collect { stopAfterCurrent ->
-                    exoPlayer.pauseAtEndOfMediaItems = stopAfterCurrent
-                }
+            sleepTimerCoordinator.stopAfterCurrentTrack.collect { stopAfterCurrent ->
+                exoPlayer.pauseAtEndOfMediaItems = stopAfterCurrent
+            }
         }
         serviceScope.launch {
             sleepTimerCoordinator.countdownDeadlineElapsedMs.collect { deadlineElapsedMs ->
@@ -383,7 +382,7 @@ class CurettoPlaybackService : MediaSessionService() {
                     AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
                 }
             )
-            .setIsGaplessSupportRequired(enabled)
+            .setIsGaplessSupportRequired(false)
             .build()
         exoPlayer.setTrackSelectionParameters(
             exoPlayer.trackSelectionParameters.buildUpon()

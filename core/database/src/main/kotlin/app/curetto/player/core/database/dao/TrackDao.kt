@@ -228,6 +228,9 @@ data class TrackStorageRow(
     val isForceIncluded: Boolean
 )
 
+/** Minimal columns needed to resolve lyrics reactively for the active track. */
+data class TrackLyricsSourceRow(val externalLrcUri: String?, val embeddedLyrics: String?)
+
 @Dao
 @DaoReturnTypeConverters(PagingSourceDaoReturnTypeConverter::class)
 interface TrackDao {
@@ -236,6 +239,9 @@ interface TrackDao {
 
     @Query("SELECT * FROM tracks WHERE fileId = :fileId LIMIT 1")
     suspend fun getEntity(fileId: Long): TrackEntity?
+
+    @Query("SELECT externalLrcUri, embeddedLyrics FROM tracks WHERE fileId = :fileId LIMIT 1")
+    fun observeLyricsSource(fileId: Long): Flow<TrackLyricsSourceRow?>
 
     @Query("SELECT fileId, dateModifiedSec, sizeBytes FROM tracks")
     suspend fun getScanStates(): List<TrackScanState>

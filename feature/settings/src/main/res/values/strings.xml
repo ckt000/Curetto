@@ -62,6 +62,11 @@
     <string name="whitelist_add_button">Add Folder</string>
     <string name="whitelist_reset_button">Reset to Default</string>
     <string name="whitelist_default_path">Default folder: %1$s</string>
+    <string name="whitelist_rescan_button">Rescan Library</string>
+    <string name="whitelist_full_rescan_button">Full Rescan</string>
+    <string name="whitelist_scanning">Scanning…</string>
+    <string name="whitelist_scan_progress">Scanned %1$d / %2$d</string>
+    <string name="whitelist_scan_failed">Scan failed: %1$s</string>
     <string name="filter_rules_title">Filter Rules</string>
     <string name="filter_rules_subtitle">Tracks matching a rule are blocked automatically; exempt single tracks on the audit page</string>
     <string name="filter_rules_add">Add Rule</string>

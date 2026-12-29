@@ -83,17 +83,67 @@ class SleepTimerCoordinatorTest {
         )
         coordinator.setTimerMinutes(5)
         assertEquals(300_000L, coordinator.countdownDeadlineElapsedMs.value)
+        assertFalse(coordinator.stopAfterCurrentTrack.value)
 
         coordinator.setStopAfterCurrentTrack()
         assertNull(coordinator.countdownDeadlineElapsedMs.value)
+        assertTrue(coordinator.stopAfterCurrentTrack.value)
         assertTrue(coordinator.state.value.isActive)
         assertTrue(coordinator.state.value.stopAfterCurrentTrack)
 
         assertTrue(coordinator.consumeStopAfterCurrentTrack())
+        assertFalse(coordinator.stopAfterCurrentTrack.value)
         assertFalse(coordinator.consumeStopAfterCurrentTrack())
         assertFalse(coordinator.state.value.isActive)
         timerScope.advanceTimeBy(300_000L)
         assertFalse(coordinator.state.value.isActive)
+    }
+
+    @Test
+    fun `countdown does not tick while only stopAfterCurrentTrack is observed`() = runTest {
+        val timerScope = TestScope(StandardTestDispatcher(testScheduler))
+        val coordinator = SleepTimerCoordinator(
+            elapsedRealtimeMs = { testScheduler.currentTime },
+            scope = timerScope
+        )
+        var expiryCount = 0
+        val stopCollector = launch {
+            coordinator.stopAfterCurrentTrack.collect { }
+        }
+        val expiryCollector = launch {
+            coordinator.expiryEvents.collect { expiryCount += 1 }
+        }
+        runCurrent()
+
+        coordinator.setTimerMinutes(1)
+        runCurrent()
+        assertEquals(60_000L, coordinator.state.value.remainingMs)
+
+        timerScope.advanceTimeBy(10_000L)
+        runCurrent()
+        assertEquals(60_000L, coordinator.state.value.remainingMs)
+        assertEquals(0, expiryCount)
+
+        val stateCollector = launch {
+            coordinator.state.collect { }
+        }
+        runCurrent()
+        assertEquals(50_000L, coordinator.state.value.remainingMs)
+
+        timerScope.advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(49_000L, coordinator.state.value.remainingMs)
+
+        stateCollector.cancel()
+        runCurrent()
+        timerScope.advanceTimeBy(49_000L)
+        runCurrent()
+        assertEquals(1, expiryCount)
+        assertFalse(coordinator.state.value.isActive)
+        assertFalse(coordinator.stopAfterCurrentTrack.value)
+
+        stopCollector.cancel()
+        expiryCollector.cancel()
     }
 
     @Test
