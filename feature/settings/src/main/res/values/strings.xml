@@ -64,6 +64,7 @@
     <string name="whitelist_default_path">Default folder: %1$s</string>
     <string name="whitelist_rescan_button">Rescan Library</string>
     <string name="whitelist_full_rescan_button">Full Rescan</string>
+    <string name="whitelist_scan_options_cd">More scan options</string>
     <string name="whitelist_scanning">Scanning…</string>
     <string name="whitelist_scan_progress">Scanned %1$d / %2$d</string>
     <string name="whitelist_scan_failed">Scan failed: %1$s</string>

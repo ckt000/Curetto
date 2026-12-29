@@ -34,6 +34,7 @@ import app.curetto.player.core.model.ArtworkColorMode
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import coil3.request.allowHardware
 import coil3.toBitmap
 import com.materialkolor.quantize.QuantizerCelebi
 import com.materialkolor.score.Score
@@ -174,6 +175,7 @@ fun rememberArtworkSeedColor(artwork: AudioArtwork?): Color? {
         val request = ImageRequest.Builder(context)
             .data(key)
             .size(112, 112)
+            .allowHardware(false)
             .memoryCacheKey(cacheKey)
             .build()
         val seedArgb = try {

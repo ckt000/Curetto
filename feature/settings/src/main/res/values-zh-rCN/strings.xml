@@ -62,6 +62,7 @@
     <string name="whitelist_default_path">默认目录：%1$s</string>
     <string name="whitelist_rescan_button">重新扫描</string>
     <string name="whitelist_full_rescan_button">全量重扫</string>
+    <string name="whitelist_scan_options_cd">更多扫描选项</string>
     <string name="whitelist_scanning">扫描中…</string>
     <string name="whitelist_scan_progress">已扫描 %1$d / %2$d</string>
     <string name="whitelist_scan_failed">扫描失败：%1$s</string>

@@ -48,7 +48,7 @@ private const val ALBUM_ARTISTS_SEARCH_TEXT_SQL =
         "'\\\"', '\"'), '\\\\', '\\') " +
         "ELSE '' END)"
 
-private const val TRACK_SEARCH_FILTER =
+private const val TRACK_LIKE_SEARCH_FILTER =
     "(:escapedQuery = '' " +
         "OR title COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
         "OR albumName COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
@@ -57,6 +57,39 @@ private const val TRACK_SEARCH_FILTER =
         " COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
         "OR " + ALBUM_ARTISTS_SEARCH_TEXT_SQL +
         " COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\')"
+
+private const val SHORT_LIKE_FILTER_1 =
+    "(:shortQuery1 = '' " +
+        "OR title COLLATE NOCASE LIKE '%' || :shortQuery1 || '%' ESCAPE '\\' " +
+        "OR albumName COLLATE NOCASE LIKE '%' || :shortQuery1 || '%' ESCAPE '\\' " +
+        "OR fileName COLLATE NOCASE LIKE '%' || :shortQuery1 || '%' ESCAPE '\\' " +
+        "OR " + ARTISTS_SEARCH_TEXT_SQL +
+        " COLLATE NOCASE LIKE '%' || :shortQuery1 || '%' ESCAPE '\\' " +
+        "OR " + ALBUM_ARTISTS_SEARCH_TEXT_SQL +
+        " COLLATE NOCASE LIKE '%' || :shortQuery1 || '%' ESCAPE '\\' " +
+        "OR COALESCE(sortKey, '') COLLATE NOCASE " +
+        "LIKE '%' || :shortQuery1 || '%' ESCAPE '\\' " +
+        "OR COALESCE(artistSortKey, '') COLLATE NOCASE " +
+        "LIKE '%' || :shortQuery1 || '%' ESCAPE '\\')"
+
+private const val SHORT_LIKE_FILTER_2 =
+    "(:shortQuery2 = '' " +
+        "OR title COLLATE NOCASE LIKE '%' || :shortQuery2 || '%' ESCAPE '\\' " +
+        "OR albumName COLLATE NOCASE LIKE '%' || :shortQuery2 || '%' ESCAPE '\\' " +
+        "OR fileName COLLATE NOCASE LIKE '%' || :shortQuery2 || '%' ESCAPE '\\' " +
+        "OR " + ARTISTS_SEARCH_TEXT_SQL +
+        " COLLATE NOCASE LIKE '%' || :shortQuery2 || '%' ESCAPE '\\' " +
+        "OR " + ALBUM_ARTISTS_SEARCH_TEXT_SQL +
+        " COLLATE NOCASE LIKE '%' || :shortQuery2 || '%' ESCAPE '\\' " +
+        "OR COALESCE(sortKey, '') COLLATE NOCASE " +
+        "LIKE '%' || :shortQuery2 || '%' ESCAPE '\\' " +
+        "OR COALESCE(artistSortKey, '') COLLATE NOCASE " +
+        "LIKE '%' || :shortQuery2 || '%' ESCAPE '\\')"
+
+private const val TRACK_SEARCH_FILTER =
+    "(:ftsQuery = '' OR fileId IN (" +
+        "SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH :ftsQuery" +
+        ")) AND " + SHORT_LIKE_FILTER_1 + " AND " + SHORT_LIKE_FILTER_2
 
 private const val DEFAULT_TITLE_ORDER_BY =
     " ORDER BY titleSortCategory ASC, titleOrderKey ASC, fileId ASC"
@@ -312,7 +345,7 @@ interface TrackDao {
 
     @Query(
         "SELECT " + TRACK_BRIDGE_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
-            " AND " + TRACK_SEARCH_FILTER +
+            " AND " + TRACK_LIKE_SEARCH_FILTER +
             " ORDER BY title COLLATE NOCASE, fileId ASC LIMIT :limit"
     )
     suspend fun searchTracks(escapedQuery: String, limit: Int): List<TrackSortKeyBridgeRow>
@@ -397,7 +430,11 @@ interface TrackDao {
         "SELECT " + TRACK_SUMMARY_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
             " AND " + TRACK_SEARCH_FILTER + DEFAULT_TITLE_ORDER_BY
     )
-    fun observeVisibleTracks(escapedQuery: String): Flow<List<TrackSummaryProjection>>
+    fun observeVisibleTracks(
+        ftsQuery: String,
+        shortQuery1: String,
+        shortQuery2: String
+    ): Flow<List<TrackSummaryProjection>>
 
     @Query(
         "SELECT " + TRACK_SUMMARY_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
@@ -461,7 +498,9 @@ interface TrackDao {
             "FROM windowed" + TRACK_SORT_ORDER_BY
     )
     fun pagingVisibleTracks(
-        escapedQuery: String,
+        ftsQuery: String,
+        shortQuery1: String,
+        shortQuery2: String,
         sortField: String,
         ascending: Int
     ): PagingSource<Int, TrackPagedRow>
@@ -471,7 +510,9 @@ interface TrackDao {
             " AND " + TRACK_SEARCH_FILTER + TRACK_SORT_ORDER_BY
     )
     suspend fun getVisibleTracksFiltered(
-        escapedQuery: String,
+        ftsQuery: String,
+        shortQuery1: String,
+        shortQuery2: String,
         sortField: String,
         ascending: Int
     ): List<TrackSummaryProjection>
@@ -481,7 +522,9 @@ interface TrackDao {
             " AND " + TRACK_SEARCH_FILTER + TRACK_SORT_ORDER_BY
     )
     suspend fun getVisibleTrackIdsFiltered(
-        escapedQuery: String,
+        ftsQuery: String,
+        shortQuery1: String,
+        shortQuery2: String,
         sortField: String,
         ascending: Int
     ): List<Long>
@@ -492,7 +535,9 @@ interface TrackDao {
             " AND " + TRACK_SEARCH_FILTER + TRACK_SORT_ORDER_BY
     )
     suspend fun getVisibleSectionRows(
-        escapedQuery: String,
+        ftsQuery: String,
+        shortQuery1: String,
+        shortQuery2: String,
         sortField: String,
         ascending: Int
     ): List<TrackSectionRow>

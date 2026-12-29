@@ -1,8 +1,10 @@
 package app.curetto.player.feature.settings
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -15,9 +17,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -25,13 +29,20 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SplitButtonDefaults
+import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -173,41 +184,75 @@ internal fun WhitelistSection(
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 val canScan = !scanProgress.isScanning && paths.isNotEmpty() && !preferencesRepaired
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilledTonalButton(
-                        onClick = onTriggerScan,
-                        enabled = canScan,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("settings_rescan_button")
+                var showScanMenu by remember { mutableStateOf(false) }
+                val menuExpanded = showScanMenu && canScan
+                val arrowRotation by animateFloatAsState(
+                    targetValue = if (menuExpanded) 180f else 0f,
+                    label = "scanMenuArrowRotation"
+                )
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    SplitButtonLayout(
+                        leadingButton = {
+                            SplitButtonDefaults.TonalLeadingButton(
+                                onClick = {
+                                    showScanMenu = false
+                                    onTriggerScan()
+                                },
+                                enabled = canScan,
+                                modifier = Modifier.testTag("settings_rescan_button")
+                            ) {
+                                Icon(
+                                    painter = painterResource(DesignR.drawable.ic_refresh),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SplitButtonDefaults.LeadingIconSize)
+                                )
+                                Spacer(modifier = Modifier.size(ButtonDefaults.IconSpacing))
+                                Text(
+                                    text = stringResource(
+                                        if (scanProgress.isScanning) {
+                                            R.string.whitelist_scanning
+                                        } else {
+                                            R.string.whitelist_rescan_button
+                                        }
+                                    )
+                                )
+                            }
+                        },
+                        trailingButton = {
+                            SplitButtonDefaults.TonalTrailingButton(
+                                checked = menuExpanded,
+                                onCheckedChange = { showScanMenu = it && canScan },
+                                enabled = canScan,
+                                modifier = Modifier.testTag("settings_rescan_menu_button")
+                            ) {
+                                Icon(
+                                    painter = painterResource(
+                                        DesignR.drawable.ic_keyboard_arrow_down
+                                    ),
+                                    contentDescription = stringResource(
+                                        R.string.whitelist_scan_options_cd
+                                    ),
+                                    modifier = Modifier.graphicsLayer {
+                                        rotationZ = arrowRotation
+                                    }
+                                )
+                            }
+                        }
+                    )
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { showScanMenu = false }
                     ) {
-                        Icon(
-                            painter = painterResource(DesignR.drawable.ic_refresh),
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+                        DropdownMenuItem(
+                            text = {
+                                Text(text = stringResource(R.string.whitelist_full_rescan_button))
+                            },
+                            onClick = {
+                                showScanMenu = false
+                                onTriggerFullScan()
+                            },
+                            modifier = Modifier.testTag("settings_full_rescan_button")
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = stringResource(
-                                if (scanProgress.isScanning) {
-                                    R.string.whitelist_scanning
-                                } else {
-                                    R.string.whitelist_rescan_button
-                                }
-                            )
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onTriggerFullScan,
-                        enabled = canScan,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("settings_full_rescan_button")
-                    ) {
-                        Text(text = stringResource(R.string.whitelist_full_rescan_button))
                     }
                 }
                 val scanError = scanProgress.lastScanError

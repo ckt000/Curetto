@@ -198,7 +198,9 @@ class LibraryRepositoryImpl @Inject constructor(
         val sort = trackSortPreference.first()
         return withContext(Dispatchers.Default) {
             trackDao.getVisibleTracksFiltered(
-                escapedQuery = "",
+                ftsQuery = "",
+                shortQuery1 = "",
+                shortQuery2 = "",
                 sortField = sort.field.name,
                 ascending = sort.ascending
             ).filter { track ->
@@ -212,7 +214,7 @@ class LibraryRepositoryImpl @Inject constructor(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun observePagedVisibleTracks(query: String): Flow<PagingData<PagedTrackItem>> {
-        val escapedQuery = escapeLikeQuery(query.trim())
+        val parsed = parseTrackSearchQuery(query)
         return trackOrderPreference.flatMapLatest { sort ->
             Pager(
                 config = PagingConfig(
@@ -223,7 +225,9 @@ class LibraryRepositoryImpl @Inject constructor(
                 ),
                 pagingSourceFactory = {
                     trackDao.pagingVisibleTracks(
-                        escapedQuery = escapedQuery,
+                        ftsQuery = parsed.ftsMatchQuery,
+                        shortQuery1 = parsed.shortLike1,
+                        shortQuery2 = parsed.shortLike2,
                         sortField = sort.field.name,
                         ascending = sort.ascending
                     )
@@ -235,12 +239,14 @@ class LibraryRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getPlayableVisibleTracks(query: String): List<TrackSummary> {
-        val escapedQuery = escapeLikeQuery(query.trim())
+        val parsed = parseTrackSearchQuery(query)
         val sort = trackSortPreference.first()
         // The DAO call dispatches itself; the projection mapping below is CPU bound.
         return withContext(Dispatchers.Default) {
             trackDao.getVisibleTracksFiltered(
-                escapedQuery = escapedQuery,
+                ftsQuery = parsed.ftsMatchQuery,
+                shortQuery1 = parsed.shortLike1,
+                shortQuery2 = parsed.shortLike2,
                 sortField = sort.field.name,
                 ascending = sort.ascending
             ).toSummaries(sort.pinyinFallbackForHan)
@@ -252,11 +258,13 @@ class LibraryRepositoryImpl @Inject constructor(
         trackFingerprint: String,
         query: String
     ): TrackLocateResult? {
-        val escapedQuery = escapeLikeQuery(query.trim())
+        val parsed = parseTrackSearchQuery(query)
         val sort = trackOrderPreference.first()
         return withContext(Dispatchers.Default) {
             val rows = trackDao.getVisibleSectionRows(
-                escapedQuery = escapedQuery,
+                ftsQuery = parsed.ftsMatchQuery,
+                shortQuery1 = parsed.shortLike1,
+                shortQuery2 = parsed.shortLike2,
                 sortField = sort.field.name,
                 ascending = sort.ascending
             )
@@ -288,10 +296,12 @@ class LibraryRepositoryImpl @Inject constructor(
         if (sort.field != TrackSortField.TITLE && sort.field != TrackSortField.ARTIST) {
             return emptyMap()
         }
-        val escapedQuery = escapeLikeQuery(query.trim())
+        val parsed = parseTrackSearchQuery(query)
         return withContext(Dispatchers.Default) {
             val rows = trackDao.getVisibleSectionRows(
-                escapedQuery = escapedQuery,
+                ftsQuery = parsed.ftsMatchQuery,
+                shortQuery1 = parsed.shortLike1,
+                shortQuery2 = parsed.shortLike2,
                 sortField = sort.field.name,
                 ascending = sort.ascending
             )
@@ -683,18 +693,6 @@ class LibraryRepositoryImpl @Inject constructor(
                 sort.pinyinFallbackForHan
             )
         }
-
-    private fun escapeLikeQuery(query: String): String = buildString(query.length) {
-        for (char in query) {
-            when (char) {
-                '\\', '%', '_' -> {
-                    append('\\')
-                    append(char)
-                }
-                else -> append(char)
-            }
-        }
-    }
 
     private fun compareAlbumTrackOrder(left: TrackSummary, right: TrackSummary): Int {
         val byDisc = (left.discNumber ?: Int.MAX_VALUE)

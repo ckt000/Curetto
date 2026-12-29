@@ -14,12 +14,14 @@ import app.curetto.player.core.database.entity.PlayEventEntity
 import app.curetto.player.core.database.entity.PlaylistEntity
 import app.curetto.player.core.database.entity.PlaylistTrackEntity
 import app.curetto.player.core.database.entity.TrackEntity
+import app.curetto.player.core.database.entity.TrackFtsEntity
 import app.curetto.player.core.database.entity.TrackOverrideEntity
 import app.curetto.player.core.database.entity.TrackSortKeyEntity
 
 @Database(
     entities = [
         TrackEntity::class,
+        TrackFtsEntity::class,
         PlaylistEntity::class,
         PlaylistTrackEntity::class,
         FilterRuleEntity::class,

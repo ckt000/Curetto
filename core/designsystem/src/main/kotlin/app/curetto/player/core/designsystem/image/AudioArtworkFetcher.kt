@@ -21,6 +21,7 @@ import coil3.fetch.FetchResult
 import coil3.fetch.Fetcher
 import coil3.fetch.ImageFetchResult
 import coil3.request.Options
+import coil3.request.allowHardware
 import coil3.size.Dimension
 import coil3.size.Scale
 import java.nio.ByteBuffer
@@ -71,7 +72,9 @@ class AudioArtworkFetcher private constructor(
                     null
                 }
                 currentCoroutineContext().ensureActive()
-                val decoded = embedded?.let { decodeBytes(it, target, options.scale) }
+                val decoded = embedded?.let {
+                    decodeBytes(it, target, options.scale, options.allowHardware)
+                }
                 currentCoroutineContext().ensureActive()
                 if (decoded != null) {
                     if (useNegativeCache) clearNegativeArtwork(audioUri)
@@ -84,7 +87,12 @@ class AudioArtworkFetcher private constructor(
             }
 
             if (directFallback != null) {
-                val decoded = decodeUri(directFallback, target, options.scale)
+                val decoded = decodeUri(
+                    directFallback,
+                    target,
+                    options.scale,
+                    options.allowHardware
+                )
                 currentCoroutineContext().ensureActive()
                 if (decoded != null) {
                     return@withPermit ImageFetchResult(
@@ -105,7 +113,12 @@ class AudioArtworkFetcher private constructor(
                 }
                 currentCoroutineContext().ensureActive()
                 if (sibling != null) {
-                    val decoded = decodeUri(sibling.toString(), target, options.scale)
+                    val decoded = decodeUri(
+                        sibling.toString(),
+                        target,
+                        options.scale,
+                        options.allowHardware
+                    )
                     currentCoroutineContext().ensureActive()
                     if (decoded != null) {
                         if (useNegativeCache) clearNegativeArtwork(audioUri)
@@ -129,9 +142,15 @@ class AudioArtworkFetcher private constructor(
     private fun decodeBytes(
         bytes: ByteArray,
         target: TargetSize,
-        scaleMode: Scale
+        scaleMode: Scale,
+        allowHardware: Boolean
     ): DecodedArtwork? = try {
-        decodeSource(ImageDecoder.createSource(ByteBuffer.wrap(bytes)), target, scaleMode)
+        decodeSource(
+            ImageDecoder.createSource(ByteBuffer.wrap(bytes)),
+            target,
+            scaleMode,
+            allowHardware
+        )
     } catch (_: Exception) {
         null
     }
@@ -139,10 +158,16 @@ class AudioArtworkFetcher private constructor(
     private fun decodeUri(
         uriString: String,
         target: TargetSize,
-        scaleMode: Scale
+        scaleMode: Scale,
+        allowHardware: Boolean
     ): DecodedArtwork? = try {
         val uri = uriString.toUri()
-        decodeSource(ImageDecoder.createSource(context.contentResolver, uri), target, scaleMode)
+        decodeSource(
+            ImageDecoder.createSource(context.contentResolver, uri),
+            target,
+            scaleMode,
+            allowHardware
+        )
     } catch (_: Exception) {
         null
     }
@@ -150,12 +175,16 @@ class AudioArtworkFetcher private constructor(
     private fun decodeSource(
         source: ImageDecoder.Source,
         target: TargetSize,
-        scaleMode: Scale
+        scaleMode: Scale,
+        allowHardware: Boolean
     ): DecodedArtwork? = try {
         var sampled = false
         val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
-            // Software bitmaps keep memory accounting simple and can be sampled by Compose.
-            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.allocator = if (allowHardware) {
+                ImageDecoder.ALLOCATOR_HARDWARE
+            } else {
+                ImageDecoder.ALLOCATOR_SOFTWARE
+            }
             val size = fitWithin(info.size.width, info.size.height, target, scaleMode)
             if (size != null) {
                 decoder.setTargetSize(size.first, size.second)

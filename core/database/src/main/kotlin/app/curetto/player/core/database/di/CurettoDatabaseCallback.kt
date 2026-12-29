@@ -13,6 +13,13 @@ import app.curetto.player.core.database.PresetFilterRules
  * idempotent.
  */
 class CurettoDatabaseCallback : RoomDatabase.Callback() {
+    override suspend fun onOpen(connection: SQLiteConnection) {
+        connection.prepare("PRAGMA journal_mode = WAL").use { it.step() }
+        connection.prepare("PRAGMA synchronous = NORMAL").use { it.step() }
+        connection.prepare("PRAGMA temp_store = MEMORY").use { it.step() }
+        connection.prepare("PRAGMA cache_size = -8000").use { it.step() }
+    }
+
     override suspend fun onCreate(connection: SQLiteConnection) {
         seedPresetRules(connection)
     }

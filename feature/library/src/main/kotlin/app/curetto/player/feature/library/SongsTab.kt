@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,6 +71,7 @@ internal fun SongsTab(
     bottomPadding: Dp = LocalMiniPlayerPadding.current + 16.dp,
     isCompactHeight: Boolean = false
 ) {
+    val cacheWindow = remember { LazyLayoutCacheWindow(ahead = 400.dp, behind = 200.dp) }
     val listState = rememberLazyListState()
     val canScroll by remember(listState) {
         derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
@@ -178,6 +180,7 @@ internal fun SongsTab(
         val showFastScrollbar = !showFastIndexRail && canScroll
         LazyColumn(
             state = listState,
+            cacheWindow = cacheWindow,
             modifier = Modifier.fillMaxSize(),
             // End-only inset keeps the rail touch strip clear of rows and their trailing
             // overflow buttons without changing top/bottom spacing or item indices.

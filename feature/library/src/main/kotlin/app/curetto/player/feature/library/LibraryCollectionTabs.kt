@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items as listItems
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.curetto.player.core.designsystem.R as DesignR
+import app.curetto.player.core.designsystem.animation.curettoSharedElement
 import app.curetto.player.core.designsystem.component.HiResBadge
 import app.curetto.player.core.designsystem.component.fixedLineHeightSlot
 import app.curetto.player.core.designsystem.image.CurettoArtwork
@@ -84,6 +86,7 @@ internal fun AlbumsTab(
     onScrollableChange: (Boolean) -> Unit,
     bottomPadding: Dp = LocalMiniPlayerPadding.current + 16.dp
 ) {
+    val cacheWindow = remember { LazyLayoutCacheWindow(ahead = 480.dp, behind = 240.dp) }
     val gridState = rememberLazyGridState()
     val gridMetrics = gridDensity.gridMetrics(bottomPadding)
     val canScroll by remember(gridState) {
@@ -104,6 +107,7 @@ internal fun AlbumsTab(
         Box(modifier = Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 state = gridState,
+                cacheWindow = cacheWindow,
                 columns = GridCells.Adaptive(minSize = gridMinSize),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = gridMetrics.contentPadding,
@@ -157,6 +161,7 @@ private fun AlbumCard(album: AlbumSummary, contentPadding: PaddingValues, onClic
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
+                    .curettoSharedElement(key = "album_art_${album.albumKey}")
             )
             Column(modifier = Modifier.padding(contentPadding)) {
                 Row(
@@ -225,6 +230,7 @@ internal fun ArtistsTab(
     onScrollableChange: (Boolean) -> Unit,
     bottomPadding: Dp = LocalMiniPlayerPadding.current + 16.dp
 ) {
+    val cacheWindow = remember { LazyLayoutCacheWindow(ahead = 480.dp, behind = 240.dp) }
     val gridState = rememberLazyGridState()
     val gridMetrics = gridDensity.gridMetrics(bottomPadding)
     val canScroll by remember(gridState) {
@@ -245,6 +251,7 @@ internal fun ArtistsTab(
         Box(modifier = Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 state = gridState,
+                cacheWindow = cacheWindow,
                 columns = GridCells.Adaptive(minSize = gridMinSize),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = gridMetrics.contentPadding,
@@ -344,6 +351,7 @@ internal fun FoldersTab(
     onScrollableChange: (Boolean) -> Unit,
     bottomPadding: Dp = LocalMiniPlayerPadding.current + 16.dp
 ) {
+    val cacheWindow = remember { LazyLayoutCacheWindow(ahead = 400.dp, behind = 200.dp) }
     val listState = rememberLazyListState()
     val canScroll by remember(listState) {
         derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
@@ -364,6 +372,7 @@ internal fun FoldersTab(
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
+            cacheWindow = cacheWindow,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 end = if (canScroll) 8.dp else 0.dp,
@@ -441,6 +450,7 @@ internal fun PlaylistsTab(
     onScrollableChange: (Boolean) -> Unit,
     bottomPadding: Dp = LocalMiniPlayerPadding.current + 16.dp
 ) {
+    val cacheWindow = remember { LazyLayoutCacheWindow(ahead = 480.dp, behind = 240.dp) }
     val gridState = rememberLazyGridState()
     val gridMetrics = gridDensity.gridMetrics(bottomPadding)
     val canScroll by remember(gridState) {
@@ -461,6 +471,7 @@ internal fun PlaylistsTab(
         Box(modifier = Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 state = gridState,
+                cacheWindow = cacheWindow,
                 columns = GridCells.Adaptive(minSize = gridMinSize),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = gridMetrics.contentPadding,
@@ -578,6 +589,7 @@ internal fun GenresTab(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
     )
+    val cacheWindow = remember { LazyLayoutCacheWindow(ahead = 400.dp, behind = 200.dp) }
     val listState = rememberLazyListState()
     val canScroll by remember(listState) {
         derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
@@ -646,6 +658,7 @@ internal fun GenresTab(
         Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 state = listState,
+                cacheWindow = cacheWindow,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     end = if (canScroll) 8.dp else 0.dp,

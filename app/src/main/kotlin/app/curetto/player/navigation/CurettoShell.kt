@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -33,6 +34,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,10 +55,13 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.scene.Scene
 import androidx.navigation3.scene.SinglePaneSceneStrategy
+import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
 import androidx.window.core.layout.WindowSizeClass
 import app.curetto.player.R
 import app.curetto.player.core.designsystem.R as DesignR
+import app.curetto.player.core.designsystem.animation.LocalAnimatedVisibilityScope
+import app.curetto.player.core.designsystem.animation.LocalSharedTransitionScope
 import app.curetto.player.core.designsystem.theme.LocalMiniPlayerPadding
 import app.curetto.player.feature.library.AlbumDetailScreen
 import app.curetto.player.feature.library.ArtistDetailScreen
@@ -128,6 +133,8 @@ internal fun CurettoShell(
     val listDetailStrategy = rememberListDetailSceneStrategy<NavKey>(
         directive = listDetailDirective
     )
+    val isSinglePane = listDetailDirective.maxHorizontalPartitions <= 1
+    val currentIsSinglePane by rememberUpdatedState(isSinglePane)
     val libraryBackStack = rememberNavBackStack(LibraryHomeKey)
     val statsBackStack = rememberNavBackStack(StatsHomeKey)
     val settingsBackStack = rememberNavBackStack(SettingsHomeKey)
@@ -271,29 +278,38 @@ internal fun CurettoShell(
                                 contentKey = LIBRARY_ROOT_CONTENT_KEY,
                                 metadata = ListDetailSceneStrategy.listPane()
                             ) {
-                                LibraryScreen(
-                                    viewModel = libraryViewModel,
-                                    onOpenAlbum = {
-                                        libraryBackStack.openDetail(AlbumDetailKey(it))
-                                    },
-                                    onOpenArtist = { artistName, albumArtistOnly ->
-                                        libraryBackStack.openDetail(
-                                            ArtistDetailKey(
-                                                artistName = artistName,
-                                                albumArtistOnly = albumArtistOnly
+                                val animatedScope = if (currentIsSinglePane) {
+                                    LocalNavAnimatedContentScope.current
+                                } else {
+                                    null
+                                }
+                                CompositionLocalProvider(
+                                    LocalAnimatedVisibilityScope provides animatedScope
+                                ) {
+                                    LibraryScreen(
+                                        viewModel = libraryViewModel,
+                                        onOpenAlbum = {
+                                            libraryBackStack.openDetail(AlbumDetailKey(it))
+                                        },
+                                        onOpenArtist = { artistName, albumArtistOnly ->
+                                            libraryBackStack.openDetail(
+                                                ArtistDetailKey(
+                                                    artistName = artistName,
+                                                    albumArtistOnly = albumArtistOnly
+                                                )
                                             )
-                                        )
-                                    },
-                                    onOpenFolder = {
-                                        libraryBackStack.openDetail(FolderDetailKey(it))
-                                    },
-                                    onOpenPlaylist = {
-                                        libraryBackStack.openDetail(PlaylistDetailKey(it))
-                                    },
-                                    onOpenSettings = {
-                                        activeDestination = RootDestination.SETTINGS
-                                    }
-                                )
+                                        },
+                                        onOpenFolder = {
+                                            libraryBackStack.openDetail(FolderDetailKey(it))
+                                        },
+                                        onOpenPlaylist = {
+                                            libraryBackStack.openDetail(PlaylistDetailKey(it))
+                                        },
+                                        onOpenSettings = {
+                                            activeDestination = RootDestination.SETTINGS
+                                        }
+                                    )
+                                }
                             }
                             entry(
                                 key = StatsHomeKey,
@@ -321,13 +337,22 @@ internal fun CurettoShell(
                             entry<AlbumDetailKey>(
                                 metadata = ListDetailSceneStrategy.detailPane()
                             ) { key ->
-                                AlbumDetailScreen(
-                                    key = key,
-                                    onBack = { libraryBackStack.removeLastOrNull() },
-                                    onOpenArtist = {
-                                        libraryBackStack.openDetail(ArtistDetailKey(it))
-                                    }
-                                )
+                                val animatedScope = if (currentIsSinglePane) {
+                                    LocalNavAnimatedContentScope.current
+                                } else {
+                                    null
+                                }
+                                CompositionLocalProvider(
+                                    LocalAnimatedVisibilityScope provides animatedScope
+                                ) {
+                                    AlbumDetailScreen(
+                                        key = key,
+                                        onBack = { libraryBackStack.removeLastOrNull() },
+                                        onOpenArtist = {
+                                            libraryBackStack.openDetail(ArtistDetailKey(it))
+                                        }
+                                    )
+                                }
                             }
                             entry<ArtistDetailKey>(
                                 metadata = ListDetailSceneStrategy.detailPane()
@@ -404,24 +429,27 @@ internal fun CurettoShell(
                         else -> activity?.finish()
                     }
                 }
-                CompositionLocalProvider(
-                    LocalMiniPlayerPadding provides miniPlayerPadding
-                ) {
-                    NavDisplay<NavKey>(
-                        entries = activeEntries,
-                        onBack = handleBack,
-                        sceneStrategies = activeSceneStrategies,
-                        transitionSpec = {
-                            when {
-                                targetState.endsAtRootDestination() ->
-                                    tabSwitchTransition()
-                                else -> pushTransition()
-                            }
-                        },
-                        popTransitionSpec = { popTransition() },
-                        predictivePopTransitionSpec = { popTransition() },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
+                    CompositionLocalProvider(
+                        LocalMiniPlayerPadding provides miniPlayerPadding,
+                        LocalSharedTransitionScope provides this@SharedTransitionLayout
+                    ) {
+                        NavDisplay<NavKey>(
+                            entries = activeEntries,
+                            onBack = handleBack,
+                            sceneStrategies = activeSceneStrategies,
+                            transitionSpec = {
+                                when {
+                                    targetState.endsAtRootDestination() ->
+                                        tabSwitchTransition()
+                                    else -> pushTransition()
+                                }
+                            },
+                            popTransitionSpec = { popTransition() },
+                            predictivePopTransitionSpec = { popTransition() },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
 
                 Box(

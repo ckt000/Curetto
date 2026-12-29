@@ -54,6 +54,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import app.curetto.player.core.designsystem.R as DesignR
+import app.curetto.player.core.designsystem.animation.curettoSharedElement
 import app.curetto.player.core.designsystem.component.CurettoSnackbarHost
 import app.curetto.player.core.designsystem.component.HiResBadge
 import app.curetto.player.core.designsystem.image.CurettoArtwork
@@ -268,7 +269,8 @@ fun AlbumDetailScreen(
                                 contentDescription = header.albumName,
                                 modifier = Modifier
                                     .fillMaxWidth(0.62f)
-                                    .aspectRatio(1f),
+                                    .aspectRatio(1f)
+                                    .curettoSharedElement(key = "album_art_${key.albumKey}"),
                                 shape = RoundedCornerShape(20.dp)
                             )
                             Spacer(modifier = Modifier.height(16.dp))
