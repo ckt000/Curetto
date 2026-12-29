@@ -73,7 +73,7 @@ class PlayerGatewayImpl @Inject constructor(
     private val knownTracks = HashMap<String, TrackSummary>()
     private val mutablePlayerState = MutableStateFlow(PlaybackState())
     private val queueOrderer = PlaybackQueueOrderer(
-        playEventDao = playEventDao,
+        loadSignals = playEventDao::getSmartPickSignals,
         smartQueueRanker = SmartQueueRanker()
     )
     private val persistence = PlaybackQueuePersistence(
@@ -219,10 +219,13 @@ class PlayerGatewayImpl @Inject constructor(
         try {
             val restored = persistence.loadSavedQueue(::canRestoreOrClearEmptyQueue) ?: return
             knownTracks.clear()
+            restored.originalQueue.forEach { track ->
+                knownTracks[track.fileId.toString()] = track
+            }
             restored.queue.forEach { track ->
                 knownTracks[track.fileId.toString()] = track
             }
-            originalQueue = restored.queue
+            originalQueue = restored.originalQueue
             currentOrderMode = restored.orderMode
             connector.pendingRestoredQueue = true
             persistence.markRestored(restored)
@@ -527,6 +530,38 @@ class PlayerGatewayImpl @Inject constructor(
         }
     }
 
+    override suspend fun clearQueue() {
+        runOnGateway {
+            commandMutex.withLock {
+                cancelPendingReorder()
+                queueGeneration += 1
+                hasLocalQueueInteraction = true
+                connector.pendingRestoredQueue = false
+                knownTracks.clear()
+                manualQueue.clear()
+                originalQueue = emptyList()
+                lastObservedQueueIndex = -1
+                sleepTimerCoordinator.cancel()
+                val controller = connector.currentController
+                if (controller != null) {
+                    // Pause and stop before clearing so playWhenReady becomes false and
+                    // PlayEventTracker flushes any active session before the timeline clears.
+                    controller.pause()
+                    controller.stop()
+                    controller.clearMediaItems()
+                    refreshState(controller, rebuildQueue = true, persist = false)
+                } else {
+                    mutablePlayerState.value = PlaybackState(
+                        repeatMode = mutablePlayerState.value.repeatMode,
+                        playOrderMode = currentOrderMode,
+                        shuffleEnabled = currentOrderMode != PlayOrderMode.SEQUENTIAL
+                    )
+                }
+                persistence.clearPersistedQueue()
+            }
+        }
+    }
+
     override suspend fun setSleepTimerMinutes(minutes: Int) {
         withContext(Dispatchers.Main.immediate) {
             sleepTimerCoordinator.setTimerMinutes(minutes)
@@ -594,7 +629,7 @@ class PlayerGatewayImpl @Inject constructor(
     private fun persistSnapshot(state: PlaybackState) {
         if (reorderGuard.isActive) return
         if (!hasLocalQueueInteraction && connector.currentController == null) return
-        persistence.persistSnapshot(state)
+        persistence.persistSnapshot(state, originalQueue)
     }
 
     private suspend fun reorderLiveQueueLocked(
@@ -605,11 +640,12 @@ class PlayerGatewayImpl @Inject constructor(
         val count = controller.mediaItemCount
         if (count <= 0) return
         val currentIdx = controller.currentMediaItemIndex.coerceIn(0, count - 1)
+        val visibleQueue = buildQueue(controller, count)
         val plan = queueOrderer.prepareLiveReorder(
-            visibleQueue = buildQueue(controller, count),
+            visibleQueue = visibleQueue,
             currentIdx = currentIdx,
             originalSnapshot = originalQueue.toList(),
-            manuallyQueuedCounts = manualQueue.snapshot(),
+            manuallyQueuedCounts = manualQueue.snapshot().toMap(),
             mode = mode
         ) ?: return
         if (expectedGeneration != queueGeneration || connector.currentController !== controller) {
@@ -625,6 +661,9 @@ class PlayerGatewayImpl @Inject constructor(
         if (keepNextFileId != null &&
             !controller.isLiveNextItem(liveIdx, liveCount, keepNextFileId)
         ) {
+            return
+        }
+        if (visibleQueue.map { it.fileId } == plan.expectedIds) {
             return
         }
         reorderGuard.begin(

@@ -113,7 +113,8 @@ class TypedDataStoreSerializerTest {
                 currentFileId = 20L,
                 playOrderMode = "SHUFFLE",
                 repeatMode = "ALL",
-                currentIndex = 1
+                currentIndex = 1,
+                originalFileIds = listOf(30L, 10L, 20L)
             ),
             safTreeUris = mapOf(
                 "Music/sync/" to "content://com.android.externalstorage/tree/primary%3AMusic",
@@ -162,10 +163,11 @@ class TypedDataStoreSerializerTest {
     }
 
     @Test
-    fun savedPlaybackQueueDefaultsCurrentIndexToUnset() {
+    fun savedPlaybackQueueDefaultsCurrentIndexAndOriginalFileIds() {
         val dataQueue = SavedPlaybackQueueData(fileIds = listOf(1L, 2L))
         assertEquals(-1, dataQueue.currentIndex)
         assertNull(dataQueue.currentFileId)
+        assertEquals(emptyList<Long>(), dataQueue.originalFileIds)
 
         val queue = SavedPlaybackQueue(
             fileIds = listOf(1L, 2L),
@@ -174,5 +176,25 @@ class TypedDataStoreSerializerTest {
             repeatMode = "OFF"
         )
         assertEquals(-1, queue.currentIndex)
+        assertEquals(emptyList<Long>(), queue.originalFileIds)
+    }
+
+    @Test
+    fun localDeviceStateLegacySavedQueueDefaultsOriginalFileIdsToEmpty() = runTest {
+        val json = """
+            {
+              "savedQueue": {
+                "fileIds": [10, 20],
+                "currentFileId": 20,
+                "playOrderMode": "SHUFFLE",
+                "repeatMode": "ALL",
+                "currentIndex": 1
+              }
+            }
+        """.trimIndent()
+        val decoded = LocalDeviceStateDataSerializer.readFrom(
+            ByteArrayInputStream(json.toByteArray(Charsets.UTF_8))
+        )
+        assertEquals(emptyList<Long>(), decoded.savedQueue?.originalFileIds)
     }
 }

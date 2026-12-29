@@ -10,6 +10,7 @@
     <string name="queue_title">播放队列 (%1$d)</string>
     <string name="queue_empty">播放队列是空的</string>
     <string name="queue_remove">从队列移除</string>
+    <string name="queue_clear">清空</string>
     <string name="action_queue">播放队列</string>
     <string name="action_previous">上一首</string>
     <string name="action_next">下一首</string>

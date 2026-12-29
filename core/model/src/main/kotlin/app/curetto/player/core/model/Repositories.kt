@@ -186,6 +186,8 @@ interface PlayerGateway {
 
     suspend fun removeFromQueue(index: Int)
 
+    suspend fun clearQueue()
+
     suspend fun setSleepTimerMinutes(minutes: Int)
 
     suspend fun setSleepAfterCurrentTrack()

@@ -135,6 +135,10 @@ class NowPlayingViewModel @Inject constructor(
         viewModelScope.launch { playerGateway.removeFromQueue(index) }
     }
 
+    fun clearQueue() {
+        viewModelScope.launch { playerGateway.clearQueue() }
+    }
+
     fun setSleepTimerMinutes(minutes: Int) {
         viewModelScope.launch { playerGateway.setSleepTimerMinutes(minutes) }
     }

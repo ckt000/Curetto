@@ -21,7 +21,8 @@ internal data class RestoredPlaybackQueue(
     val currentIndex: Int,
     val orderMode: PlayOrderMode,
     val repeatMode: RepeatMode,
-    val currentTrack: TrackSummary
+    val currentTrack: TrackSummary,
+    val originalQueue: List<TrackSummary>
 )
 
 /**
@@ -37,11 +38,13 @@ internal class PlaybackQueuePersistence(
     private val persistChannel = Channel<PersistCommand>(Channel.UNLIMITED)
     private var latestPersistSeq: Long = 0L
     private var lastPersistedQueueIds: List<Long> = emptyList()
+    private var lastPersistedOriginalQueueIds: List<Long> = emptyList()
     private var lastPersistedCurrentFileId: Long? = null
     private var lastPersistedCurrentIndex: Int = -1
     private var lastPersistedOrderMode: PlayOrderMode? = null
     private var lastPersistedRepeatMode: RepeatMode? = null
     private var lastPersistedQueue: List<TrackSummary>? = null
+    private var lastPersistedOriginalQueue: List<TrackSummary>? = null
 
     fun start() {
         scope.launch(Dispatchers.IO) {
@@ -66,20 +69,32 @@ internal class PlaybackQueuePersistence(
 
     fun resetSnapshot() {
         lastPersistedQueue = null
+        lastPersistedOriginalQueue = null
         lastPersistedQueueIds = emptyList()
+        lastPersistedOriginalQueueIds = emptyList()
         lastPersistedCurrentFileId = null
         lastPersistedCurrentIndex = -1
         lastPersistedOrderMode = null
         lastPersistedRepeatMode = null
     }
 
+    fun clearPersistedQueue() {
+        val seq = ++latestPersistSeq
+        resetSnapshot()
+        persistChannel.trySend(
+            PersistCommand.ClearQueue(seq = seq, onlyIfNoLocalInteraction = false)
+        )
+    }
+
     fun markRestored(restored: RestoredPlaybackQueue) {
         lastPersistedQueueIds = restored.queue.map { it.fileId }
+        lastPersistedOriginalQueueIds = restored.originalQueue.map { it.fileId }
         lastPersistedCurrentFileId = restored.currentTrack.fileId
         lastPersistedCurrentIndex = restored.currentIndex
         lastPersistedOrderMode = restored.orderMode
         lastPersistedRepeatMode = restored.repeatMode
         lastPersistedQueue = restored.queue
+        lastPersistedOriginalQueue = restored.originalQueue
     }
 
     suspend fun loadSavedQueue(canRestore: () -> Boolean): RestoredPlaybackQueue? {
@@ -87,11 +102,15 @@ internal class PlaybackQueuePersistence(
             localDeviceStateStore.getLastPlaybackQueue()
         } ?: return null
         if (!canRestore()) return null
-        val restoredQueue = withContext(Dispatchers.IO) {
-            val uniqueIds = saved.fileIds.distinct()
+        val (restoredQueue, originalQueue) = withContext(Dispatchers.IO) {
+            val uniqueIds = (saved.fileIds + saved.originalFileIds).distinct()
             val byId = trackDao.getVisibleTrackProjectionsByIds(uniqueIds)
                 .associateBy { projection -> projection.fileId }
-            saved.fileIds.mapNotNull { fileId -> byId[fileId]?.toSummary() }
+            val queue = saved.fileIds.mapNotNull { fileId -> byId[fileId]?.toSummary() }
+            val original = saved.originalFileIds
+                .mapNotNull { fileId -> byId[fileId]?.toSummary() }
+                .ifEmpty { queue }
+            queue to original
         }
         if (restoredQueue.isEmpty()) {
             if (canRestore()) {
@@ -120,16 +139,17 @@ internal class PlaybackQueuePersistence(
             currentIndex = resolvedIndex,
             orderMode = orderMode,
             repeatMode = repeatMode,
-            currentTrack = restoredQueue[resolvedIndex]
+            currentTrack = restoredQueue[resolvedIndex],
+            originalQueue = originalQueue
         )
     }
 
-    fun persistSnapshot(state: PlaybackState) {
+    fun persistSnapshot(state: PlaybackState, originalQueue: List<TrackSummary>) {
         val currentId = state.currentTrack?.fileId
         val currentIndex = state.currentIndex
         val orderMode = state.playOrderMode
         val repeatMode = state.repeatMode
-        if (state.queue === lastPersistedQueue) {
+        if (state.queue === lastPersistedQueue && originalQueue === lastPersistedOriginalQueue) {
             if (lastPersistedQueueIds.isNotEmpty()) {
                 persistCurrentAndModes(currentId, currentIndex, orderMode, repeatMode)
             }
@@ -138,9 +158,11 @@ internal class PlaybackQueuePersistence(
         val ids = state.queue.map { track -> track.fileId }
         if (ids.isEmpty()) {
             lastPersistedQueue = state.queue
-            if (lastPersistedQueueIds.isNotEmpty()) {
+            lastPersistedOriginalQueue = originalQueue
+            if (lastPersistedQueueIds.isNotEmpty() || lastPersistedOriginalQueueIds.isNotEmpty()) {
                 val seq = ++latestPersistSeq
                 lastPersistedQueueIds = emptyList()
+                lastPersistedOriginalQueueIds = emptyList()
                 lastPersistedCurrentFileId = null
                 lastPersistedCurrentIndex = -1
                 lastPersistedOrderMode = null
@@ -151,11 +173,14 @@ internal class PlaybackQueuePersistence(
             }
             return
         }
-        if (ids != lastPersistedQueueIds) {
+        val originalIds = originalQueue.map { track -> track.fileId }
+        if (ids != lastPersistedQueueIds || originalIds != lastPersistedOriginalQueueIds) {
             val seq = ++latestPersistSeq
             val resolvedCurrentId = currentId ?: ids.first()
             lastPersistedQueue = state.queue
+            lastPersistedOriginalQueue = originalQueue
             lastPersistedQueueIds = ids
+            lastPersistedOriginalQueueIds = originalIds
             lastPersistedCurrentFileId = resolvedCurrentId
             lastPersistedCurrentIndex = currentIndex
             lastPersistedOrderMode = orderMode
@@ -165,7 +190,8 @@ internal class PlaybackQueuePersistence(
                 currentFileId = resolvedCurrentId,
                 playOrderMode = orderMode.name,
                 repeatMode = repeatMode.name,
-                currentIndex = currentIndex
+                currentIndex = currentIndex,
+                originalFileIds = originalIds
             )
             persistChannel.trySend(
                 PersistCommand.SaveQueue(seq = seq, queue = savedQueue)
@@ -173,6 +199,7 @@ internal class PlaybackQueuePersistence(
             return
         }
         lastPersistedQueue = state.queue
+        lastPersistedOriginalQueue = originalQueue
         persistCurrentAndModes(currentId, currentIndex, orderMode, repeatMode)
     }
 

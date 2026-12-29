@@ -15,7 +15,8 @@ data class SavedPlaybackQueueData(
     val currentFileId: Long? = null,
     val playOrderMode: String = "",
     val repeatMode: String = "",
-    val currentIndex: Int = -1
+    val currentIndex: Int = -1,
+    val originalFileIds: List<Long> = emptyList()
 )
 
 /**

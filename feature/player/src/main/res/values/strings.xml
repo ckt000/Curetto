@@ -10,6 +10,7 @@
     <string name="queue_title">Queue (%1$d)</string>
     <string name="queue_empty">The queue is empty</string>
     <string name="queue_remove">Remove from queue</string>
+    <string name="queue_clear">Clear</string>
     <string name="action_queue">Queue</string>
     <string name="action_previous">Previous</string>
     <string name="action_next">Next</string>

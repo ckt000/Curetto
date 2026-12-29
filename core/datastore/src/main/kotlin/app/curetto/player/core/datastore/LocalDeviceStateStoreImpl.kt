@@ -73,7 +73,8 @@ class LocalDeviceStateStoreImpl @Inject constructor(
             currentFileId = saved.currentFileId ?: saved.fileIds.first(),
             playOrderMode = saved.playOrderMode,
             repeatMode = saved.repeatMode,
-            currentIndex = saved.currentIndex
+            currentIndex = saved.currentIndex,
+            originalFileIds = saved.originalFileIds
         )
     }
 
@@ -87,7 +88,8 @@ class LocalDeviceStateStoreImpl @Inject constructor(
                     currentFileId = queue.currentFileId,
                     playOrderMode = queue.playOrderMode,
                     repeatMode = queue.repeatMode,
-                    currentIndex = if (queue.currentIndex >= 0) queue.currentIndex else -1
+                    currentIndex = if (queue.currentIndex >= 0) queue.currentIndex else -1,
+                    originalFileIds = queue.originalFileIds
                 )
             }
             current.copy(savedQueue = saved)

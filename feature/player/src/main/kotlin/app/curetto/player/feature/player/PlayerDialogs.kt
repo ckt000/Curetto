@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +50,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.curetto.player.core.designsystem.R as DesignR
@@ -81,7 +84,9 @@ internal fun QueueBottomSheet(
     playOrderMode: PlayOrderMode,
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit,
-    onRemove: (Int) -> Unit
+    onRemove: (Int) -> Unit,
+    onCyclePlayOrderMode: () -> Unit,
+    onClear: () -> Unit
 ) {
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -89,6 +94,11 @@ internal fun QueueBottomSheet(
     )
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
+    val modeToggleDescription = when (playOrderMode) {
+        PlayOrderMode.SEQUENTIAL -> stringResource(R.string.order_desc_sequential)
+        PlayOrderMode.SHUFFLE -> stringResource(R.string.order_desc_shuffle)
+        PlayOrderMode.SMART_PICK -> stringResource(R.string.order_desc_smart)
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState
@@ -99,21 +109,58 @@ internal fun QueueBottomSheet(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = stringResource(R.string.queue_title, queue.size),
-                style = MaterialTheme.typography.titleMedium
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = stringResource(playOrderMode.displayLabelRes()),
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    text = stringResource(R.string.queue_title, queue.size),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
+                Spacer(modifier = Modifier.width(8.dp))
+                Surface(
+                    onClick = onCyclePlayOrderMode,
+                    enabled = !closing,
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.semantics {
+                        contentDescription = modeToggleDescription
+                    }
+                ) {
+                    Text(
+                        text = stringResource(playOrderMode.displayLabelRes()),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            if (queue.isNotEmpty()) {
+                TextButton(
+                    onClick = {
+                        closing = true
+                        scope.launch {
+                            try {
+                                sheetState.hide()
+                            } finally {
+                                onClear()
+                                onDismiss()
+                            }
+                        }
+                    },
+                    enabled = !closing
+                ) {
+                    Icon(
+                        painter = painterResource(DesignR.drawable.ic_delete),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(text = stringResource(R.string.queue_clear))
+                }
             }
         }
         if (queue.isEmpty()) {
@@ -130,6 +177,15 @@ internal fun QueueBottomSheet(
                 0
             }
             val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+            var lastOrderMode by remember { mutableStateOf(playOrderMode) }
+            LaunchedEffect(playOrderMode, currentIndex) {
+                if (playOrderMode != lastOrderMode) {
+                    lastOrderMode = playOrderMode
+                    if (queue.isNotEmpty() && currentIndex in queue.indices) {
+                        listState.scrollToItem((currentIndex - 1).coerceAtLeast(0))
+                    }
+                }
+            }
             // Keys must not embed the index: removing a row would then re-key every row below it.
             val itemKeys = remember(queue) {
                 val seen = HashMap<Long, Int>()

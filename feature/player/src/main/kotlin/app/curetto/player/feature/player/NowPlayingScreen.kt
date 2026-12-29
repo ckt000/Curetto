@@ -85,6 +85,7 @@ fun NowPlayingScreen(
     val onCycleRepeatMode: () -> Unit = remember(viewModel) { viewModel::cycleRepeatMode }
     val onSkipToQueueIndex: (Int) -> Unit = remember(viewModel) { viewModel::skipToQueueIndex }
     val onRemoveFromQueue: (Int) -> Unit = remember(viewModel) { viewModel::removeFromQueue }
+    val onClearQueue: () -> Unit = remember(viewModel) { viewModel::clearQueue }
     val onSetSleepMinutes: (Int) -> Unit = remember(viewModel) { viewModel::setSleepTimerMinutes }
     val onSleepAfterCurrentTrack: () -> Unit =
         remember(viewModel) { viewModel::setSleepAfterCurrentTrack }
@@ -110,6 +111,7 @@ fun NowPlayingScreen(
         onCycleRepeatMode = onCycleRepeatMode,
         onSkipToQueueIndex = onSkipToQueueIndex,
         onRemoveFromQueue = onRemoveFromQueue,
+        onClearQueue = onClearQueue,
         onSetSleepMinutes = onSetSleepMinutes,
         onSleepAfterCurrentTrack = onSleepAfterCurrentTrack,
         onCancelSleepTimer = onCancelSleepTimer,
@@ -136,6 +138,7 @@ private fun NowPlayingContent(
     onCycleRepeatMode: () -> Unit,
     onSkipToQueueIndex: (Int) -> Unit,
     onRemoveFromQueue: (Int) -> Unit,
+    onClearQueue: () -> Unit,
     onSetSleepMinutes: (Int) -> Unit,
     onSleepAfterCurrentTrack: () -> Unit,
     onCancelSleepTimer: () -> Unit,
@@ -470,7 +473,12 @@ private fun NowPlayingContent(
             playOrderMode = state.playOrderMode,
             onDismiss = onDismissQueue,
             onSelect = onSkipToQueueIndex,
-            onRemove = onRemoveFromQueue
+            onRemove = onRemoveFromQueue,
+            onCyclePlayOrderMode = onCyclePlayOrderMode,
+            onClear = {
+                onClearQueue()
+                onCollapse()
+            }
         )
     }
     if (showSleepTimer) {

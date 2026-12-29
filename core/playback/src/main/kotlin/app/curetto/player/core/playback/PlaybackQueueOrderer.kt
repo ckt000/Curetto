@@ -1,7 +1,7 @@
 package app.curetto.player.core.playback
 
 import androidx.media3.common.MediaItem
-import app.curetto.player.core.database.dao.PlayEventDao
+import app.curetto.player.core.database.dao.PlaySignalProjection
 import app.curetto.player.core.model.PlayEndReason
 import app.curetto.player.core.model.PlayOrderMode
 import app.curetto.player.core.model.TrackSummary
@@ -108,6 +108,27 @@ internal class PlaybackReorderGuard(private val scope: CoroutineScope) {
     }
 }
 
+internal sealed interface LiveReorderTracksPlan {
+    val currentFileId: Long
+    val keepNextFileId: Long?
+    val expectedIds: List<Long>
+
+    data class Sequential(
+        override val currentFileId: Long,
+        override val keepNextFileId: Long?,
+        override val expectedIds: List<Long>,
+        val beforeTracks: List<TrackSummary>,
+        val afterTracks: List<TrackSummary>
+    ) : LiveReorderTracksPlan
+
+    data class Reordered(
+        override val currentFileId: Long,
+        override val keepNextFileId: Long?,
+        override val expectedIds: List<Long>,
+        val upcomingTracks: List<TrackSummary>
+    ) : LiveReorderTracksPlan
+}
+
 internal sealed interface LiveReorderPlan {
     val currentFileId: Long
     val keepNextFileId: Long?
@@ -135,8 +156,9 @@ internal sealed interface LiveReorderPlan {
  * mutating the [androidx.media3.session.MediaController].
  */
 internal class PlaybackQueueOrderer(
-    private val playEventDao: PlayEventDao,
-    private val smartQueueRanker: SmartQueueRanker
+    private val loadSignals: suspend (Long) -> List<PlaySignalProjection>,
+    private val smartQueueRanker: SmartQueueRanker,
+    private val nowMs: () -> Long = System::currentTimeMillis
 ) {
     suspend fun orderTracksForPlay(
         tracks: List<TrackSummary>,
@@ -188,7 +210,41 @@ internal class PlaybackQueueOrderer(
         originalSnapshot: List<TrackSummary>,
         manuallyQueuedCounts: Map<Long, Int>,
         mode: PlayOrderMode
-    ): LiveReorderPlan? {
+    ): LiveReorderPlan? = withContext(Dispatchers.Default) {
+        when (
+            val plan = prepareLiveReorderTracks(
+                visibleQueue = visibleQueue,
+                currentIdx = currentIdx,
+                originalSnapshot = originalSnapshot,
+                manuallyQueuedCounts = manuallyQueuedCounts,
+                mode = mode
+            )
+        ) {
+            null -> null
+            is LiveReorderTracksPlan.Sequential -> LiveReorderPlan.Sequential(
+                currentFileId = plan.currentFileId,
+                keepNextFileId = plan.keepNextFileId,
+                expectedIds = plan.expectedIds,
+                beforeItems = plan.beforeTracks.map { track -> track.toMediaItem() },
+                afterItems = plan.afterTracks.map { track -> track.toMediaItem() }
+            )
+            is LiveReorderTracksPlan.Reordered -> LiveReorderPlan.Reordered(
+                currentFileId = plan.currentFileId,
+                keepNextFileId = plan.keepNextFileId,
+                expectedIds = plan.expectedIds,
+                upcomingTracks = plan.upcomingTracks,
+                upcomingItems = plan.upcomingTracks.map { track -> track.toMediaItem() }
+            )
+        }
+    }
+
+    internal suspend fun prepareLiveReorderTracks(
+        visibleQueue: List<TrackSummary>,
+        currentIdx: Int,
+        originalSnapshot: List<TrackSummary>,
+        manuallyQueuedCounts: Map<Long, Int>,
+        mode: PlayOrderMode
+    ): LiveReorderTracksPlan? {
         val currentTrack = visibleQueue.getOrNull(currentIdx) ?: return null
         val currentFileId = currentTrack.fileId
         // Keep the pre-buffered next track in place whenever it already matches the target order.
@@ -233,14 +289,18 @@ internal class PlaybackQueueOrderer(
             }
         }
 
+        val baseSnapshot = originalSnapshot
+            .takeIf { snap -> snap.any { it.fileId == currentFileId } }
+            ?: visibleQueue
+
         if (mode == PlayOrderMode.SEQUENTIAL) {
-            val originalIndex = originalSnapshot.indexOfFirst { it.fileId == currentFileId }
+            val originalIndex = baseSnapshot.indexOfFirst { it.fileId == currentFileId }
             if (originalIndex < 0) return null
             // Consume manual-next duplicates from upcoming tracks first, then earlier ones.
             val after = removeOneOccurrencePerCount(
-                originalSnapshot.subList(originalIndex + 1, originalSnapshot.size)
+                baseSnapshot.subList(originalIndex + 1, baseSnapshot.size)
             )
-            val before = removeOneOccurrencePerCount(originalSnapshot.subList(0, originalIndex))
+            val before = removeOneOccurrencePerCount(baseSnapshot.subList(0, originalIndex))
             val targetUpcoming = preservedManualNext + after
             val keepNextFileId = nextFileId?.takeIf { id ->
                 targetUpcoming.firstOrNull()?.fileId == id
@@ -250,72 +310,68 @@ internal class PlaybackQueueOrderer(
             } else {
                 targetUpcoming
             }
-            val items = withContext(Dispatchers.Default) {
-                val beforeItems = before.map { track -> track.toMediaItem() }
-                val afterItems = combinedAfter.map { track -> track.toMediaItem() }
-                beforeItems to afterItems
-            }
-            return LiveReorderPlan.Sequential(
+            return LiveReorderTracksPlan.Sequential(
                 currentFileId = currentFileId,
                 keepNextFileId = keepNextFileId,
                 expectedIds = before.map { track -> track.fileId } +
                     currentFileId +
                     listOfNotNull(keepNextFileId) +
                     combinedAfter.map { track -> track.fileId },
-                beforeItems = items.first,
-                afterItems = items.second
+                beforeTracks = before,
+                afterTracks = combinedAfter
             )
         }
 
         val candidates = removeOneOccurrencePerCount(
-            originalSnapshot.dropOneFileId(currentFileId)
+            baseSnapshot.dropOneFileId(currentFileId)
         )
         val anchorTracks = listOf(currentTrack) + preservedManualNext
-        val ordered = withContext(Dispatchers.Default) {
-            val reorderedCandidates = when (mode) {
-                PlayOrderMode.SHUFFLE -> {
-                    val (recentFps, recentSemanticKeys) = loadRecentPlaySets()
-                    QueueSpacer.shuffleWithRecentDeprioritization(
-                        tracks = candidates,
-                        recentFingerprints = recentFps,
-                        recentSemanticKeys = recentSemanticKeys,
-                        anchorTracks = anchorTracks
-                    )
-                }
-                PlayOrderMode.SMART_PICK -> {
-                    val signals = loadSmartPickSignals()
-                    smartQueueRanker.rank(
-                        tracks = candidates,
-                        signals = signals,
-                        anchorTracks = anchorTracks
-                    )
-                }
-                PlayOrderMode.SEQUENTIAL -> emptyList()
+        val reorderedCandidates = when (mode) {
+            PlayOrderMode.SHUFFLE -> {
+                val (recentFps, recentSemanticKeys) = loadRecentPlaySets()
+                QueueSpacer.shuffleWithRecentDeprioritization(
+                    tracks = candidates,
+                    recentFingerprints = recentFps,
+                    recentSemanticKeys = recentSemanticKeys,
+                    anchorTracks = anchorTracks
+                )
             }
-            val finalUpcoming = (preservedManualNext + reorderedCandidates)
-                .dropOneFileId(nextFileId)
-            finalUpcoming to finalUpcoming.map { track -> track.toMediaItem() }
+            PlayOrderMode.SMART_PICK -> {
+                val signals = loadSmartPickSignals()
+                smartQueueRanker.rank(
+                    tracks = candidates,
+                    signals = signals,
+                    anchorTracks = anchorTracks
+                )
+            }
+            PlayOrderMode.SEQUENTIAL -> emptyList()
         }
-        return LiveReorderPlan.Reordered(
+        val targetUpcoming = preservedManualNext + reorderedCandidates
+        val keepNextFileId = nextFileId?.takeIf { id ->
+            targetUpcoming.firstOrNull()?.fileId == id
+        }
+        val upcomingTracks = if (keepNextFileId != null) {
+            targetUpcoming.drop(1)
+        } else {
+            targetUpcoming
+        }
+        return LiveReorderTracksPlan.Reordered(
             currentFileId = currentFileId,
-            keepNextFileId = nextFileId,
+            keepNextFileId = keepNextFileId,
             expectedIds = listOf(currentFileId) +
-                listOfNotNull(nextFileId) +
-                ordered.first.map { track -> track.fileId },
-            upcomingTracks = ordered.first,
-            upcomingItems = ordered.second
+                listOfNotNull(keepNextFileId) +
+                upcomingTracks.map { track -> track.fileId },
+            upcomingTracks = upcomingTracks
         )
     }
 
-    private suspend fun loadSmartPickSignals(nowMs: Long = System.currentTimeMillis()) =
-        playEventDao.getSmartPickSignals(nowMs - SmartQueueRanker.SIGNAL_WINDOW_MS)
+    private suspend fun loadSmartPickSignals(nowMs: Long = this.nowMs()) =
+        loadSignals(nowMs - SmartQueueRanker.SIGNAL_WINDOW_MS)
 
     private suspend fun loadRecentPlaySets(
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = this.nowMs()
     ): Pair<Set<String>, Set<String>> {
-        val recentSignals = playEventDao.getSmartPickSignals(
-            nowMs - SmartQueueRanker.RECENT_COOLDOWN_WINDOW_MS
-        )
+        val recentSignals = loadSignals(nowMs - SmartQueueRanker.RECENT_COOLDOWN_WINDOW_MS)
         val fingerprints = HashSet<String>()
         val semanticKeys = HashSet<String>()
         for (signal in recentSignals) {
