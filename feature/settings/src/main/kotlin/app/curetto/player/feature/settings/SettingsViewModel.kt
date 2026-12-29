@@ -37,6 +37,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Progress of a backup export or import operation. */
@@ -90,6 +92,8 @@ class SettingsViewModel @Inject constructor(
 
     private val _statusMessage = MutableSharedFlow<UiText>(extraBufferCapacity = 1)
     val statusMessage: SharedFlow<UiText> = _statusMessage.asSharedFlow()
+
+    private val whitelistMutex = Mutex()
 
     fun refreshAddons() {
         viewModelScope.launch {
@@ -295,6 +299,23 @@ class SettingsViewModel @Inject constructor(
         _importResult.value = null
     }
 
+    private suspend fun releaseUriIfUnreferenced(
+        uri: String,
+        onReleaseUris: (List<String>) -> Unit
+    ) {
+        val storedValues = try {
+            safTreeUriStore.getSafTreeUris().values.toSet()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Cannot verify whether another path still references this URI; avoid revoking it.
+            return
+        }
+        if (uri !in storedValues) {
+            onReleaseUris(listOf(uri))
+        }
+    }
+
     private fun updateWhitelist(
         forcePersist: Boolean = false,
         treeUriToSave: Pair<String, String>? = null,
@@ -302,79 +323,131 @@ class SettingsViewModel @Inject constructor(
         transform: (List<String>) -> List<String>
     ) {
         viewModelScope.launch {
-            var previousPaths: List<String>? = null
-            var whitelistUpdated = false
             var newUriPersisted = false
-            var previousUris: Map<String, String> = emptyMap()
+            var transactionCompleted = false
             try {
-                previousPaths = preferencesRepository.readPreferences().whitelistPaths
-                previousUris = safTreeUriStore.getSafTreeUris()
-                val updated = preferencesRepository.updateWhitelistPaths(
-                    forcePersist = forcePersist,
-                    transform = transform
-                )
-                whitelistUpdated = true
-                val pathAdded = treeUriToSave == null || treeUriToSave.first in updated
-                val releasedUris = withContext(NonCancellable) {
-                    if (treeUriToSave != null && pathAdded) {
-                        safTreeUriStore.putSafTreeUri(treeUriToSave.first, treeUriToSave.second)
-                        newUriPersisted = true
+                whitelistMutex.withLock {
+                    val previousPaths = preferencesRepository.readPreferences().whitelistPaths
+                    val previousUris = safTreeUriStore.getSafTreeUris()
+                    var whitelistUpdated = false
+                    var updated = previousPaths
+                    var pathAdded = true
+                    try {
+                        withContext(NonCancellable) {
+                            updated = preferencesRepository.updateWhitelistPaths(
+                                forcePersist = forcePersist,
+                                transform = transform
+                            )
+                            whitelistUpdated = true
+                            pathAdded = treeUriToSave == null || treeUriToSave.first in updated
+                            if (treeUriToSave != null && pathAdded) {
+                                safTreeUriStore.putSafTreeUri(
+                                    treeUriToSave.first,
+                                    treeUriToSave.second
+                                )
+                                newUriPersisted = true
+                            }
+                            safTreeUriStore.pruneSafTreeUris(updated.toSet())
+                            val finalUris = safTreeUriStore.getSafTreeUris()
+                            val keptUris = finalUris.values.toSet()
+                            val candidateUris =
+                                previousUris.values + listOfNotNull(treeUriToSave?.second)
+                            val releasedUris = candidateUris
+                                .filterNot { uri -> uri in keptUris }
+                                .distinct()
+                            if (releasedUris.isNotEmpty()) {
+                                onReleaseUris(releasedUris)
+                            }
+                            transactionCompleted = true
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        withContext(NonCancellable) {
+                            val rollbackSucceeded = if (whitelistUpdated) {
+                                try {
+                                    val restored = preferencesRepository.updateWhitelistPaths(
+                                        forcePersist = true
+                                    ) {
+                                        previousPaths
+                                    }
+                                    restored == previousPaths
+                                } catch (_: Exception) {
+                                    // Best-effort rollback; original failure is surfaced below.
+                                    false
+                                }
+                            } else {
+                                true
+                            }
+                            if (rollbackSucceeded && newUriPersisted && treeUriToSave != null) {
+                                val restoredMapping = try {
+                                    val previousUri = previousUris[treeUriToSave.first]
+                                    if (previousUri != null &&
+                                        treeUriToSave.first in previousPaths
+                                    ) {
+                                        safTreeUriStore.putSafTreeUri(
+                                            treeUriToSave.first,
+                                            previousUri
+                                        )
+                                    } else {
+                                        safTreeUriStore.removeSafTreeUri(treeUriToSave.first)
+                                    }
+                                    true
+                                } catch (_: Exception) {
+                                    false
+                                }
+                                if (restoredMapping) {
+                                    newUriPersisted = false
+                                }
+                            }
+                            if (rollbackSucceeded && treeUriToSave == null) {
+                                val previousPathsSet = previousPaths.toSet()
+                                previousUris.forEach { (path, uri) ->
+                                    if (path in previousPathsSet) {
+                                        try {
+                                            safTreeUriStore.putSafTreeUri(path, uri)
+                                        } catch (_: Exception) {
+                                            // Best-effort restore of removed SAF mapping.
+                                        }
+                                    }
+                                }
+                            }
+                            if (rollbackSucceeded && treeUriToSave != null && !newUriPersisted) {
+                                releaseUriIfUnreferenced(treeUriToSave.second, onReleaseUris)
+                            }
+                        }
+                        _errorMessage.value = failureMessage(
+                            R.string.whitelist_update_failed,
+                            error
+                        )
+                        return@withLock
                     }
-                    safTreeUriStore.pruneSafTreeUris(updated.toSet())
-                    val finalUris = safTreeUriStore.getSafTreeUris()
-                    val keptUris = finalUris.values.toSet()
-                    (previousUris.values + listOfNotNull(treeUriToSave?.second))
-                        .filterNot { uri -> uri in keptUris }
-                        .distinct()
-                }
-                if (releasedUris.isNotEmpty()) {
-                    onReleaseUris(releasedUris)
-                }
-                if (!pathAdded) {
-                    _errorMessage.value = UiText.StringResource(
-                        R.string.whitelist_limit_reached,
-                        WhitelistPathPolicy.MAX_PATHS
-                    )
-                } else {
-                    _statusMessage.tryEmit(UiText.StringResource(R.string.whitelist_updated))
-                    if (updated.isNotEmpty()) {
-                        launchIncrementalScan()
+                    if (!pathAdded) {
+                        _errorMessage.value = UiText.StringResource(
+                            R.string.whitelist_limit_reached,
+                            WhitelistPathPolicy.MAX_PATHS
+                        )
+                    } else {
+                        _statusMessage.tryEmit(UiText.StringResource(R.string.whitelist_updated))
+                        if (updated.isNotEmpty()) {
+                            launchIncrementalScan()
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {
-                withContext(NonCancellable) {
-                    if (treeUriToSave != null && !newUriPersisted) {
-                        val storedValues = runCatching {
-                            safTreeUriStore.getSafTreeUris().values.toSet()
-                        }.getOrDefault(emptySet())
-                        if (treeUriToSave.second !in storedValues) {
-                            onReleaseUris(listOf(treeUriToSave.second))
+                if (!transactionCompleted && treeUriToSave != null && !newUriPersisted) {
+                    withContext(NonCancellable) {
+                        whitelistMutex.withLock {
+                            releaseUriIfUnreferenced(treeUriToSave.second, onReleaseUris)
                         }
                     }
                 }
                 throw cancelled
             } catch (error: Exception) {
-                withContext(NonCancellable) {
-                    val rollbackPaths = previousPaths
-                    if (whitelistUpdated &&
-                        treeUriToSave != null &&
-                        !newUriPersisted &&
-                        rollbackPaths != null
-                    ) {
-                        try {
-                            preferencesRepository.updateWhitelistPaths(forcePersist = true) {
-                                rollbackPaths
-                            }
-                        } catch (_: Exception) {
-                            // Best-effort rollback; original failure is still surfaced to the user.
-                        }
-                    }
-                    if (treeUriToSave != null && !newUriPersisted) {
-                        val storedValues = runCatching {
-                            safTreeUriStore.getSafTreeUris().values.toSet()
-                        }.getOrDefault(emptySet())
-                        if (treeUriToSave.second !in storedValues) {
-                            onReleaseUris(listOf(treeUriToSave.second))
+                if (!transactionCompleted && treeUriToSave != null && !newUriPersisted) {
+                    withContext(NonCancellable) {
+                        whitelistMutex.withLock {
+                            releaseUriIfUnreferenced(treeUriToSave.second, onReleaseUris)
                         }
                     }
                 }

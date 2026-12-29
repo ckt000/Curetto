@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.paging.PagingData
 import androidx.paging.cachedIn
+import androidx.paging.map
 import app.curetto.player.core.designsystem.text.UiText
 import app.curetto.player.core.model.AlbumSortField
 import app.curetto.player.core.model.AlbumSummary
@@ -25,6 +26,7 @@ import app.curetto.player.core.model.TrackSortField
 import app.curetto.player.core.model.TrackSummary
 import app.curetto.player.core.model.UserPreferences
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -42,6 +44,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -62,8 +65,16 @@ enum class LibraryTab(@StringRes val labelRes: Int) {
     GENRES(R.string.tab_genres)
 }
 
+/** Paged songs row paired with the [queryGeneration] of the search query that produced it. */
+data class SongsPagingItem(val item: PagedTrackItem, val queryGeneration: Long)
+
 /** One-shot request to scroll the songs list to a track; [token] distinguishes repeats. */
-data class LocateTrackRequest(val fileId: Long, val itemIndex: Int, val token: Long)
+data class LocateTrackRequest(
+    val fileId: Long,
+    val itemIndex: Int,
+    val token: Long,
+    val requiredQueryGeneration: Long
+)
 
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 @HiltViewModel
@@ -177,6 +188,13 @@ class LibraryViewModel @Inject constructor(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
+    private val songsQueryGenerationCounter = AtomicLong(0L)
+
+    private val activeSongsQueryWithGeneration: StateFlow<Pair<String, Long>> = activeSongsQuery
+        .drop(1)
+        .map { search -> search to songsQueryGenerationCounter.incrementAndGet() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "" to 0L)
+
     private var lastSectionQuerySort: Pair<String, SongSortPreference>? = null
 
     val libraryEmpty: StateFlow<Boolean?> = libraryRepository.observeVisibleTrackCount()
@@ -184,9 +202,13 @@ class LibraryViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** Paged songs list with inline section headers aligned 1:1 with Room paging rows. */
-    val pagedTracks: Flow<PagingData<PagedTrackItem>> = activeSongsQuery
-        .flatMapLatest { search ->
-            libraryRepository.observePagedVisibleTracks(search)
+    val pagedTracks: Flow<PagingData<SongsPagingItem>> = activeSongsQueryWithGeneration
+        .flatMapLatest { (search, generation) ->
+            libraryRepository.observePagedVisibleTracks(search).map { pagingData ->
+                pagingData.map { item ->
+                    SongsPagingItem(item = item, queryGeneration = generation)
+                }
+            }
         }
         .cachedIn(viewModelScope)
 
@@ -263,7 +285,7 @@ class LibraryViewModel @Inject constructor(
     private var pendingPlaylistSort: Pair<PlaylistSortField, SortDirection>? = null
 
     fun onQueryChange(value: String) {
-        query.value = value.take(MAX_SEARCH_QUERY_LENGTH)
+        query.value = truncateSearchQuery(value)
     }
 
     /** Scrolls the songs list to the playing track, clearing any search query first. */
@@ -289,11 +311,13 @@ class LibraryViewModel @Inject constructor(
                 _messages.tryEmit(UiText.StringResource(R.string.message_locate_not_visible))
                 return@launch
             }
-            activeSongsQuery.first { it.isEmpty() }
+            val (_, targetGeneration) = activeSongsQueryWithGeneration
+                .first { (search, _) -> search.isEmpty() }
             _locateRequest.value = LocateTrackRequest(
                 fileId = target.fileId,
                 itemIndex = target.itemIndex,
-                token = ++locateToken
+                token = ++locateToken,
+                requiredQueryGeneration = targetGeneration
             )
         }
     }
@@ -570,8 +594,20 @@ class LibraryViewModel @Inject constructor(
     }
 }
 
-private const val MAX_SEARCH_QUERY_LENGTH = 512
+internal const val MAX_SEARCH_QUERY_LENGTH = 512
 private const val SEARCH_DEBOUNCE_MS = 180L
+
+internal fun truncateSearchQuery(
+    value: String,
+    maxLength: Int = MAX_SEARCH_QUERY_LENGTH
+): String {
+    if (value.length <= maxLength) return value
+    var end = maxLength.coerceAtLeast(0)
+    if (end > 0 && value[end - 1].isHighSurrogate()) {
+        end--
+    }
+    return value.substring(0, end)
+}
 
 private fun SortDirection.toggled(): SortDirection =
     if (this == SortDirection.ASCENDING) SortDirection.DESCENDING else SortDirection.ASCENDING
