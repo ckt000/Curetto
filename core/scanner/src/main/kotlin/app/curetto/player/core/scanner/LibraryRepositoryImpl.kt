@@ -9,6 +9,7 @@ import androidx.paging.PagingData
 import androidx.paging.map
 import androidx.room3.withWriteTransaction
 import app.curetto.player.core.database.CurettoDatabase
+import app.curetto.player.core.database.ParsedTrackSearchQuery
 import app.curetto.player.core.database.dao.PlaylistDao
 import app.curetto.player.core.database.dao.TrackDao
 import app.curetto.player.core.database.entity.PlaylistEntity
@@ -24,7 +25,6 @@ import app.curetto.player.core.model.ArtistSortField
 import app.curetto.player.core.model.ArtistSummary
 import app.curetto.player.core.model.FolderSummary
 import app.curetto.player.core.model.GenreSummary
-import app.curetto.player.core.model.JapaneseSortText
 import app.curetto.player.core.model.LibraryRepository
 import app.curetto.player.core.model.LrcLine
 import app.curetto.player.core.model.PagedTrackItem
@@ -161,14 +161,6 @@ class LibraryRepositoryImpl @Inject constructor(
             replay = 1
         )
 
-    override fun observeVisibleTracks(query: String): Flow<List<TrackSummary>> {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) return visibleTrackSummaries
-        return visibleTrackSummaries.map { tracks ->
-            tracks.filter { track -> track.matchesSearchQuery(trimmed) }
-        }.flowOn(Dispatchers.Default)
-    }
-
     override fun observeVisibleTrackCount(): Flow<Int> = trackDao.observeVisibleTrackCount()
 
     override fun observeGenres(): Flow<List<GenreSummary>> =
@@ -200,9 +192,7 @@ class LibraryRepositoryImpl @Inject constructor(
         val sort = trackSortPreference.first()
         return withContext(Dispatchers.Default) {
             trackDao.getVisibleTracksFiltered(
-                ftsQuery = "",
-                shortQuery1 = "",
-                shortQuery2 = "",
+                query = ParsedTrackSearchQuery("", emptyList()),
                 sortField = sort.field.name,
                 ascending = sort.ascending
             ).filter { track ->
@@ -227,9 +217,7 @@ class LibraryRepositoryImpl @Inject constructor(
                 ),
                 pagingSourceFactory = {
                     trackDao.pagingVisibleTracks(
-                        ftsQuery = parsed.ftsMatchQuery,
-                        shortQuery1 = parsed.shortLike1,
-                        shortQuery2 = parsed.shortLike2,
+                        query = parsed,
                         sortField = sort.field.name,
                         ascending = sort.ascending
                     )
@@ -246,9 +234,7 @@ class LibraryRepositoryImpl @Inject constructor(
         // The DAO call dispatches itself; the projection mapping below is CPU bound.
         return withContext(Dispatchers.Default) {
             trackDao.getVisibleTracksFiltered(
-                ftsQuery = parsed.ftsMatchQuery,
-                shortQuery1 = parsed.shortLike1,
-                shortQuery2 = parsed.shortLike2,
+                query = parsed,
                 sortField = sort.field.name,
                 ascending = sort.ascending
             ).toSummaries(sort.pinyinFallbackForHan)
@@ -264,9 +250,7 @@ class LibraryRepositoryImpl @Inject constructor(
         val sort = trackOrderPreference.first()
         return withContext(Dispatchers.Default) {
             val rows = trackDao.getVisibleSectionRows(
-                ftsQuery = parsed.ftsMatchQuery,
-                shortQuery1 = parsed.shortLike1,
-                shortQuery2 = parsed.shortLike2,
+                query = parsed,
                 sortField = sort.field.name,
                 ascending = sort.ascending
             )
@@ -301,9 +285,7 @@ class LibraryRepositoryImpl @Inject constructor(
         val parsed = parseTrackSearchQuery(query)
         return withContext(Dispatchers.Default) {
             val rows = trackDao.getVisibleSectionRows(
-                ftsQuery = parsed.ftsMatchQuery,
-                shortQuery1 = parsed.shortLike1,
-                shortQuery2 = parsed.shortLike2,
+                query = parsed,
                 sortField = sort.field.name,
                 ascending = sort.ascending
             )
@@ -736,8 +718,8 @@ class LibraryRepositoryImpl @Inject constructor(
 }
 
 private data class TrackOrderPreference(val field: TrackSortField, val direction: SortDirection) {
-    val ascending: Int
-        get() = if (direction == SortDirection.ASCENDING) 1 else 0
+    val ascending: Boolean
+        get() = direction == SortDirection.ASCENDING
 }
 
 private data class PinyinSortPreference<T>(
@@ -745,26 +727,11 @@ private data class PinyinSortPreference<T>(
     val field: T,
     val direction: SortDirection
 ) {
-    val ascending: Int
-        get() = if (direction == SortDirection.ASCENDING) 1 else 0
+    val ascending: Boolean
+        get() = direction == SortDirection.ASCENDING
 }
 
 private data class PlaylistSortPreference(
     val field: PlaylistSortField,
     val direction: SortDirection
 )
-
-internal fun TrackSummary.matchesSearchQuery(query: String): Boolean {
-    val needle = query.trim()
-    if (needle.isEmpty()) return false
-    val folded = JapaneseSortText.foldForKanaSearch(needle)
-    return JapaneseSortText.containsKanaInsensitive(title, needle, folded) ||
-        JapaneseSortText.containsKanaInsensitive(albumName, needle, folded) ||
-        JapaneseSortText.containsKanaInsensitive(fileName, needle, folded) ||
-        artists.any { JapaneseSortText.containsKanaInsensitive(it, needle, folded) } ||
-        albumArtists.any { JapaneseSortText.containsKanaInsensitive(it, needle, folded) } ||
-        sortKey?.let { JapaneseSortText.containsKanaInsensitive(it, needle, folded) } == true ||
-        artistSortKey?.let {
-            JapaneseSortText.containsKanaInsensitive(it, needle, folded)
-        } == true
-}

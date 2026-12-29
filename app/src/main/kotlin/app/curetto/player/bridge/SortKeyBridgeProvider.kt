@@ -234,10 +234,8 @@ class SortKeyBridgeProvider : ContentProvider() {
             val includeExcluded = extras?.getBoolean(EXTRA_INCLUDE_EXCLUDED, false) ?: false
             val parsed = parseTrackSearchQuery(rawQuery)
             val tracks = entryPoint.trackDao().searchTracks(
-                ftsQuery = parsed.ftsMatchQuery,
-                shortQuery1 = parsed.shortLike1,
-                shortQuery2 = parsed.shortLike2,
-                includeExcluded = if (includeExcluded) 1 else 0,
+                query = parsed,
+                includeExcluded = includeExcluded,
                 limit = limit
             )
             JsonArray(tracks.map { trackItemJson(it) }).toString()

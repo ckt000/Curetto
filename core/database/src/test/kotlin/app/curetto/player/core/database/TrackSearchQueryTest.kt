@@ -1,23 +1,37 @@
 package app.curetto.player.core.database
 
+import androidx.sqlite.SQLiteStatement
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TrackSearchQueryTest {
     @Test
     fun blankAndWhitespaceQueriesReturnEmpty() {
-        assertEquals(ParsedTrackSearchQuery("", "", ""), parseTrackSearchQuery(""))
-        assertEquals(ParsedTrackSearchQuery("", "", ""), parseTrackSearchQuery("   \t\n  "))
+        val empty = ParsedTrackSearchQuery("", emptyList())
+        assertEquals(empty, parseTrackSearchQuery(""))
+        assertEquals(empty, parseTrackSearchQuery("   \t\n\u3000\u00A0  "))
+        assertTrue(empty.isEmpty)
     }
 
     @Test
-    fun shortAsciiAndCjkQueriesUseLikeSlots() {
+    fun shortAsciiAndCjkQueriesUseLikeGroups() {
         assertEquals(
-            ParsedTrackSearchQuery("", "夜", "TV"),
+            ParsedTrackSearchQuery(
+                ftsMatchQuery = "",
+                shortTokenGroups = listOf(
+                    listOf("夜"),
+                    listOf("TV", "ＴＶ", "ｔｖ")
+                )
+            ),
             parseTrackSearchQuery("夜 TV")
         )
         assertEquals(
-            ParsedTrackSearchQuery("", "a", ""),
+            ParsedTrackSearchQuery(
+                ftsMatchQuery = "",
+                shortTokenGroups = listOf(listOf("a", "ａ", "Ａ"))
+            ),
             parseTrackSearchQuery("  a  ")
         )
     }
@@ -25,47 +39,158 @@ class TrackSearchQueryTest {
     @Test
     fun longTokensBuildQuotedFts5MatchQuery() {
         assertEquals(
-            ParsedTrackSearchQuery("\"starlight\"", "", ""),
+            ParsedTrackSearchQuery(
+                ftsMatchQuery = "(\"starlight\" OR \"ｓｔａｒｌｉｇｈｔ\" OR \"ＳＴＡＲＬＩＧＨＴ\")",
+                shortTokenGroups = emptyList()
+            ),
             parseTrackSearchQuery("starlight")
         )
         assertEquals(
-            ParsedTrackSearchQuery("\"starlight\" \"collection\"", "", ""),
+            ParsedTrackSearchQuery(
+                ftsMatchQuery = "(\"starlight\" OR \"ｓｔａｒｌｉｇｈｔ\" OR \"ＳＴＡＲＬＩＧＨＴ\") " +
+                    "AND (\"collection\" OR \"ｃｏｌｌｅｃｔｉｏｎ\" OR \"ＣＯＬＬＥＣＴＩＯＮ\")",
+                shortTokenGroups = emptyList()
+            ),
             parseTrackSearchQuery("starlight   collection")
+        )
+    }
+
+    @Test
+    fun kanjiOnlyLongTokenProducesSingleQuotedPhrase() {
+        assertEquals(
+            ParsedTrackSearchQuery(
+                ftsMatchQuery = "\"漢字曲\"",
+                shortTokenGroups = emptyList()
+            ),
+            parseTrackSearchQuery("漢字曲")
         )
     }
 
     @Test
     fun mixedLongAndShortTokensSplitCorrectly() {
         assertEquals(
-            ParsedTrackSearchQuery("\"プリキュア\"", "TV", ""),
+            ParsedTrackSearchQuery(
+                ftsMatchQuery = "(\"ぷりきゅあ\" OR \"プリキュア\" OR \"ﾌﾟﾘｷｭｱ\")",
+                shortTokenGroups = listOf(listOf("TV", "ＴＶ", "ｔｖ"))
+            ),
             parseTrackSearchQuery("プリキュア TV")
         )
     }
 
     @Test
-    fun deduplicatesTokensCaseInsensitively() {
+    fun deduplicatesTokensByNormalizedHiraganaLowercase() {
         assertEquals(
-            ParsedTrackSearchQuery("\"abc\"", "tv", ""),
-            parseTrackSearchQuery("abc ABC tv TV")
+            ParsedTrackSearchQuery(
+                ftsMatchQuery = "(\"abc\" OR \"ａｂｃ\" OR \"ＡＢＣ\") " +
+                    "AND (\"かたかな\" OR \"カタカナ\" OR \"ｶﾀｶﾅ\")",
+                shortTokenGroups = listOf(listOf("tv", "ｔｖ", "ＴＶ"))
+            ),
+            parseTrackSearchQuery("abc ABC ＡＢＣ tv TV かたかな カタカナ")
         )
     }
 
     @Test
-    fun truncatesShortTokensAfterFirstTwo() {
+    fun preservesAllShortTokensWithoutTruncation() {
         assertEquals(
-            ParsedTrackSearchQuery("\"long\"", "ab", "cd"),
+            ParsedTrackSearchQuery(
+                ftsMatchQuery = "(\"long\" OR \"ｌｏｎｇ\" OR \"ＬＯＮＧ\")",
+                shortTokenGroups = listOf(
+                    listOf("ab", "ａｂ", "ＡＢ"),
+                    listOf("cd", "ｃｄ", "ＣＤ"),
+                    listOf("ef", "ｅｆ", "ＥＦ")
+                )
+            ),
             parseTrackSearchQuery("ab cd ef long")
         )
+        assertEquals(
+            ParsedTrackSearchQuery(
+                ftsMatchQuery = "",
+                shortTokenGroups = listOf(listOf("夜"), listOf("曲"), listOf("歌"))
+            ),
+            parseTrackSearchQuery("夜 曲 歌")
+        )
+    }
+
+    @Test
+    fun expandsHiraganaKatakanaAndHalfWidthBidirectionally() {
+        val fromHiragana = parseTrackSearchQuery("かたかな")
+        val fromKatakana = parseTrackSearchQuery("カタカナ")
+        assertEquals(fromHiragana, fromKatakana)
+        assertEquals(
+            "(\"かたかな\" OR \"カタカナ\" OR \"ｶﾀｶﾅ\")",
+            fromHiragana.ftsMatchQuery
+        )
+
+        val namidaHira = parseTrackSearchQuery("なみだ")
+        val namidaKata = parseTrackSearchQuery("ナミダ")
+        assertEquals(namidaHira, namidaKata)
+        assertEquals("(\"なみだ\" OR \"ナミダ\" OR \"ﾅﾐﾀﾞ\")", namidaKata.ftsMatchQuery)
+
+        val kakeruHira = parseTrackSearchQuery("かける")
+        val kakeruKata = parseTrackSearchQuery("カケル")
+        assertEquals(kakeruHira, kakeruKata)
+        assertEquals("(\"かける\" OR \"カケル\" OR \"ｶｹﾙ\")", kakeruHira.ftsMatchQuery)
+
+        val gutsHalf = parseTrackSearchQuery("ｶﾞｯﾂ")
+        val gutsKata = parseTrackSearchQuery("ガッツ")
+        val gutsHira = parseTrackSearchQuery("がっつ")
+        assertEquals(gutsKata, gutsHalf)
+        assertEquals(gutsHira, gutsHalf)
+        assertEquals("(\"がっつ\" OR \"ガッツ\" OR \"ｶﾞｯﾂ\")", gutsHalf.ftsMatchQuery)
+    }
+
+    @Test
+    fun expandsFullWidthAndHalfWidthAsciiBidirectionally() {
+        val fromFullWidth = parseTrackSearchQuery("ＡＢＣ")
+        val fromHalfWidth = parseTrackSearchQuery("ABC")
+        assertEquals(fromHalfWidth, fromFullWidth)
+        assertEquals(
+            "(\"ABC\" OR \"ＡＢＣ\" OR \"ａｂｃ\")",
+            fromHalfWidth.ftsMatchQuery
+        )
+    }
+
+    @Test
+    fun splitsOnFullWidthJapaneseSpace() {
+        assertEquals(
+            ParsedTrackSearchQuery(
+                ftsMatchQuery = "",
+                shortTokenGroups = listOf(listOf("夜"), listOf("曲"))
+            ),
+            parseTrackSearchQuery("夜　曲")
+        )
+    }
+
+    @Test
+    fun routesNonBmpTwoCodePointTokenToShortLike() {
+        val parsed = parseTrackSearchQuery("🎵a")
+        assertEquals("", parsed.ftsMatchQuery)
+        assertEquals(listOf(listOf("🎵a", "🎵ａ", "🎵Ａ")), parsed.shortTokenGroups)
+    }
+
+    @Test
+    fun routesTwoCodePointVoicedKatakanaToShortLike() {
+        val fromFull = parseTrackSearchQuery("ガツ")
+        val fromHalf = parseTrackSearchQuery("ｶﾞﾂ")
+        assertEquals(fromFull, fromHalf)
+        assertEquals("", fromFull.ftsMatchQuery)
+        assertEquals(listOf(listOf("がつ", "ガツ", "ｶﾞﾂ")), fromFull.shortTokenGroups)
     }
 
     @Test
     fun escapesDoubleQuotesInFts5Tokens() {
         assertEquals(
-            ParsedTrackSearchQuery("\"a\"\"b\"", "", ""),
+            ParsedTrackSearchQuery(
+                ftsMatchQuery = "(\"a\"\"b\" OR \"ａ＂ｂ\" OR \"Ａ＂Ｂ\")",
+                shortTokenGroups = emptyList()
+            ),
             parseTrackSearchQuery("a\"b")
         )
         assertEquals(
-            ParsedTrackSearchQuery("\"\"\"hi\"\"\"", "", ""),
+            ParsedTrackSearchQuery(
+                ftsMatchQuery = "(\"\"\"hi\"\"\" OR \"＂ｈｉ＂\" OR \"＂ＨＩ＂\")",
+                shortTokenGroups = emptyList()
+            ),
             parseTrackSearchQuery("\"hi\"")
         )
     }
@@ -75,8 +200,168 @@ class TrackSearchQueryTest {
         assertEquals("\\%\\_", escapeLikeQuery("%_"))
         assertEquals("a\\\\b\\%c\\_d", escapeLikeQuery("a\\b%c_d"))
         assertEquals(
-            ParsedTrackSearchQuery("", "\\%\\_", "a\\\\"),
+            ParsedTrackSearchQuery(
+                ftsMatchQuery = "",
+                shortTokenGroups = listOf(
+                    listOf("\\%\\_", "％＿"),
+                    listOf("a\\\\", "ａ＼", "Ａ＼")
+                )
+            ),
             parseTrackSearchQuery("%_ a\\")
         )
+    }
+
+    @Test
+    fun sqlBuilderHandlesFtsAndUnlimitedShortTokensAndBindings() {
+        val cjkShort = parseTrackSearchQuery("夜 曲 歌 long")
+        val cjkRawQuery = visibleTracksFilteredQuery(
+            cjkShort,
+            sortField = "TITLE",
+            ascending = true
+        )
+        val cjkRecorder = RecordingStatement()
+        cjkRawQuery.getBindingFunction()(cjkRecorder)
+
+        assertFalse(cjkRawQuery.sql.contains("json_each"))
+        assertTrue(cjkRawQuery.sql.contains("tracks_fts MATCH ?1"))
+        assertTrue(cjkRawQuery.sql.contains("LIKE ?2 ESCAPE '\\'"))
+        assertTrue(cjkRawQuery.sql.contains("LIKE ?3 ESCAPE '\\'"))
+        assertTrue(cjkRawQuery.sql.contains("LIKE ?4 ESCAPE '\\'"))
+        assertEquals(
+            listOf(
+                1 to "(\"long\" OR \"ｌｏｎｇ\" OR \"ＬＯＮＧ\")",
+                2 to "%夜%",
+                3 to "%曲%",
+                4 to "%歌%"
+            ),
+            cjkRecorder.textBindings
+        )
+        assertTrue(cjkRecorder.longBindings.isEmpty())
+
+        val asciiShort = parseTrackSearchQuery("ab cd ef long")
+        val asciiRawQuery = visibleTracksFilteredQuery(
+            asciiShort,
+            sortField = "TITLE",
+            ascending = true
+        )
+        val asciiRecorder = RecordingStatement()
+        asciiRawQuery.getBindingFunction()(asciiRecorder)
+
+        assertFalse(asciiRawQuery.sql.contains("json_each"))
+        assertTrue(asciiRawQuery.sql.contains("tracks_fts MATCH ?1"))
+        assertTrue(asciiRawQuery.sql.contains("LIKE ?10 ESCAPE '\\'"))
+        assertEquals(
+            listOf(
+                1 to "(\"long\" OR \"ｌｏｎｇ\" OR \"ＬＯＮＧ\")",
+                2 to "%ab%",
+                3 to "%ａｂ%",
+                4 to "%ＡＢ%",
+                5 to "%cd%",
+                6 to "%ｃｄ%",
+                7 to "%ＣＤ%",
+                8 to "%ef%",
+                9 to "%ｅｆ%",
+                10 to "%ＥＦ%"
+            ),
+            asciiRecorder.textBindings
+        )
+        assertTrue(asciiRecorder.longBindings.isEmpty())
+    }
+
+    @Test
+    fun sqlBuilderHandlesEmptyQueryAndAllSortFields() {
+        val empty = ParsedTrackSearchQuery("", emptyList())
+        val pagingTitleAsc = buildPagingVisibleTracksSql(empty, "TITLE", true)
+        assertTrue(pagingTitleAsc.bindings.isEmpty())
+        assertTrue(pagingTitleAsc.sql.startsWith("WITH filtered AS ("))
+        assertTrue(pagingTitleAsc.sql.contains("titleSectionKey AS sectionGroup"))
+        assertTrue(pagingTitleAsc.sql.contains("ORDER BY titleSortCategory ASC, titleOrderKey ASC"))
+        assertFalse(pagingTitleAsc.sql.contains("tracks_fts"))
+        assertFalse(pagingTitleAsc.sql.contains("json_each"))
+
+        val artistDesc = buildVisibleTracksFilteredSql(empty, "ARTIST", false)
+        assertTrue(
+            artistDesc.sql.contains("ORDER BY artistSortCategory DESC, artistOrderKey DESC")
+        )
+        val albumAsc = buildVisibleTracksFilteredSql(empty, "ALBUM", true)
+        assertTrue(albumAsc.sql.contains("ORDER BY lower(trim(albumName)) ASC, albumName ASC"))
+        val albumDesc = buildPagingVisibleTracksSql(empty, "ALBUM", false)
+        assertTrue(albumDesc.sql.contains("lower(trim(albumName)) AS sectionGroup"))
+        assertTrue(albumDesc.sql.contains("trim(albumName) AS sectionLabel"))
+        assertTrue(albumDesc.sql.contains("ORDER BY lower(trim(albumName)) DESC, albumName DESC"))
+        val dateDesc = buildVisibleTracksFilteredSql(empty, "DATE_ADDED", false)
+        assertTrue(dateDesc.sql.contains("ORDER BY dateAddedMs DESC, titleOrderKey ASC"))
+        val durationAsc = buildVisibleSectionRowsSql(empty, "DURATION", true)
+        assertTrue(durationAsc.sql.contains("ORDER BY durationMs ASC, titleOrderKey ASC"))
+        val unknown = buildVisibleSectionRowsSql(empty, "UNKNOWN", false)
+        assertTrue(unknown.sql.contains("ORDER BY titleOrderKey ASC, fileId ASC"))
+    }
+
+    @Test
+    fun sqlBuilderHandlesBridgeSearchVisibilityAndLimit() {
+        val empty = ParsedTrackSearchQuery("", emptyList())
+        val excludedFalse = bridgeSearchTracksQuery(empty, includeExcluded = false, limit = 25)
+        val recorderVisible = RecordingStatement()
+        excludedFalse.getBindingFunction()(recorderVisible)
+        assertTrue(excludedFalse.sql.contains("(isExcluded = 0 OR isForceIncluded = 1)"))
+        assertTrue(excludedFalse.sql.contains("LIMIT ?1"))
+        assertFalse(excludedFalse.sql.contains("json_each"))
+        assertTrue(recorderVisible.textBindings.isEmpty())
+        assertEquals(listOf(1 to 25L), recorderVisible.longBindings)
+
+        val excludedTrue = bridgeSearchTracksQuery(
+            parseTrackSearchQuery("夜"),
+            includeExcluded = true,
+            limit = 10
+        )
+        val recorderAll = RecordingStatement()
+        excludedTrue.getBindingFunction()(recorderAll)
+        assertFalse(excludedTrue.sql.contains("(isExcluded = 0 OR isForceIncluded = 1)"))
+        assertTrue(excludedTrue.sql.contains("LIMIT ?2"))
+        assertEquals(listOf(1 to "%夜%"), recorderAll.textBindings)
+        assertEquals(listOf(2 to 10L), recorderAll.longBindings)
+    }
+
+    private class RecordingStatement : SQLiteStatement {
+        val textBindings = ArrayList<Pair<Int, String>>()
+        val longBindings = ArrayList<Pair<Int, Long>>()
+
+        override fun bindBlob(index: Int, value: ByteArray) = Unit
+
+        override fun bindDouble(index: Int, value: Double) = Unit
+
+        override fun bindLong(index: Int, value: Long) {
+            longBindings.add(index to value)
+        }
+
+        override fun bindText(index: Int, value: String) {
+            textBindings.add(index to value)
+        }
+
+        override fun bindNull(index: Int) = Unit
+
+        override fun getBlob(index: Int): ByteArray = ByteArray(0)
+
+        override fun getDouble(index: Int): Double = 0.0
+
+        override fun getLong(index: Int): Long = 0L
+
+        override fun getText(index: Int): String = ""
+
+        override fun isNull(index: Int): Boolean = true
+
+        override fun getColumnCount(): Int = 0
+
+        override fun getColumnName(index: Int): String = ""
+
+        override fun getColumnType(index: Int): Int = 0
+
+        override fun step(): Boolean = false
+
+        override fun reset() = Unit
+
+        override fun clearBindings() = Unit
+
+        override fun close() = Unit
     }
 }

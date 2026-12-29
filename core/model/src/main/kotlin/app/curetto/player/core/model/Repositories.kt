@@ -11,8 +11,6 @@ data class GenreSummary(val name: String, val trackCount: Int)
 data class TrackLocateResult(val fileId: Long, val itemIndex: Int)
 
 interface LibraryRepository {
-    fun observeVisibleTracks(query: String = ""): Flow<List<TrackSummary>>
-
     fun observeVisibleTrackCount(): Flow<Int>
 
     fun observePagedVisibleTracks(query: String = ""): Flow<PagingData<PagedTrackItem>>

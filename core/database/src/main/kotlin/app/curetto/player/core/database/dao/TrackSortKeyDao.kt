@@ -132,6 +132,16 @@ abstract class TrackSortKeyDao {
                 continue
             }
             val semanticKey = entry.semanticKey.trim().ifEmpty { existing?.semanticKey.orEmpty() }
+            if (protectNewer && semanticKey.isNotEmpty()) {
+                val existingSemanticMs = latestSemanticTimestamps[semanticKey]
+                    ?: findBySemanticKey(semanticKey)?.updatedAtMs
+                if (existingSemanticMs != null) {
+                    latestSemanticTimestamps[semanticKey] = existingSemanticMs
+                    if (existingSemanticMs > incomingUpdatedAtMs) {
+                        continue
+                    }
+                }
+            }
             val effectiveUpdatedAtMs = if (incomingUpdatedAtMs > 0L) incomingUpdatedAtMs else now
             val merged = entry.copy(
                 trackFingerprint = fingerprint,
@@ -142,6 +152,10 @@ abstract class TrackSortKeyDao {
             )
             stored[fingerprint] = merged
             toUpsert.add(merged)
+            if (semanticKey.isNotEmpty()) {
+                val previous = latestSemanticTimestamps[semanticKey]
+                latestSemanticTimestamps[semanticKey] = maxOf(previous ?: 0L, effectiveUpdatedAtMs)
+            }
             val titleCanonical = titleKey?.let {
                 JapaneseSortText.canonicalTitleSortKey(sortKey = it, title = it)
             }
@@ -160,38 +174,17 @@ abstract class TrackSortKeyDao {
                 artistSectionKey = artistCanonical?.sectionKey
             )
             if (affected == 0 && semanticKey.isNotEmpty()) {
-                val blockedByNewerSemantic = if (protectNewer) {
-                    val existingSemanticMs = latestSemanticTimestamps[semanticKey]
-                        ?: findBySemanticKey(semanticKey)?.updatedAtMs
-                    if (existingSemanticMs != null) {
-                        latestSemanticTimestamps[semanticKey] = maxOf(
-                            existingSemanticMs,
-                            effectiveUpdatedAtMs
-                        )
-                    }
-                    existingSemanticMs != null && existingSemanticMs > incomingUpdatedAtMs
-                } else {
-                    false
-                }
-                if (!blockedByNewerSemantic) {
-                    affected = applySortKeyBySemanticKey(
-                        semanticKey = semanticKey,
-                        titleSortKey = titleKey,
-                        titleSortCategory = titleCanonical?.category,
-                        titleOrderKey = titleCanonical?.orderKey,
-                        titleSectionKey = titleCanonical?.sectionKey,
-                        artistSortKey = artistKey,
-                        artistSortCategory = artistCanonical?.category,
-                        artistOrderKey = artistCanonical?.orderKey,
-                        artistSectionKey = artistCanonical?.sectionKey
-                    )
-                }
-            }
-            if (semanticKey.isNotEmpty()) {
-                val previous = latestSemanticTimestamps[semanticKey]
-                if (previous == null || effectiveUpdatedAtMs > previous) {
-                    latestSemanticTimestamps[semanticKey] = effectiveUpdatedAtMs
-                }
+                affected = applySortKeyBySemanticKey(
+                    semanticKey = semanticKey,
+                    titleSortKey = titleKey,
+                    titleSortCategory = titleCanonical?.category,
+                    titleOrderKey = titleCanonical?.orderKey,
+                    titleSectionKey = titleCanonical?.sectionKey,
+                    artistSortKey = artistKey,
+                    artistSortCategory = artistCanonical?.category,
+                    artistOrderKey = artistCanonical?.orderKey,
+                    artistSectionKey = artistCanonical?.sectionKey
+                )
             }
             if (affected > 0) {
                 updatedCount++

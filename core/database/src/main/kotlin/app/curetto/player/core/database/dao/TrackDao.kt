@@ -5,13 +5,20 @@ import androidx.room3.ColumnTypeConverters
 import androidx.room3.Dao
 import androidx.room3.DaoReturnTypeConverters
 import androidx.room3.Query
+import androidx.room3.RawQuery
+import androidx.room3.RoomRawQuery
 import androidx.room3.Transaction
 import androidx.room3.Upsert
 import androidx.room3.paging.PagingSourceDaoReturnTypeConverter
+import app.curetto.player.core.database.ParsedTrackSearchQuery
 import app.curetto.player.core.database.StringListConverter
+import app.curetto.player.core.database.bridgeSearchTracksQuery
 import app.curetto.player.core.database.entity.TrackEntity
 import app.curetto.player.core.database.model.TrackScanState
 import app.curetto.player.core.database.model.TrackSummaryProjection
+import app.curetto.player.core.database.pagingVisibleTracksQuery
+import app.curetto.player.core.database.visibleSectionRowsQuery
+import app.curetto.player.core.database.visibleTracksFilteredQuery
 import kotlinx.coroutines.flow.Flow
 
 /** Keeps each bulk `IN (:fileIds)` query or delete well inside SQLite's bound-variable limit. */
@@ -34,107 +41,8 @@ private const val CANONICAL_SORT_COLUMNS =
 
 private const val VISIBLE_TRACK_FILTER = "(isExcluded = 0 OR isForceIncluded = 1)"
 
-private const val ARTISTS_SEARCH_TEXT_SQL =
-    "(CASE WHEN artists LIKE '[\"%\"]' THEN " +
-        "replace(replace(replace(" +
-        "substr(artists, 3, length(artists) - 4), '\",\"', char(31)), " +
-        "'\\\"', '\"'), '\\\\', '\\') " +
-        "ELSE '' END)"
-
-private const val ALBUM_ARTISTS_SEARCH_TEXT_SQL =
-    "(CASE WHEN albumArtists LIKE '[\"%\"]' THEN " +
-        "replace(replace(replace(" +
-        "substr(albumArtists, 3, length(albumArtists) - 4), '\",\"', char(31)), " +
-        "'\\\"', '\"'), '\\\\', '\\') " +
-        "ELSE '' END)"
-
-private const val SHORT_LIKE_FILTER_1 =
-    "(:shortQuery1 = '' " +
-        "OR title COLLATE NOCASE LIKE '%' || :shortQuery1 || '%' ESCAPE '\\' " +
-        "OR albumName COLLATE NOCASE LIKE '%' || :shortQuery1 || '%' ESCAPE '\\' " +
-        "OR fileName COLLATE NOCASE LIKE '%' || :shortQuery1 || '%' ESCAPE '\\' " +
-        "OR " + ARTISTS_SEARCH_TEXT_SQL +
-        " COLLATE NOCASE LIKE '%' || :shortQuery1 || '%' ESCAPE '\\' " +
-        "OR " + ALBUM_ARTISTS_SEARCH_TEXT_SQL +
-        " COLLATE NOCASE LIKE '%' || :shortQuery1 || '%' ESCAPE '\\' " +
-        "OR COALESCE(sortKey, '') COLLATE NOCASE " +
-        "LIKE '%' || :shortQuery1 || '%' ESCAPE '\\' " +
-        "OR COALESCE(artistSortKey, '') COLLATE NOCASE " +
-        "LIKE '%' || :shortQuery1 || '%' ESCAPE '\\')"
-
-private const val SHORT_LIKE_FILTER_2 =
-    "(:shortQuery2 = '' " +
-        "OR title COLLATE NOCASE LIKE '%' || :shortQuery2 || '%' ESCAPE '\\' " +
-        "OR albumName COLLATE NOCASE LIKE '%' || :shortQuery2 || '%' ESCAPE '\\' " +
-        "OR fileName COLLATE NOCASE LIKE '%' || :shortQuery2 || '%' ESCAPE '\\' " +
-        "OR " + ARTISTS_SEARCH_TEXT_SQL +
-        " COLLATE NOCASE LIKE '%' || :shortQuery2 || '%' ESCAPE '\\' " +
-        "OR " + ALBUM_ARTISTS_SEARCH_TEXT_SQL +
-        " COLLATE NOCASE LIKE '%' || :shortQuery2 || '%' ESCAPE '\\' " +
-        "OR COALESCE(sortKey, '') COLLATE NOCASE " +
-        "LIKE '%' || :shortQuery2 || '%' ESCAPE '\\' " +
-        "OR COALESCE(artistSortKey, '') COLLATE NOCASE " +
-        "LIKE '%' || :shortQuery2 || '%' ESCAPE '\\')"
-
-private const val TRACK_SEARCH_FILTER =
-    "(:ftsQuery = '' OR fileId IN (" +
-        "SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH :ftsQuery" +
-        ")) AND " + SHORT_LIKE_FILTER_1 + " AND " + SHORT_LIKE_FILTER_2
-
 private const val DEFAULT_TITLE_ORDER_BY =
     " ORDER BY titleSortCategory ASC, titleOrderKey ASC, fileId ASC"
-
-/**
- * Single canonical ORDER BY shared by the paged songs list, its playback queue, locate queries,
- * and section-start queries. Uses precomputed [app.curetto.player.core.model.JapaneseSortText]
- * canonical columns so SQLite ordering always agrees with `songsSectionKeyFor`.
- */
-private const val TRACK_SORT_ORDER_BY =
-    " ORDER BY " +
-        "CASE " +
-        "WHEN :sortField = 'TITLE' AND :ascending = 1 THEN titleSortCategory " +
-        "WHEN :sortField = 'ARTIST' AND :ascending = 1 THEN artistSortCategory " +
-        "ELSE 0 END ASC, " +
-        "CASE " +
-        "WHEN :sortField = 'TITLE' AND :ascending = 0 THEN titleSortCategory " +
-        "WHEN :sortField = 'ARTIST' AND :ascending = 0 THEN artistSortCategory " +
-        "ELSE 0 END DESC, " +
-        "CASE WHEN :sortField = 'TITLE' AND :ascending = 1 THEN titleOrderKey END ASC, " +
-        "CASE WHEN :sortField = 'TITLE' AND :ascending = 0 THEN titleOrderKey END DESC, " +
-        "CASE WHEN :sortField = 'ARTIST' AND :ascending = 1 THEN artistOrderKey END ASC, " +
-        "CASE WHEN :sortField = 'ARTIST' AND :ascending = 0 THEN artistOrderKey END DESC, " +
-        "CASE WHEN :sortField = 'ALBUM' AND :ascending = 1 " +
-        "THEN lower(trim(albumName)) END ASC, " +
-        "CASE WHEN :sortField = 'ALBUM' AND :ascending = 0 " +
-        "THEN lower(trim(albumName)) END DESC, " +
-        "CASE WHEN :sortField = 'ALBUM' AND :ascending = 1 THEN albumName END ASC, " +
-        "CASE WHEN :sortField = 'ALBUM' AND :ascending = 0 THEN albumName END DESC, " +
-        "CASE WHEN :sortField = 'DATE_ADDED' AND :ascending = 1 THEN dateAddedMs END ASC, " +
-        "CASE WHEN :sortField = 'DATE_ADDED' AND :ascending = 0 THEN dateAddedMs END DESC, " +
-        "CASE WHEN :sortField = 'DURATION' AND :ascending = 1 THEN durationMs END ASC, " +
-        "CASE WHEN :sortField = 'DURATION' AND :ascending = 0 THEN durationMs END DESC, " +
-        "CASE WHEN :sortField = 'ARTIST' THEN lower(trim(albumName)) END ASC, " +
-        "CASE WHEN :sortField = 'ARTIST' THEN albumName END ASC, " +
-        "CASE WHEN :sortField = 'ARTIST' OR :sortField = 'ALBUM' " +
-        "THEN COALESCE(discNumber, 2147483647) END ASC, " +
-        "CASE WHEN :sortField = 'ARTIST' OR :sortField = 'ALBUM' " +
-        "THEN COALESCE(trackNumber, 2147483647) END ASC, " +
-        "titleOrderKey ASC, " +
-        "fileId ASC"
-
-private const val SECTION_GROUP_SQL =
-    "CASE " +
-        "WHEN :sortField = 'TITLE' THEN titleSectionKey " +
-        "WHEN :sortField = 'ARTIST' THEN artistSectionKey " +
-        "WHEN :sortField = 'ALBUM' THEN lower(trim(albumName)) " +
-        "ELSE NULL END"
-
-private const val SECTION_LABEL_SQL =
-    "CASE " +
-        "WHEN :sortField = 'TITLE' THEN titleSectionKey " +
-        "WHEN :sortField = 'ARTIST' THEN artistSectionKey " +
-        "WHEN :sortField = 'ALBUM' THEN trim(albumName) " +
-        "ELSE NULL END"
 
 /** Paged track row carrying the inline section header computed over the full sorted query. */
 @ColumnTypeConverters(StringListConverter::class)
@@ -333,19 +241,15 @@ interface TrackDao {
     )
     suspend fun getVisibleTracksPaged(limit: Int, offset: Int): List<TrackSortKeyBridgeRow>
 
-    @Query(
-        "SELECT " + TRACK_BRIDGE_COLUMNS + " FROM tracks WHERE " +
-            "(:includeExcluded = 1 OR " + VISIBLE_TRACK_FILTER + ")" +
-            " AND " + TRACK_SEARCH_FILTER +
-            " ORDER BY title COLLATE NOCASE, fileId ASC LIMIT :limit"
-    )
+    @RawQuery
+    suspend fun searchTracksRaw(query: RoomRawQuery): List<TrackSortKeyBridgeRow>
+
     suspend fun searchTracks(
-        ftsQuery: String,
-        shortQuery1: String,
-        shortQuery2: String,
-        includeExcluded: Int,
+        query: ParsedTrackSearchQuery,
+        includeExcluded: Boolean,
         limit: Int
-    ): List<TrackSortKeyBridgeRow>
+    ): List<TrackSortKeyBridgeRow> =
+        searchTracksRaw(bridgeSearchTracksQuery(query, includeExcluded, limit))
 
     @Upsert
     suspend fun upsert(entity: TrackEntity)
@@ -425,16 +329,6 @@ interface TrackDao {
 
     @Query(
         "SELECT " + TRACK_SUMMARY_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
-            " AND " + TRACK_SEARCH_FILTER + DEFAULT_TITLE_ORDER_BY
-    )
-    fun observeVisibleTracks(
-        ftsQuery: String,
-        shortQuery1: String,
-        shortQuery2: String
-    ): Flow<List<TrackSummaryProjection>>
-
-    @Query(
-        "SELECT " + TRACK_SUMMARY_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
             DEFAULT_TITLE_ORDER_BY
     )
     fun observeVisibleTrackProjections(): Flow<List<TrackSummaryProjection>>
@@ -474,70 +368,35 @@ interface TrackDao {
         fileIds: List<Long>
     ): List<TrackSummaryProjection>
 
-    @Query(
-        "WITH filtered AS (" +
-            "SELECT " + TRACK_SUMMARY_COLUMNS + ", " + CANONICAL_SORT_COLUMNS + ", " +
-            SECTION_GROUP_SQL + " AS sectionGroup, " +
-            SECTION_LABEL_SQL + " AS sectionLabel " +
-            "FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
-            " AND " + TRACK_SEARCH_FILTER +
-            "), windowed AS (" +
-            "SELECT " + TRACK_SUMMARY_COLUMNS + ", " + CANONICAL_SORT_COLUMNS + ", " +
-            "sectionGroup, sectionLabel, " +
-            "LAG(sectionGroup) OVER (" + TRACK_SORT_ORDER_BY + ") AS prevSectionGroup " +
-            "FROM filtered" +
-            ") " +
-            "SELECT " + TRACK_SUMMARY_COLUMNS + ", " +
-            "CASE " +
-            "WHEN sectionGroup IS NULL THEN NULL " +
-            "WHEN prevSectionGroup IS NULL OR sectionGroup != prevSectionGroup THEN sectionLabel " +
-            "ELSE NULL END AS sectionHeader " +
-            "FROM windowed" + TRACK_SORT_ORDER_BY
-    )
+    @RawQuery(observedEntities = [TrackEntity::class])
+    fun pagingVisibleTracksRaw(query: RoomRawQuery): PagingSource<Int, TrackPagedRow>
+
     fun pagingVisibleTracks(
-        ftsQuery: String,
-        shortQuery1: String,
-        shortQuery2: String,
+        query: ParsedTrackSearchQuery,
         sortField: String,
-        ascending: Int
-    ): PagingSource<Int, TrackPagedRow>
+        ascending: Boolean
+    ): PagingSource<Int, TrackPagedRow> =
+        pagingVisibleTracksRaw(pagingVisibleTracksQuery(query, sortField, ascending))
 
-    @Query(
-        "SELECT " + TRACK_SUMMARY_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
-            " AND " + TRACK_SEARCH_FILTER + TRACK_SORT_ORDER_BY
-    )
+    @RawQuery
+    suspend fun getVisibleTracksFilteredRaw(query: RoomRawQuery): List<TrackSummaryProjection>
+
     suspend fun getVisibleTracksFiltered(
-        ftsQuery: String,
-        shortQuery1: String,
-        shortQuery2: String,
+        query: ParsedTrackSearchQuery,
         sortField: String,
-        ascending: Int
-    ): List<TrackSummaryProjection>
+        ascending: Boolean
+    ): List<TrackSummaryProjection> =
+        getVisibleTracksFilteredRaw(visibleTracksFilteredQuery(query, sortField, ascending))
 
-    @Query(
-        "SELECT fileId FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
-            " AND " + TRACK_SEARCH_FILTER + TRACK_SORT_ORDER_BY
-    )
-    suspend fun getVisibleTrackIdsFiltered(
-        ftsQuery: String,
-        shortQuery1: String,
-        shortQuery2: String,
-        sortField: String,
-        ascending: Int
-    ): List<Long>
+    @RawQuery
+    suspend fun getVisibleSectionRowsRaw(query: RoomRawQuery): List<TrackSectionRow>
 
-    @Query(
-        "SELECT fileId, trackFingerprint, titleSectionKey, artistSectionKey " +
-            "FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
-            " AND " + TRACK_SEARCH_FILTER + TRACK_SORT_ORDER_BY
-    )
     suspend fun getVisibleSectionRows(
-        ftsQuery: String,
-        shortQuery1: String,
-        shortQuery2: String,
+        query: ParsedTrackSearchQuery,
         sortField: String,
-        ascending: Int
-    ): List<TrackSectionRow>
+        ascending: Boolean
+    ): List<TrackSectionRow> =
+        getVisibleSectionRowsRaw(visibleSectionRowsQuery(query, sortField, ascending))
 
     @Query("SELECT COUNT(*) FROM tracks WHERE " + VISIBLE_TRACK_FILTER)
     fun observeVisibleTrackCount(): Flow<Int>
