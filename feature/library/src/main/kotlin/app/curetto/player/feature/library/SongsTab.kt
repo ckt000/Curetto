@@ -33,13 +33,16 @@ import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import androidx.paging.compose.itemContentType
 import androidx.paging.compose.itemKey
+import app.curetto.player.core.designsystem.format.formatDurationMs
 import app.curetto.player.core.designsystem.theme.LocalMiniPlayerPadding
 import app.curetto.player.core.model.PagedTrackItem
 import app.curetto.player.core.model.TrackSortField
 import app.curetto.player.core.model.TrackSummary
 import app.curetto.player.feature.library.components.DraggableFastIndexBar
+import app.curetto.player.feature.library.components.DraggableFastScrollbar
 import app.curetto.player.feature.library.components.TrackOverflowMenu
 import app.curetto.player.feature.library.components.TrackRow
+import app.curetto.player.feature.library.components.formatYearMonth
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -48,6 +51,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 // Right-hand slot reserved for the fast index touch target so it never overlaps row actions:
 // 4.dp outer end margin + 48.dp rail touch width (FastIndexBar RAIL_TOUCH_WIDTH).
 private val FAST_INDEX_TOUCH_GUTTER = 52.dp
+private val FAST_SCROLLBAR_GUTTER = 12.dp
 private const val LOCATE_TIMEOUT_MS = 5_000L
 
 @Composable
@@ -171,13 +175,18 @@ internal fun SongsTab(
         val showFastIndex = sortField == TrackSortField.TITLE ||
             sortField == TrackSortField.ARTIST
         val showFastIndexRail = showFastIndex && sectionStarts.isNotEmpty()
+        val showFastScrollbar = !showFastIndexRail && canScroll
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             // End-only inset keeps the rail touch strip clear of rows and their trailing
             // overflow buttons without changing top/bottom spacing or item indices.
             contentPadding = PaddingValues(
-                end = if (showFastIndexRail) FAST_INDEX_TOUCH_GUTTER else 0.dp,
+                end = when {
+                    showFastIndexRail -> FAST_INDEX_TOUCH_GUTTER
+                    showFastScrollbar -> FAST_SCROLLBAR_GUTTER
+                    else -> 0.dp
+                },
                 bottom = bottomPadding
             )
         ) {
@@ -222,6 +231,33 @@ internal fun SongsTab(
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
                     .padding(top = 8.dp, bottom = bottomPadding, end = 4.dp)
+            )
+        } else {
+            DraggableFastScrollbar(
+                listState = listState,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(top = 8.dp, bottom = bottomPadding, end = 4.dp),
+                labelForIndex = { index ->
+                    val item = index.takeIf { it in 0 until pagingItems.itemCount }
+                        ?.let { pagingItems.peek(it) }
+                        ?: listState.layoutInfo.visibleItemsInfo.firstOrNull()?.index
+                            ?.takeIf { it in 0 until pagingItems.itemCount }
+                            ?.let { pagingItems.peek(it) }
+                    when (sortField) {
+                        TrackSortField.ALBUM ->
+                            item?.sectionHeader?.ifBlank { albumFallback }
+                                ?: item?.track?.albumName?.ifBlank { albumFallback }
+                        TrackSortField.DATE_ADDED ->
+                            item?.track?.dateAddedMs?.takeIf { it > 0L }
+                                ?.let { formatYearMonth(it) }
+                        TrackSortField.DURATION ->
+                            item?.track?.let { formatDurationMs(it.durationMs) }
+                        TrackSortField.TITLE,
+                        TrackSortField.ARTIST -> item?.track?.title
+                    }
+                }
             )
         }
     }

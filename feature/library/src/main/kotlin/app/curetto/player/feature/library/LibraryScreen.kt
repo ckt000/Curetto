@@ -304,6 +304,7 @@ fun LibraryScreen(
                                     AlbumsTab(
                                         albums = albums,
                                         query = query,
+                                        sortField = preferences.albumSortField,
                                         gridMinSize = gridMinSize,
                                         gridDensity = preferences.gridDensity,
                                         onOpenAlbum = onOpenAlbum,
@@ -320,6 +321,7 @@ fun LibraryScreen(
                                     ArtistsTab(
                                         artists = artists,
                                         query = query,
+                                        sortField = preferences.artistSortField,
                                         gridMinSize = gridMinSize,
                                         gridDensity = preferences.gridDensity,
                                         onOpenArtist = { artistName ->
@@ -339,6 +341,7 @@ fun LibraryScreen(
                                     ArtistsTab(
                                         artists = artists,
                                         query = query,
+                                        sortField = preferences.artistSortField,
                                         gridMinSize = gridMinSize,
                                         gridDensity = preferences.gridDensity,
                                         onOpenArtist = { artistName ->
@@ -372,6 +375,7 @@ fun LibraryScreen(
                                     PlaylistsTab(
                                         playlists = playlists,
                                         query = query,
+                                        sortField = preferences.playlistSortField,
                                         gridMinSize = gridMinSize,
                                         gridDensity = preferences.gridDensity,
                                         onOpenPlaylist = onOpenPlaylist,

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,6 +63,7 @@ import app.curetto.player.core.model.PlayerGateway
 import app.curetto.player.core.model.PlaylistSummary
 import app.curetto.player.core.model.TrackSummary
 import app.curetto.player.feature.library.components.AddToPlaylistDialog
+import app.curetto.player.feature.library.components.DraggableFastScrollbar
 import app.curetto.player.feature.library.components.TrackOverflowMenu
 import app.curetto.player.feature.library.components.TrackRow
 import app.curetto.player.feature.library.navigation.ArtistDetailKey
@@ -239,101 +241,116 @@ fun ArtistDetailScreen(
             }
         } else {
             val layoutDirection = LocalLayoutDirection.current
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(
-                        WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
-                    ),
-                contentPadding = PaddingValues(
-                    start = innerPadding.calculateStartPadding(layoutDirection),
-                    top = innerPadding.calculateTopPadding(),
-                    end = innerPadding.calculateEndPadding(layoutDirection),
-                    bottom = innerPadding.calculateBottomPadding() +
-                        LocalMiniPlayerPadding.current + 16.dp
-                )
-            ) {
-                item(key = "artist_header", contentType = "header") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        CurettoArtwork(
-                            contentUri = header.artworkUri,
-                            albumKey = "",
-                            contentDescription = key.artistName,
+            val miniPlayerPadding = LocalMiniPlayerPadding.current
+            val horizontalCutout = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(horizontalCutout),
+                    contentPadding = PaddingValues(
+                        start = innerPadding.calculateStartPadding(layoutDirection),
+                        top = innerPadding.calculateTopPadding(),
+                        end = innerPadding.calculateEndPadding(layoutDirection),
+                        bottom = innerPadding.calculateBottomPadding() + miniPlayerPadding + 16.dp
+                    )
+                ) {
+                    item(key = "artist_header", contentType = "header") {
+                        Column(
                             modifier = Modifier
-                                .fillMaxWidth(0.46f)
-                                .aspectRatio(1f),
-                            shape = CircleShape
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = key.artistName,
-                            style = MaterialTheme.typography.headlineSmall,
-                            textAlign = TextAlign.Center
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.artist_summary_format,
-                                pluralStringResource(
-                                    R.plurals.track_count,
-                                    tracks.size,
-                                    tracks.size
-                                ),
-                                pluralStringResource(
-                                    R.plurals.album_count,
-                                    header.albumCount,
-                                    header.albumCount
-                                )
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 2.dp)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            FilledTonalButton(onClick = viewModel::playAll) {
-                                Icon(
-                                    painter = painterResource(DesignR.drawable.ic_play_arrow),
-                                    contentDescription = null
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(stringResource(R.string.play_all))
-                            }
-                            FilledTonalButton(onClick = viewModel::playRandom) {
-                                Icon(
-                                    painter = painterResource(DesignR.drawable.ic_shuffle),
-                                    contentDescription = null
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(stringResource(R.string.play_random))
+                            CurettoArtwork(
+                                contentUri = header.artworkUri,
+                                albumKey = "",
+                                contentDescription = key.artistName,
+                                modifier = Modifier
+                                    .fillMaxWidth(0.46f)
+                                    .aspectRatio(1f),
+                                shape = CircleShape
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = key.artistName,
+                                style = MaterialTheme.typography.headlineSmall,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.artist_summary_format,
+                                    pluralStringResource(
+                                        R.plurals.track_count,
+                                        tracks.size,
+                                        tracks.size
+                                    ),
+                                    pluralStringResource(
+                                        R.plurals.album_count,
+                                        header.albumCount,
+                                        header.albumCount
+                                    )
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(onClick = viewModel::playAll) {
+                                    Icon(
+                                        painter = painterResource(DesignR.drawable.ic_play_arrow),
+                                        contentDescription = null
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.play_all))
+                                }
+                                FilledTonalButton(onClick = viewModel::playRandom) {
+                                    Icon(
+                                        painter = painterResource(DesignR.drawable.ic_shuffle),
+                                        contentDescription = null
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.play_random))
+                                }
                             }
                         }
                     }
+                    itemsIndexed(
+                        items = tracks,
+                        key = { _, track -> track.fileId },
+                        contentType = { _, _ -> "track" }
+                    ) { index, track ->
+                        TrackRow(
+                            track = track,
+                            onClick = { viewModel.playAt(index) },
+                            trailing = {
+                                TrackOverflowMenu(
+                                    onEnqueueNext = { viewModel.enqueueNext(track) },
+                                    onAddToPlaylist = { addToPlaylistTarget = track }
+                                )
+                            }
+                        )
+                    }
                 }
-                itemsIndexed(
-                    items = tracks,
-                    key = { _, track -> track.fileId },
-                    contentType = { _, _ -> "track" }
-                ) { index, track ->
-                    TrackRow(
-                        track = track,
-                        onClick = { viewModel.playAt(index) },
-                        trailing = {
-                            TrackOverflowMenu(
-                                onEnqueueNext = { viewModel.enqueueNext(track) },
-                                onAddToPlaylist = { addToPlaylistTarget = track }
-                            )
-                        }
-                    )
-                }
+                DraggableFastScrollbar(
+                    listState = listState,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .windowInsetsPadding(horizontalCutout)
+                        .padding(
+                            top = innerPadding.calculateTopPadding() + 8.dp,
+                            bottom = innerPadding.calculateBottomPadding() +
+                                miniPlayerPadding + 16.dp,
+                            end = innerPadding.calculateEndPadding(layoutDirection) + 4.dp
+                        ),
+                    labelForIndex = { index -> tracks.getOrNull(index - 1)?.title }
+                )
             }
         }
     }

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -59,6 +60,7 @@ import app.curetto.player.core.model.PlayerGateway
 import app.curetto.player.core.model.PlaylistSummary
 import app.curetto.player.core.model.TrackSummary
 import app.curetto.player.feature.library.components.AddToPlaylistDialog
+import app.curetto.player.feature.library.components.DraggableFastScrollbar
 import app.curetto.player.feature.library.components.TrackOverflowMenu
 import app.curetto.player.feature.library.components.TrackRow
 import app.curetto.player.feature.library.navigation.FolderDetailKey
@@ -234,90 +236,105 @@ fun FolderDetailScreen(
             }
         } else {
             val layoutDirection = LocalLayoutDirection.current
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(
-                        WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
-                    ),
-                contentPadding = PaddingValues(
-                    start = innerPadding.calculateStartPadding(layoutDirection),
-                    top = innerPadding.calculateTopPadding() + 8.dp,
-                    end = innerPadding.calculateEndPadding(layoutDirection),
-                    bottom = innerPadding.calculateBottomPadding() +
-                        LocalMiniPlayerPadding.current + 16.dp
-                )
-            ) {
-                item(key = "folder_header", contentType = "header") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            painter = painterResource(DesignR.drawable.ic_folder),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = normalizedPath.ifEmpty { key.relativePath },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.padding(top = 4.dp)
-                        )
-                        Text(
-                            text = pluralStringResource(
-                                R.plurals.track_count,
-                                tracks.size,
-                                tracks.size
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 2.dp)
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            val miniPlayerPadding = LocalMiniPlayerPadding.current
+            val horizontalCutout = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(horizontalCutout),
+                    contentPadding = PaddingValues(
+                        start = innerPadding.calculateStartPadding(layoutDirection),
+                        top = innerPadding.calculateTopPadding() + 8.dp,
+                        end = innerPadding.calculateEndPadding(layoutDirection),
+                        bottom = innerPadding.calculateBottomPadding() + miniPlayerPadding + 16.dp
+                    )
+                ) {
+                    item(key = "folder_header", contentType = "header") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            FilledTonalButton(onClick = viewModel::playAll) {
-                                Icon(
-                                    painter = painterResource(DesignR.drawable.ic_play_arrow),
-                                    contentDescription = null
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(stringResource(R.string.play_all))
-                            }
-                            FilledTonalButton(onClick = viewModel::playRandom) {
-                                Icon(
-                                    painter = painterResource(DesignR.drawable.ic_shuffle),
-                                    contentDescription = null
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(stringResource(R.string.play_random))
+                            Icon(
+                                painter = painterResource(DesignR.drawable.ic_folder),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = normalizedPath.ifEmpty { key.relativePath },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                            Text(
+                                text = pluralStringResource(
+                                    R.plurals.track_count,
+                                    tracks.size,
+                                    tracks.size
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(onClick = viewModel::playAll) {
+                                    Icon(
+                                        painter = painterResource(DesignR.drawable.ic_play_arrow),
+                                        contentDescription = null
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.play_all))
+                                }
+                                FilledTonalButton(onClick = viewModel::playRandom) {
+                                    Icon(
+                                        painter = painterResource(DesignR.drawable.ic_shuffle),
+                                        contentDescription = null
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(stringResource(R.string.play_random))
+                                }
                             }
                         }
                     }
+                    itemsIndexed(
+                        items = tracks,
+                        key = { _, track -> track.fileId },
+                        contentType = { _, _ -> "track" }
+                    ) { index, track ->
+                        TrackRow(
+                            track = track,
+                            onClick = { viewModel.playAt(index) },
+                            trailing = {
+                                TrackOverflowMenu(
+                                    onEnqueueNext = { viewModel.enqueueNext(track) },
+                                    onAddToPlaylist = { addToPlaylistTarget = track }
+                                )
+                            }
+                        )
+                    }
                 }
-                itemsIndexed(
-                    items = tracks,
-                    key = { _, track -> track.fileId },
-                    contentType = { _, _ -> "track" }
-                ) { index, track ->
-                    TrackRow(
-                        track = track,
-                        onClick = { viewModel.playAt(index) },
-                        trailing = {
-                            TrackOverflowMenu(
-                                onEnqueueNext = { viewModel.enqueueNext(track) },
-                                onAddToPlaylist = { addToPlaylistTarget = track }
-                            )
-                        }
-                    )
-                }
+                DraggableFastScrollbar(
+                    listState = listState,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .windowInsetsPadding(horizontalCutout)
+                        .padding(
+                            top = innerPadding.calculateTopPadding() + 8.dp,
+                            bottom = innerPadding.calculateBottomPadding() +
+                                miniPlayerPadding + 16.dp,
+                            end = innerPadding.calculateEndPadding(layoutDirection) + 4.dp
+                        ),
+                    labelForIndex = { index -> tracks.getOrNull(index - 1)?.title }
+                )
             }
         }
     }

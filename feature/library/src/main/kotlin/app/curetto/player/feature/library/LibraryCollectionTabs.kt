@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -55,14 +56,19 @@ import app.curetto.player.core.designsystem.component.HiResBadge
 import app.curetto.player.core.designsystem.component.fixedLineHeightSlot
 import app.curetto.player.core.designsystem.image.CurettoArtwork
 import app.curetto.player.core.designsystem.theme.LocalMiniPlayerPadding
+import app.curetto.player.core.model.AlbumSortField
 import app.curetto.player.core.model.AlbumSummary
+import app.curetto.player.core.model.ArtistSortField
 import app.curetto.player.core.model.ArtistSummary
 import app.curetto.player.core.model.FolderSummary
 import app.curetto.player.core.model.GenreSummary
 import app.curetto.player.core.model.GridDensity
+import app.curetto.player.core.model.PlaylistSortField
 import app.curetto.player.core.model.PlaylistSummary
 import app.curetto.player.core.model.TrackSummary
+import app.curetto.player.feature.library.components.DraggableFastScrollbar
 import app.curetto.player.feature.library.components.TrackRow
+import app.curetto.player.feature.library.components.formatYearMonth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -71,6 +77,7 @@ import kotlinx.coroutines.launch
 internal fun AlbumsTab(
     albums: List<AlbumSummary>,
     query: String,
+    sortField: AlbumSortField,
     gridMinSize: Dp,
     gridDensity: GridDensity,
     onOpenAlbum: (String) -> Unit,
@@ -94,21 +101,40 @@ internal fun AlbumsTab(
             }
         )
     } else {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Adaptive(minSize = gridMinSize),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = gridMetrics.contentPadding,
-            horizontalArrangement = Arrangement.spacedBy(gridMetrics.spacing),
-            verticalArrangement = Arrangement.spacedBy(gridMetrics.spacing)
-        ) {
-            gridItems(items = albums, key = { it.albumKey }) { album ->
-                AlbumCard(
-                    album = album,
-                    contentPadding = gridMetrics.cardPadding,
-                    onClick = { onOpenAlbum(album.albumKey) }
-                )
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Adaptive(minSize = gridMinSize),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = gridMetrics.contentPadding,
+                horizontalArrangement = Arrangement.spacedBy(gridMetrics.spacing),
+                verticalArrangement = Arrangement.spacedBy(gridMetrics.spacing)
+            ) {
+                gridItems(items = albums, key = { it.albumKey }) { album ->
+                    AlbumCard(
+                        album = album,
+                        contentPadding = gridMetrics.cardPadding,
+                        onClick = { onOpenAlbum(album.albumKey) }
+                    )
+                }
             }
+            DraggableFastScrollbar(
+                gridState = gridState,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(top = 8.dp, bottom = bottomPadding, end = 4.dp),
+                labelForIndex = { index ->
+                    albums.getOrNull(index)?.let { album ->
+                        when (sortField) {
+                            AlbumSortField.TITLE -> album.albumName
+                            AlbumSortField.ARTIST -> album.displayArtist.ifBlank { album.albumName }
+                            AlbumSortField.YEAR -> album.year?.toString()
+                            AlbumSortField.TRACK_COUNT -> album.trackCount.toString()
+                        }
+                    }
+                }
+            )
         }
     }
 }
@@ -192,6 +218,7 @@ private fun AlbumCard(album: AlbumSummary, contentPadding: PaddingValues, onClic
 internal fun ArtistsTab(
     artists: List<ArtistSummary>,
     query: String,
+    sortField: ArtistSortField,
     gridMinSize: Dp,
     gridDensity: GridDensity,
     onOpenArtist: (String) -> Unit,
@@ -215,21 +242,39 @@ internal fun ArtistsTab(
             }
         )
     } else {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Adaptive(minSize = gridMinSize),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = gridMetrics.contentPadding,
-            horizontalArrangement = Arrangement.spacedBy(gridMetrics.spacing),
-            verticalArrangement = Arrangement.spacedBy(gridMetrics.spacing)
-        ) {
-            gridItems(items = artists, key = { it.name }) { artist ->
-                ArtistCard(
-                    artist = artist,
-                    contentPadding = gridMetrics.artistCardPadding,
-                    onClick = { onOpenArtist(artist.name) }
-                )
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Adaptive(minSize = gridMinSize),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = gridMetrics.contentPadding,
+                horizontalArrangement = Arrangement.spacedBy(gridMetrics.spacing),
+                verticalArrangement = Arrangement.spacedBy(gridMetrics.spacing)
+            ) {
+                gridItems(items = artists, key = { it.name }) { artist ->
+                    ArtistCard(
+                        artist = artist,
+                        contentPadding = gridMetrics.artistCardPadding,
+                        onClick = { onOpenArtist(artist.name) }
+                    )
+                }
             }
+            DraggableFastScrollbar(
+                gridState = gridState,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(top = 8.dp, bottom = bottomPadding, end = 4.dp),
+                labelForIndex = { index ->
+                    artists.getOrNull(index)?.let { artist ->
+                        when (sortField) {
+                            ArtistSortField.NAME -> artist.name
+                            ArtistSortField.TRACK_COUNT -> artist.trackCount.toString()
+                            ArtistSortField.ALBUM_COUNT -> artist.albumCount.toString()
+                        }
+                    }
+                }
+            )
         }
     }
 }
@@ -316,55 +361,72 @@ internal fun FoldersTab(
         )
         return
     }
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = bottomPadding)
-    ) {
-        listItems(items = folders, key = { it.relativePath }) { folder ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenFolder(folder.relativePath) }
-                    .heightIn(min = 48.dp)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    painter = painterResource(DesignR.drawable.ic_folder),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Column(
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                end = if (canScroll) 8.dp else 0.dp,
+                bottom = bottomPadding
+            )
+        ) {
+            listItems(items = folders, key = { it.relativePath }) { folder ->
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 12.dp)
+                        .fillMaxWidth()
+                        .clickable { onOpenFolder(folder.relativePath) }
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = folder.folderName.ifBlank { folder.relativePath },
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    Icon(
+                        painter = painterResource(DesignR.drawable.ic_folder),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
                     )
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 12.dp)
+                    ) {
+                        Text(
+                            text = folder.folderName.ifBlank { folder.relativePath },
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = folder.relativePath,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     Text(
-                        text = folder.relativePath,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = pluralStringResource(
+                            R.plurals.track_count,
+                            folder.trackCount,
+                            folder.trackCount
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                Text(
-                    text = pluralStringResource(
-                        R.plurals.track_count,
-                        folder.trackCount,
-                        folder.trackCount
-                    ),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
+        DraggableFastScrollbar(
+            listState = listState,
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .padding(top = 8.dp, bottom = bottomPadding, end = 4.dp),
+            labelForIndex = { index ->
+                folders.getOrNull(index)?.let { folder ->
+                    folder.folderName.ifBlank { folder.relativePath }
+                }
+            }
+        )
     }
 }
 
@@ -372,6 +434,7 @@ internal fun FoldersTab(
 internal fun PlaylistsTab(
     playlists: List<PlaylistSummary>,
     query: String,
+    sortField: PlaylistSortField,
     gridMinSize: Dp,
     gridDensity: GridDensity,
     onOpenPlaylist: (Long) -> Unit,
@@ -395,21 +458,40 @@ internal fun PlaylistsTab(
             }
         )
     } else {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Adaptive(minSize = gridMinSize),
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = gridMetrics.contentPadding,
-            horizontalArrangement = Arrangement.spacedBy(gridMetrics.spacing),
-            verticalArrangement = Arrangement.spacedBy(gridMetrics.spacing)
-        ) {
-            gridItems(items = playlists, key = { it.id }) { playlist ->
-                PlaylistCard(
-                    playlist = playlist,
-                    contentPadding = gridMetrics.cardPadding,
-                    onClick = { onOpenPlaylist(playlist.id) }
-                )
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                state = gridState,
+                columns = GridCells.Adaptive(minSize = gridMinSize),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = gridMetrics.contentPadding,
+                horizontalArrangement = Arrangement.spacedBy(gridMetrics.spacing),
+                verticalArrangement = Arrangement.spacedBy(gridMetrics.spacing)
+            ) {
+                gridItems(items = playlists, key = { it.id }) { playlist ->
+                    PlaylistCard(
+                        playlist = playlist,
+                        contentPadding = gridMetrics.cardPadding,
+                        onClick = { onOpenPlaylist(playlist.id) }
+                    )
+                }
             }
+            DraggableFastScrollbar(
+                gridState = gridState,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(top = 8.dp, bottom = bottomPadding, end = 4.dp),
+                labelForIndex = { index ->
+                    playlists.getOrNull(index)?.let { playlist ->
+                        when (sortField) {
+                            PlaylistSortField.NAME -> playlist.name
+                            PlaylistSortField.UPDATED_AT ->
+                                playlist.updatedAtMs.takeIf { it > 0L }?.let { formatYearMonth(it) }
+                            PlaylistSortField.TRACK_COUNT -> playlist.trackCount.toString()
+                        }
+                    }
+                }
+            )
         }
     }
 }
@@ -561,44 +643,57 @@ internal fun GenresTab(
             }
         )
     } else {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = bottomPadding)
-        ) {
-            listItems(items = genres, key = { it.name }) { genre ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { pendingGenre = genre }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        painter = painterResource(DesignR.drawable.ic_music_note),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = genre.name,
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+        Box(modifier = Modifier.fillMaxSize()) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    end = if (canScroll) 8.dp else 0.dp,
+                    bottom = bottomPadding
+                )
+            ) {
+                listItems(items = genres, key = { it.name }) { genre ->
+                    Row(
                         modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 12.dp)
-                    )
-                    Text(
-                        text = pluralStringResource(
-                            R.plurals.track_count,
-                            genre.trackCount,
-                            genre.trackCount
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                            .fillMaxWidth()
+                            .clickable { pendingGenre = genre }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(DesignR.drawable.ic_music_note),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = genre.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 12.dp)
+                        )
+                        Text(
+                            text = pluralStringResource(
+                                R.plurals.track_count,
+                                genre.trackCount,
+                                genre.trackCount
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
+            DraggableFastScrollbar(
+                listState = listState,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight()
+                    .padding(top = 8.dp, bottom = bottomPadding, end = 4.dp),
+                labelForIndex = { index -> genres.getOrNull(index)?.name }
+            )
         }
     }
     val genre = sheetGenre

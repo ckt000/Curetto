@@ -102,4 +102,5 @@
     <string name="sort_field_updated_at">最近更新</string>
     <string name="unknown_album">未知专辑</string>
     <string name="fast_index_jump_to">跳到「%1$s」分区</string>
+    <string name="fast_scrollbar_description">快速滚动</string>
 </resources>

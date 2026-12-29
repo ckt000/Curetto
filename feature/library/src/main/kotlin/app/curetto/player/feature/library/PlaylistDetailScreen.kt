@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
@@ -74,6 +75,7 @@ import app.curetto.player.core.model.LibraryRepository
 import app.curetto.player.core.model.PlayerGateway
 import app.curetto.player.core.model.PlaylistEntry
 import app.curetto.player.core.model.PlaylistSummary
+import app.curetto.player.feature.library.components.DraggableFastScrollbar
 import app.curetto.player.feature.library.navigation.PlaylistDetailKey
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedFactory
@@ -319,6 +321,8 @@ fun PlaylistDetailScreen(
             }
         } else {
             val layoutDirection = LocalLayoutDirection.current
+            val miniPlayerPadding = LocalMiniPlayerPadding.current
+            val horizontalCutout = WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
             val entryKeys = remember(entries) {
                 val seen = HashMap<String, Int>()
                 entries.map { entry ->
@@ -328,63 +332,80 @@ fun PlaylistDetailScreen(
                     "$base#$occurrence"
                 }
             }
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(
-                        WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
-                    ),
-                contentPadding = PaddingValues(
-                    start = innerPadding.calculateStartPadding(layoutDirection),
-                    top = innerPadding.calculateTopPadding() + 8.dp,
-                    end = innerPadding.calculateEndPadding(layoutDirection),
-                    bottom = innerPadding.calculateBottomPadding() +
-                        LocalMiniPlayerPadding.current + 16.dp
-                )
-            ) {
-                item(key = "playlist_summary", contentType = "header") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            painter = painterResource(DesignR.drawable.ic_queue_music),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = pluralStringResource(
-                                R.plurals.playlist_summary,
-                                header.entryCount,
-                                header.entryCount,
-                                header.resolvedCount,
-                                formatDurationMs(header.totalDurationMs)
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(horizontalCutout),
+                    contentPadding = PaddingValues(
+                        start = innerPadding.calculateStartPadding(layoutDirection),
+                        top = innerPadding.calculateTopPadding() + 8.dp,
+                        end = innerPadding.calculateEndPadding(layoutDirection),
+                        bottom = innerPadding.calculateBottomPadding() + miniPlayerPadding + 16.dp
+                    )
+                ) {
+                    item(key = "playlist_summary", contentType = "header") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                painter = painterResource(DesignR.drawable.ic_queue_music),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = pluralStringResource(
+                                    R.plurals.playlist_summary,
+                                    header.entryCount,
+                                    header.entryCount,
+                                    header.resolvedCount,
+                                    formatDurationMs(header.totalDurationMs)
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    itemsIndexed(
+                        items = entries,
+                        key = { index, _ -> entryKeys[index] },
+                        contentType = { _, _ -> "track" }
+                    ) { index, entry ->
+                        PlaylistEntryRow(
+                            entry = entry,
+                            canMoveUp = !mutating && index > 0,
+                            canMoveDown = !mutating && index < entries.lastIndex,
+                            canRemove = !mutating,
+                            onPlay = { viewModel.playEntry(entry) },
+                            onMoveUp = { viewModel.moveEntry(entry, up = true) },
+                            onMoveDown = { viewModel.moveEntry(entry, up = false) },
+                            onRemove = { viewModel.removeEntry(entry) }
                         )
                     }
                 }
-                itemsIndexed(
-                    items = entries,
-                    key = { index, _ -> entryKeys[index] },
-                    contentType = { _, _ -> "track" }
-                ) { index, entry ->
-                    PlaylistEntryRow(
-                        entry = entry,
-                        canMoveUp = !mutating && index > 0,
-                        canMoveDown = !mutating && index < entries.lastIndex,
-                        canRemove = !mutating,
-                        onPlay = { viewModel.playEntry(entry) },
-                        onMoveUp = { viewModel.moveEntry(entry, up = true) },
-                        onMoveDown = { viewModel.moveEntry(entry, up = false) },
-                        onRemove = { viewModel.removeEntry(entry) }
-                    )
-                }
+                DraggableFastScrollbar(
+                    listState = listState,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .windowInsetsPadding(horizontalCutout)
+                        .padding(
+                            top = innerPadding.calculateTopPadding() + 8.dp,
+                            bottom = innerPadding.calculateBottomPadding() +
+                                miniPlayerPadding + 16.dp,
+                            end = innerPadding.calculateEndPadding(layoutDirection) + 4.dp
+                        ),
+                    labelForIndex = { index ->
+                        entries.getOrNull(index - 1)?.let { entry ->
+                            entry.resolvedTrack?.title ?: entry.titleSnapshot
+                        }
+                    }
+                )
             }
         }
     }
