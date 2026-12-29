@@ -14,6 +14,8 @@ import kotlin.math.roundToInt
 
 private val RANGE_DATE_FORMAT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy.MM.dd", Locale.ROOT)
+private val MONTH_DATE_FORMAT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy.MM", Locale.ROOT)
 
 /**
  * Converts the UTC-midnight millis returned by Material3's date range picker into an inclusive
@@ -68,6 +70,27 @@ internal fun customRangeLabel(
         .toLocalDate()
         .format(RANGE_DATE_FORMAT)
     return if (start == end) start else "$start - $end"
+}
+
+/**
+ * Compact calendar date stamp shown beside the period badge on the share poster, if applicable.
+ */
+internal fun posterDateRangeLabel(
+    period: StatsPeriod,
+    generatedAtMs: Long,
+    zoneId: ZoneId = ZoneId.systemDefault()
+): String? {
+    val endDate = Instant.ofEpochMilli(generatedAtMs).atZone(zoneId).toLocalDate()
+    return when (period) {
+        StatsPeriod.Last7Days -> {
+            val startDate = endDate.minusDays(7)
+            "${startDate.format(RANGE_DATE_FORMAT)} - ${endDate.format(RANGE_DATE_FORMAT)}"
+        }
+        StatsPeriod.ThisMonth -> endDate.format(MONTH_DATE_FORMAT)
+        StatsPeriod.ThisYear -> endDate.year.toString()
+        StatsPeriod.AllTime,
+        is StatsPeriod.Custom -> null
+    }
 }
 
 /** Formats a 0..1 ratio as an integer percentage, guarding against NaN/infinite input. */

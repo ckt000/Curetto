@@ -37,7 +37,7 @@
     <string name="empty_top_albums">暂无专辑排行</string>
     <string name="album_summary">%1$d 首曲目 · %2$d 次播放</string>
     <string name="section_poster_title">分享海报</string>
-    <string name="section_poster_subtitle">9:21 流媒体风聆听回顾，可保存到相册或分享</string>
+    <string name="section_poster_subtitle">聆听回顾分享海报，可保存到相册或分享</string>
     <string name="poster_save_button">保存到相册</string>
     <string name="poster_share_button">分享</string>
     <string name="poster_generating">正在生成海报…</string>
@@ -52,10 +52,9 @@
     <string name="poster_section_top_albums">TOP 10 专辑</string>
     <string name="poster_section_top_tracks">TOP 10 单曲</string>
     <string name="poster_section_top_artists">TOP 10 艺人</string>
-    <plurals name="poster_valid_plays_hires">
-        <item quantity="other">%1$d 次有效播放 · Hi-Res %2$s</item>
-    </plurals>
-    <string name="poster_peak_hour">最常听时段 %1$s</string>
+    <string name="poster_metric_unique_tracks">不同曲目</string>
+    <string name="poster_albums_sort_hint">按时长</string>
+    <string name="poster_plays_sort_hint">按播放</string>
     <string name="poster_empty_rankings">暂无排行数据</string>
     <string name="poster_footer">本地 Hi-Fi 音乐 · 聆听回顾</string>
     <string name="export_gallery_create_failed">无法在相册中创建图片文件</string>

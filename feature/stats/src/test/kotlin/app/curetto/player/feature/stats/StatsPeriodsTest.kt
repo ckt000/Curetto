@@ -7,6 +7,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class StatsPeriodsTest {
@@ -90,6 +91,44 @@ class StatsPeriodsTest {
         assertEquals("0%", formatHiResRatio(Float.NEGATIVE_INFINITY))
         assertEquals("0%", formatHiResRatio(-0.25f))
         assertEquals("100%", formatHiResRatio(1.25f))
+    }
+
+    @Test
+    fun posterDateRangeLabelFormatsFixedPeriodsInZone() {
+        val generatedAtMs = Instant.parse("2026-03-10T16:30:00Z").toEpochMilli()
+
+        assertEquals(
+            "2026.03.04 - 2026.03.11",
+            posterDateRangeLabel(StatsPeriod.Last7Days, generatedAtMs, shanghai)
+        )
+        assertEquals(
+            "2026.03.03 - 2026.03.10",
+            posterDateRangeLabel(StatsPeriod.Last7Days, generatedAtMs, utc)
+        )
+        assertEquals(
+            "2026.03",
+            posterDateRangeLabel(StatsPeriod.ThisMonth, generatedAtMs, shanghai)
+        )
+        assertEquals("2026", posterDateRangeLabel(StatsPeriod.ThisYear, generatedAtMs, shanghai))
+        assertNull(posterDateRangeLabel(StatsPeriod.AllTime, generatedAtMs, shanghai))
+        assertNull(
+            posterDateRangeLabel(
+                StatsPeriod.Custom(startMs = 0L, endMs = generatedAtMs),
+                generatedAtMs,
+                shanghai
+            )
+        )
+    }
+
+    @Test
+    fun posterArtistBarFractionClampsRatioAndHandlesNonPositiveInputs() {
+        assertEquals(27f / 56f, posterArtistBarFraction(27, 56), 1e-5f)
+        assertEquals(1f, posterArtistBarFraction(56, 56), 1e-5f)
+        assertEquals(0.08f, posterArtistBarFraction(1, 1000), 1e-5f)
+        assertEquals(0f, posterArtistBarFraction(0, 10), 1e-5f)
+        assertEquals(0f, posterArtistBarFraction(-1, 10), 1e-5f)
+        assertEquals(0f, posterArtistBarFraction(5, 0), 1e-5f)
+        assertEquals(0f, posterArtistBarFraction(5, -1), 1e-5f)
     }
 
     private fun pickerDate(date: LocalDate): Long =

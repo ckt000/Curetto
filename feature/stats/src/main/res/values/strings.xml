@@ -41,7 +41,7 @@
     <!-- Two independent counts; a plural can only select on one quantity. -->
     <string name="album_summary" tools:ignore="PluralsCandidate">%1$d tracks · %2$d plays</string>
     <string name="section_poster_title">Share Poster</string>
-    <string name="section_poster_subtitle">9:21 streaming-style listening recap; save to gallery or share</string>
+    <string name="section_poster_subtitle">Editorial listening recap poster; save to gallery or share</string>
     <string name="poster_save_button">Save to Gallery</string>
     <string name="poster_share_button">Share</string>
     <string name="poster_generating">Generating poster…</string>
@@ -56,11 +56,9 @@
     <string name="poster_section_top_albums">TOP 10 ALBUMS</string>
     <string name="poster_section_top_tracks">TOP 10 TRACKS</string>
     <string name="poster_section_top_artists">TOP 10 ARTISTS</string>
-    <plurals name="poster_valid_plays_hires">
-        <item quantity="one">%1$d valid play · Hi-Res %2$s</item>
-        <item quantity="other">%1$d valid plays · Hi-Res %2$s</item>
-    </plurals>
-    <string name="poster_peak_hour">Peak hour %1$s</string>
+    <string name="poster_metric_unique_tracks">Unique tracks</string>
+    <string name="poster_albums_sort_hint">BY TIME</string>
+    <string name="poster_plays_sort_hint">BY PLAYS</string>
     <string name="poster_empty_rankings">No ranking data yet</string>
     <string name="poster_footer">Local Hi-Fi · Listening Recap</string>
     <string name="export_gallery_create_failed">Unable to create image file in gallery</string>

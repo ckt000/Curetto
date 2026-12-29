@@ -1,17 +1,18 @@
 package app.curetto.player.feature.stats
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -25,6 +26,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
@@ -32,11 +35,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.curetto.player.core.designsystem.format.formatDurationMs
@@ -49,40 +54,30 @@ import app.curetto.player.core.model.RankedArtistStat
 import app.curetto.player.core.model.RankedTrackStat
 import app.curetto.player.core.model.RecapReport
 
-private const val POSTER_ASPECT_RATIO = 9f / 21f
-private val POSTER_CANONICAL_WIDTH = 300.dp
+private val POSTER_CANONICAL_WIDTH = 360.dp
 private const val POSTER_TOP_LIST_LIMIT = 10
-private const val POSTER_ALBUM_COLUMNS = 5
+private const val POSTER_FEATURED_ALBUMS = 2
+private const val POSTER_ALBUM_GRID_COLUMNS = 4
+private val POSTER_BASE_COLOR = Color(0xFF09080E)
+private val POSTER_TABULAR_NUMS_STYLE = TextStyle(fontFeatureSettings = "tnum")
 
-private val POSTER_BASE_COLOR = Color(0xFF0A0612)
-
-/**
- * Footer text alpha kept for the exported PNG so already shared posters stay pixel-identical.
- * On #0A0612 this is about 4.4:1, just under WCAG AA 4.5:1 for text this small.
- */
-private const val POSTER_FOOTER_TEXT_ALPHA_EXPORTED = 0.45f
-
-/**
- * Footer text alpha used while the poster is on screen: white at 0.62 over #0A0612 is about
- * 7.8:1, comfortably above WCAG AA 4.5:1 for the 8sp footer line.
- */
-private const val POSTER_FOOTER_TEXT_ALPHA_ON_SCREEN = 0.62f
+/** Proportion bar width in `[0, 1]` for an artist row relative to the top artist. */
+internal fun posterArtistBarFraction(playCount: Int, maxPlayCount: Int): Float {
+    if (playCount <= 0 || maxPlayCount <= 0) return 0f
+    return (playCount.toFloat() / maxPlayCount.toFloat()).coerceIn(0.08f, 1f)
+}
 
 /**
- * 9:21 streaming-style listening recap poster. The gradient background is derived from the top
- * album/track cover through [rememberArtworkColorScheme]. Its fixed-height stack is a brand
- * header, the recap hero numbers, a 5 x 2 wall of the Top 10 albums and single-line Top 10
- * track and artist rankings, with Curetto branding pinned to the bottom edge.
- *
- * [accessibleFooterText] raises the footer line's contrast for the on-screen preview; the
- * exported PNG keeps the original alpha.
+ * Editorial Hi-Fi listening recap share poster rendered on a full-bleed rectangular canvas.
+ * Its backdrop gradient and ambient glows are derived from the top album or track cover via
+ * [rememberArtworkColorScheme], and its height wraps content naturally with no clipping.
  */
 @Composable
 fun RecapPoster(
     report: RecapReport,
     periodLabel: String,
     modifier: Modifier = Modifier,
-    accessibleFooterText: Boolean = false
+    periodDateRange: String? = null
 ) {
     val albums = remember(report) { report.topAlbums.take(POSTER_TOP_LIST_LIMIT) }
     val tracks = remember(report) { report.topTracks.take(POSTER_TOP_LIST_LIMIT) }
@@ -93,23 +88,17 @@ fun RecapPoster(
         colorMode = ArtworkColorMode.VIBRANT_FIRST,
         animate = false
     )
-    val background = remember(colorScheme.primary, colorScheme.tertiary) {
-        Brush.verticalGradient(
-            colors = listOf(
-                lerp(POSTER_BASE_COLOR, colorScheme.primary, 0.62f),
-                lerp(POSTER_BASE_COLOR, colorScheme.tertiary, 0.42f),
-                POSTER_BASE_COLOR
-            )
-        )
-    }
-    val topGlow = remember(colorScheme.tertiary) {
-        Brush.radialGradient(
-            colors = listOf(colorScheme.tertiary.copy(alpha = 0.55f), Color.Transparent)
-        )
-    }
-    val bottomGlow = remember(colorScheme.primary) {
-        Brush.radialGradient(
-            colors = listOf(colorScheme.primary.copy(alpha = 0.45f), Color.Transparent)
+    val accent = remember(colorScheme.primary) { lerp(colorScheme.primary, Color.White, 0.36f) }
+    val backdropStops = remember(
+        colorScheme.primary,
+        colorScheme.secondary,
+        colorScheme.tertiary
+    ) {
+        listOf(
+            lerp(POSTER_BASE_COLOR, colorScheme.primary, 0.56f),
+            lerp(POSTER_BASE_COLOR, colorScheme.tertiary, 0.34f),
+            lerp(POSTER_BASE_COLOR, colorScheme.secondary, 0.16f),
+            POSTER_BASE_COLOR
         )
     }
     val density = LocalDensity.current
@@ -118,59 +107,76 @@ fun RecapPoster(
         modifier = modifier
             .widthIn(max = POSTER_CANONICAL_WIDTH)
             .fillMaxWidth()
-            .aspectRatio(POSTER_ASPECT_RATIO)
-            .clip(RoundedCornerShape(24.dp))
-            .background(background)
     ) {
         val scale = (maxWidth / POSTER_CANONICAL_WIDTH).coerceIn(0.1f, 1f)
         val scaledDensity = Density(density = density.density * scale, fontScale = 1f)
         CompositionLocalProvider(LocalDensity provides scaledDensity) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 56.dp, y = (-48).dp)
-                        .size(200.dp)
-                        .background(topGlow)
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .offset(x = (-56).dp, y = 48.dp)
-                        .size(220.dp)
-                        .background(bottomGlow)
-                )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawBehind {
+                        drawRect(brush = Brush.verticalGradient(colors = backdropStops))
+                        if (size.width > 0f && size.height > 0f) {
+                            val orbRadius = size.width * 0.85f
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        colorScheme.tertiary.copy(alpha = 0.42f),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(size.width * 0.88f, size.height * 0.04f),
+                                    radius = orbRadius
+                                )
+                            )
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        colorScheme.primary.copy(alpha = 0.32f),
+                                        Color.Transparent
+                                    ),
+                                    center = Offset(size.width * 0.10f, size.height * 0.94f),
+                                    radius = orbRadius
+                                )
+                            )
+                        }
+                    }
+            ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 18.dp, vertical = 14.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    PosterHeader(periodLabel = periodLabel)
-                    Spacer(modifier = Modifier.height(11.dp))
-                    PosterHero(report = report)
+                    PosterHeader(
+                        periodLabel = periodLabel,
+                        periodDateRange = periodDateRange,
+                        accent = accent
+                    )
+                    PosterHeroCard(
+                        report = report,
+                        seedArtwork = seedArtwork,
+                        accent = accent
+                    )
                     if (albums.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(11.dp))
-                        PosterAlbumWall(albums = albums)
+                        PosterAlbumCard(albums = albums, accent = accent)
                     }
                     if (tracks.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(11.dp))
-                        PosterTrackList(tracks = tracks)
+                        PosterTrackCard(tracks = tracks, accent = accent)
                     }
                     if (artists.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(11.dp))
-                        PosterArtistList(artists = artists)
+                        PosterArtistCard(artists = artists, accent = accent)
                     }
                     if (albums.isEmpty() && tracks.isEmpty() && artists.isEmpty()) {
-                        Spacer(modifier = Modifier.height(11.dp))
-                        Text(
-                            text = stringResource(R.string.poster_empty_rankings),
-                            color = Color.White.copy(alpha = 0.62f),
-                            fontSize = 10.sp,
-                            lineHeight = 13.sp
-                        )
+                        PosterGlassCard {
+                            Text(
+                                text = stringResource(R.string.poster_empty_rankings),
+                                color = Color.White.copy(alpha = 0.62f),
+                                fontSize = 10.sp,
+                                lineHeight = 13.sp
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.weight(1f))
-                    PosterFooter(accessibleFooterText = accessibleFooterText)
+                    PosterFooter()
                 }
             }
         }
@@ -195,85 +201,196 @@ private fun posterSeedArtwork(
 }
 
 @Composable
-private fun PosterHeader(periodLabel: String) {
+private fun PosterGlassCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.065f))
+            .border(0.75.dp, Color.White.copy(alpha = 0.13f), shape)
+            .padding(12.dp),
+        content = content
+    )
+}
+
+@Composable
+private fun PosterHeader(periodLabel: String, periodDateRange: String?, accent: Color) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = stringResource(R.string.poster_brand),
-            color = Color.White,
-            fontSize = 18.sp,
-            lineHeight = 22.sp,
-            fontWeight = FontWeight.Black,
-            letterSpacing = 0.5.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(modifier = Modifier.weight(1f))
-        Box(
-            modifier = Modifier
-                .widthIn(max = 170.dp)
-                .clip(RoundedCornerShape(50))
-                .background(Color.White.copy(alpha = 0.18f))
-                .padding(horizontal = 8.dp, vertical = 3.dp)
-        ) {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = periodLabel,
+                text = stringResource(R.string.poster_brand),
                 color = Color.White,
-                fontSize = 8.5.sp,
-                lineHeight = 11.sp,
+                fontSize = 20.sp,
+                lineHeight = 24.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 0.4.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            Text(
+                text = stringResource(R.string.poster_recap_title),
+                color = accent,
+                fontSize = 8.5.sp,
+                lineHeight = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 1.4.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            val pillShape = RoundedCornerShape(50)
+            Box(
+                modifier = Modifier
+                    .widthIn(max = 170.dp)
+                    .clip(pillShape)
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.22f), pillShape)
+                    .padding(horizontal = 10.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = periodLabel,
+                    color = Color.White,
+                    fontSize = 9.sp,
+                    lineHeight = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!periodDateRange.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = periodDateRange,
+                    color = Color.White.copy(alpha = 0.62f),
+                    fontSize = 7.5.sp,
+                    lineHeight = 10.sp,
+                    style = POSTER_TABULAR_NUMS_STYLE,
+                    maxLines = 1
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun PosterHero(report: RecapReport) {
-    val peakHour = if (report.peakHourRangeLabel.isBlank()) {
-        stringResource(R.string.empty_value)
-    } else {
-        report.peakHourRangeLabel
+private fun PosterHeroCard(report: RecapReport, seedArtwork: AudioArtwork?, accent: Color) {
+    val peakHour = report.peakHourRangeLabel.ifBlank { stringResource(R.string.empty_value) }
+    PosterGlassCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(R.string.metric_total_listening),
+                    color = Color.White.copy(alpha = 0.62f),
+                    fontSize = 8.5.sp,
+                    lineHeight = 11.sp,
+                    letterSpacing = 0.8.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = formatDurationMs(report.totalListenedMs),
+                    color = Color.White,
+                    fontSize = 36.sp,
+                    lineHeight = 40.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-0.8).sp,
+                    style = POSTER_TABULAR_NUMS_STYLE,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (seedArtwork != null) {
+                Spacer(modifier = Modifier.width(12.dp))
+                val artShape = RoundedCornerShape(12.dp)
+                CurettoArtwork(
+                    model = seedArtwork,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(58.dp)
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), artShape),
+                    shape = artShape
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(10.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.75.dp)
+                .background(Color.White.copy(alpha = 0.10f))
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PosterKpiCell(
+                    label = stringResource(R.string.metric_valid_plays),
+                    value = report.totalValidPlays.toString(),
+                    modifier = Modifier.weight(1f)
+                )
+                PosterKpiCell(
+                    label = stringResource(R.string.poster_metric_unique_tracks),
+                    value = report.distinctTracksPlayed.toString(),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                PosterKpiCell(
+                    label = stringResource(R.string.metric_hires_ratio),
+                    value = formatHiResRatio(report.hiResPlayRatio),
+                    valueColor = accent,
+                    modifier = Modifier.weight(1f)
+                )
+                PosterKpiCell(
+                    label = stringResource(R.string.metric_peak_hour),
+                    value = peakHour,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+}
+
+@Composable
+private fun PosterKpiCell(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    valueColor: Color = Color.White
+) {
+    Column(modifier = modifier) {
         Text(
-            text = stringResource(R.string.poster_recap_title),
-            color = Color.White.copy(alpha = 0.72f),
-            fontSize = 8.5.sp,
+            text = label,
+            color = Color.White.copy(alpha = 0.58f),
+            fontSize = 7.5.sp,
             lineHeight = 10.sp,
-            letterSpacing = 1.4.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = formatDurationMs(report.totalListenedMs),
-            color = Color.White,
-            fontSize = 30.sp,
-            lineHeight = 36.sp,
+            text = value,
+            color = valueColor,
+            fontSize = 13.5.sp,
+            lineHeight = 16.sp,
             fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = pluralStringResource(
-                R.plurals.poster_valid_plays_hires,
-                report.totalValidPlays,
-                report.totalValidPlays,
-                formatHiResRatio(report.hiResPlayRatio)
-            ),
-            color = Color.White.copy(alpha = 0.78f),
-            fontSize = 9.5.sp,
-            lineHeight = 13.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = stringResource(R.string.poster_peak_hour, peakHour),
-            color = Color.White.copy(alpha = 0.62f),
-            fontSize = 8.5.sp,
-            lineHeight = 11.sp,
+            style = POSTER_TABULAR_NUMS_STYLE,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -281,28 +398,153 @@ private fun PosterHero(report: RecapReport) {
 }
 
 @Composable
-private fun PosterAlbumWall(albums: List<RankedAlbumStat>) {
-    Column {
-        PosterSectionLabel(text = stringResource(R.string.poster_section_top_albums))
-        Spacer(modifier = Modifier.height(6.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            albums.chunked(POSTER_ALBUM_COLUMNS).forEachIndexed { rowIndex, rowAlbums ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    rowAlbums.forEachIndexed { columnIndex, album ->
-                        PosterAlbumTile(
-                            rank = rowIndex * POSTER_ALBUM_COLUMNS + columnIndex + 1,
-                            album = album,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    repeat(POSTER_ALBUM_COLUMNS - rowAlbums.size) {
-                        Spacer(modifier = Modifier.weight(1f))
+private fun PosterSectionHeader(title: String, hint: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            color = Color.White.copy(alpha = 0.68f),
+            fontSize = 8.5.sp,
+            lineHeight = 11.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = 1.2.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = hint,
+            color = Color.White.copy(alpha = 0.46f),
+            fontSize = 7.5.sp,
+            lineHeight = 10.sp,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun PosterAlbumCard(albums: List<RankedAlbumStat>, accent: Color) {
+    val featuredAlbums = albums.take(POSTER_FEATURED_ALBUMS)
+    val restAlbums = albums.drop(POSTER_FEATURED_ALBUMS)
+    PosterGlassCard {
+        PosterSectionHeader(
+            title = stringResource(R.string.poster_section_top_albums),
+            hint = stringResource(R.string.poster_albums_sort_hint)
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            featuredAlbums.forEachIndexed { index, album ->
+                PosterFeaturedAlbumRow(rank = index + 1, album = album, accent = accent)
+            }
+        }
+        if (restAlbums.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                restAlbums.chunked(POSTER_ALBUM_GRID_COLUMNS).forEachIndexed { rowIdx, rowAlbums ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        rowAlbums.forEachIndexed { colIdx, album ->
+                            val rank = POSTER_FEATURED_ALBUMS +
+                                rowIdx * POSTER_ALBUM_GRID_COLUMNS + colIdx + 1
+                            PosterAlbumTile(
+                                rank = rank,
+                                album = album,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(POSTER_ALBUM_GRID_COLUMNS - rowAlbums.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PosterFeaturedAlbumRow(rank: Int, album: RankedAlbumStat, accent: Color) {
+    val isTop = rank == 1
+    val shape = RoundedCornerShape(12.dp)
+    val fillColor = if (isTop) accent.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.045f)
+    val borderColor = if (isTop) accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f)
+    val durationColor = if (isTop) accent else Color.White.copy(alpha = 0.82f)
+    val playsText = pluralStringResource(
+        R.plurals.plays_count,
+        album.validPlayCount,
+        album.validPlayCount
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(fillColor)
+            .border(0.75.dp, borderColor, shape)
+            .padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Box(modifier = Modifier.size(52.dp)) {
+            CurettoArtwork(
+                contentUri = album.artworkUri?.takeIf { it.isNotBlank() },
+                albumKey = album.albumKey,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                shape = RoundedCornerShape(8.dp)
+            )
+            PosterRankBadge(
+                rank = rank,
+                badgeSize = 15.dp,
+                containerColor = if (isTop) accent else Color.Black.copy(alpha = 0.68f),
+                contentColor = if (isTop) POSTER_BASE_COLOR else Color.White,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(3.dp)
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = localizedAlbumName(album.albumName),
+                color = Color.White,
+                fontSize = 10.5.sp,
+                lineHeight = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = localizedArtistName(album.artistDisplay),
+                color = Color.White.copy(alpha = 0.62f),
+                fontSize = 8.sp,
+                lineHeight = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = durationColor)) {
+                        append(formatDurationMs(album.totalListenedMs))
+                    }
+                    withStyle(SpanStyle(color = Color.White.copy(alpha = 0.62f))) {
+                        append(" · ")
+                        append(playsText)
+                    }
+                },
+                fontSize = 8.sp,
+                lineHeight = 10.sp,
+                style = POSTER_TABULAR_NUMS_STYLE,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -324,202 +566,307 @@ private fun PosterAlbumTile(rank: Int, album: RankedAlbumStat, modifier: Modifie
             )
             PosterRankBadge(
                 rank = rank,
+                badgeSize = 14.dp,
+                containerColor = Color.Black.copy(alpha = 0.62f),
+                contentColor = Color.White,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(3.dp)
             )
         }
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(3.dp))
         Text(
             text = localizedAlbumName(album.albumName),
-            color = Color.White.copy(alpha = 0.78f),
+            color = Color.White.copy(alpha = 0.84f),
+            fontSize = 8.sp,
+            lineHeight = 10.5.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = formatDurationMs(album.totalListenedMs),
+            color = Color.White.copy(alpha = 0.50f),
             fontSize = 7.5.sp,
             lineHeight = 10.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            style = POSTER_TABULAR_NUMS_STYLE,
+            maxLines = 1
         )
     }
 }
 
 @Composable
-private fun PosterRankBadge(rank: Int, modifier: Modifier = Modifier) {
+private fun PosterRankBadge(
+    rank: Int,
+    badgeSize: Dp,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier
+) {
     Box(
         modifier = modifier
-            .size(14.dp)
-            .background(Color.Black.copy(alpha = 0.58f), CircleShape),
+            .size(badgeSize)
+            .background(containerColor, CircleShape),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = rank.toString(),
-            color = Color.White,
+            color = contentColor,
             fontSize = 7.5.sp,
             lineHeight = 9.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            style = POSTER_TABULAR_NUMS_STYLE
         )
     }
 }
 
 @Composable
-private fun PosterSectionLabel(text: String) {
-    Text(
-        text = text,
-        color = Color.White.copy(alpha = 0.55f),
-        fontSize = 8.sp,
-        lineHeight = 10.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 1.sp,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
-    )
-}
-
-@Composable
-private fun PosterTrackList(tracks: List<RankedTrackStat>) {
-    Column {
-        PosterSectionLabel(text = stringResource(R.string.poster_section_top_tracks))
+private fun PosterTrackCard(tracks: List<RankedTrackStat>, accent: Color) {
+    PosterGlassCard {
+        PosterSectionHeader(
+            title = stringResource(R.string.poster_section_top_tracks),
+            hint = stringResource(R.string.poster_plays_sort_hint)
+        )
         Spacer(modifier = Modifier.height(6.dp))
         tracks.forEachIndexed { index, stat ->
-            PosterTrackRow(rank = index + 1, stat = stat)
+            if (index > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.5.dp)
+                        .background(Color.White.copy(alpha = 0.08f))
+                )
+            }
+            PosterTrackRow(rank = index + 1, stat = stat, accent = accent)
         }
     }
 }
 
 @Composable
-private fun PosterTrackRow(rank: Int, stat: RankedTrackStat) {
-    val title = localizedTrackTitle(stat.title)
-    val artist = localizedArtistName(stat.artistDisplay)
+private fun PosterTrackRow(rank: Int, stat: RankedTrackStat, accent: Color) {
+    val isTopThree = rank <= 3
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(17.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = rank.toString(),
-            modifier = Modifier.width(16.dp),
-            color = Color.White.copy(alpha = 0.7f),
+            modifier = Modifier.width(18.dp),
+            color = if (isTopThree) accent else Color.White.copy(alpha = 0.54f),
             fontSize = 9.5.sp,
             lineHeight = 12.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = buildAnnotatedString {
-                append(title)
-                append(" · ")
-                withStyle(
-                    SpanStyle(
-                        color = Color.White.copy(alpha = 0.62f),
-                        fontSize = 8.sp
-                    )
-                ) {
-                    append(artist)
-                }
-            },
-            modifier = Modifier.weight(1f),
-            color = Color.White,
-            fontSize = 10.5.sp,
-            lineHeight = 13.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = pluralStringResource(
-                R.plurals.plays_count,
-                stat.validPlayCount,
-                stat.validPlayCount
-            ),
-            color = Color.White.copy(alpha = 0.8f),
-            fontSize = 8.5.sp,
-            lineHeight = 11.sp,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun PosterArtistList(artists: List<RankedArtistStat>) {
-    Column {
-        PosterSectionLabel(text = stringResource(R.string.poster_section_top_artists))
-        Spacer(modifier = Modifier.height(6.dp))
-        artists.forEachIndexed { index, stat ->
-            PosterArtistRow(rank = index + 1, stat = stat)
-        }
-    }
-}
-
-@Composable
-private fun PosterArtistRow(rank: Int, stat: RankedArtistStat) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(15.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = rank.toString(),
-            modifier = Modifier.width(16.dp),
-            color = Color.White.copy(alpha = 0.7f),
-            fontSize = 9.5.sp,
-            lineHeight = 12.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = localizedArtistName(stat.artistName),
-            modifier = Modifier.weight(1f),
-            color = Color.White,
-            fontSize = 9.5.sp,
-            lineHeight = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = pluralStringResource(
-                R.plurals.plays_count,
-                stat.validPlayCount,
-                stat.validPlayCount
-            ),
-            color = Color.White.copy(alpha = 0.8f),
-            fontSize = 8.5.sp,
-            lineHeight = 11.sp,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun PosterFooter(accessibleFooterText: Boolean) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(
-            text = stringResource(R.string.poster_brand),
-            color = Color.White.copy(alpha = 0.55f),
-            fontSize = 8.sp,
-            lineHeight = 10.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 1.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            style = POSTER_TABULAR_NUMS_STYLE
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        CurettoArtwork(
+            contentUri = stat.resolvedTrack?.contentUri,
+            albumKey = stat.resolvedTrack?.albumKey.orEmpty(),
+            contentDescription = null,
+            modifier = Modifier.size(26.dp),
+            shape = RoundedCornerShape(6.dp)
         )
         Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = stringResource(R.string.poster_footer),
-            color = Color.White.copy(
-                alpha = if (accessibleFooterText) {
-                    POSTER_FOOTER_TEXT_ALPHA_ON_SCREEN
-                } else {
-                    POSTER_FOOTER_TEXT_ALPHA_EXPORTED
-                }
-            ),
-            fontSize = 8.sp,
-            lineHeight = 10.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = localizedTrackTitle(stat.title),
+                color = Color.White,
+                fontSize = 10.sp,
+                lineHeight = 13.sp,
+                fontWeight = if (isTopThree) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = localizedArtistName(stat.artistDisplay),
+                color = Color.White.copy(alpha = 0.60f),
+                fontSize = 8.sp,
+                lineHeight = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = pluralStringResource(
+                    R.plurals.plays_count,
+                    stat.validPlayCount,
+                    stat.validPlayCount
+                ),
+                color = if (isTopThree) accent else Color.White.copy(alpha = 0.85f),
+                fontSize = 9.sp,
+                lineHeight = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                style = POSTER_TABULAR_NUMS_STYLE,
+                maxLines = 1
+            )
+            Text(
+                text = formatDurationMs(stat.totalListenedMs),
+                color = Color.White.copy(alpha = 0.50f),
+                fontSize = 7.5.sp,
+                lineHeight = 10.sp,
+                style = POSTER_TABULAR_NUMS_STYLE,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun PosterArtistCard(artists: List<RankedArtistStat>, accent: Color) {
+    val maxPlayCount = remember(artists) { artists.maxOfOrNull { it.validPlayCount } ?: 0 }
+    PosterGlassCard {
+        PosterSectionHeader(
+            title = stringResource(R.string.poster_section_top_artists),
+            hint = stringResource(R.string.poster_plays_sort_hint)
         )
+        Spacer(modifier = Modifier.height(6.dp))
+        artists.forEachIndexed { index, stat ->
+            if (index > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.5.dp)
+                        .background(Color.White.copy(alpha = 0.08f))
+                )
+            }
+            PosterArtistRow(
+                rank = index + 1,
+                stat = stat,
+                maxPlayCount = maxPlayCount,
+                accent = accent
+            )
+        }
+    }
+}
+
+@Composable
+private fun PosterArtistRow(
+    rank: Int,
+    stat: RankedArtistStat,
+    maxPlayCount: Int,
+    accent: Color
+) {
+    val isTopThree = rank <= 3
+    val fraction = posterArtistBarFraction(stat.validPlayCount, maxPlayCount)
+    val barShape = RoundedCornerShape(50)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = rank.toString(),
+            modifier = Modifier.width(18.dp),
+            color = if (isTopThree) accent else Color.White.copy(alpha = 0.54f),
+            fontSize = 9.5.sp,
+            lineHeight = 12.sp,
+            fontWeight = FontWeight.Bold,
+            style = POSTER_TABULAR_NUMS_STYLE
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        CurettoArtwork(
+            contentUri = stat.artworkUri,
+            albumKey = stat.artistName,
+            contentDescription = null,
+            modifier = Modifier.size(24.dp),
+            shape = CircleShape
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = localizedArtistName(stat.artistName),
+                color = Color.White,
+                fontSize = 9.5.sp,
+                lineHeight = 12.sp,
+                fontWeight = if (isTopThree) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .clip(barShape)
+                    .background(Color.White.copy(alpha = 0.08f))
+            ) {
+                if (fraction > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction)
+                            .height(3.dp)
+                            .clip(barShape)
+                            .background(if (isTopThree) accent else Color.White.copy(alpha = 0.42f))
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = pluralStringResource(
+                    R.plurals.plays_count,
+                    stat.validPlayCount,
+                    stat.validPlayCount
+                ),
+                color = if (isTopThree) accent else Color.White.copy(alpha = 0.85f),
+                fontSize = 9.sp,
+                lineHeight = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                style = POSTER_TABULAR_NUMS_STYLE,
+                maxLines = 1
+            )
+            Text(
+                text = formatDurationMs(stat.totalListenedMs),
+                color = Color.White.copy(alpha = 0.50f),
+                fontSize = 7.5.sp,
+                lineHeight = 10.sp,
+                style = POSTER_TABULAR_NUMS_STYLE,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun PosterFooter() {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.75.dp)
+                .background(Color.White.copy(alpha = 0.10f))
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = stringResource(R.string.poster_brand),
+                color = Color.White.copy(alpha = 0.68f),
+                fontSize = 8.5.sp,
+                lineHeight = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = stringResource(R.string.poster_footer),
+                color = Color.White.copy(alpha = 0.65f),
+                fontSize = 8.sp,
+                lineHeight = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+        }
     }
 }

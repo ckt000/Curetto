@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -597,11 +598,12 @@ internal fun PosterSection(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
                 .padding(horizontal = 16.dp, vertical = 8.dp)
+                .clip(RoundedCornerShape(24.dp))
         ) {
             RecapPoster(
                 report = report,
                 periodLabel = periodLabel,
-                accessibleFooterText = true,
+                periodDateRange = posterDateRangeLabel(report.period, report.generatedAtMs),
                 modifier = Modifier.drawWithContent {
                     layer.record { this@drawWithContent.drawContent() }
                     drawLayer(layer)
