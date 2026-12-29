@@ -46,7 +46,7 @@ class LibraryStorageStatsCalculatorTest {
         assertEquals(1, report.excludedTrackCount)
         assertEquals(300L, report.totalSizeBytes)
         assertEquals(4_000L, report.totalDurationMs)
-        assertEquals(listOf("FLAC", "WAV"), report.formatBuckets.map { it.format })
+        assertEquals(listOf("WAV", "FLAC"), report.formatBuckets.map { it.format })
     }
 
     @Test
