@@ -82,13 +82,17 @@ fun CurettoNavRoot(
         val setNowPlayingLyricsExpanded: (Boolean) -> Unit = remember {
             { expanded: Boolean -> isNowPlayingLyricsExpanded = expanded }
         }
+        val currentIsNowPlayingOpen by rememberUpdatedState(isNowPlayingOpen)
         val currentIsLyricsExpanded by rememberUpdatedState(isNowPlayingLyricsExpanded)
         val skipNextNowPlayingEnter = remember { mutableStateOf(isNowPlayingOpen) }
-        // Keeps the last gesture progress so the exit animation starts from the offset the sheet
-        // had when the gesture completed; reset on cancel and whenever the sheet opens again.
+        // Keeps the last gesture progress across back completion so onRemove() starts from the
+        // gesture offset; reset on cancel, lyrics collapse, exit hand-off, and reopen.
         val predictiveBackProgress = remember { mutableFloatStateOf(0f) }
         val openNowPlaying: () -> Unit = {
-            if (rootBackStack.lastOrNull() !is NowPlayingKey) rootBackStack.add(NowPlayingKey)
+            if (rootBackStack.lastOrNull() !is NowPlayingKey) {
+                predictiveBackProgress.floatValue = 0f
+                rootBackStack.add(NowPlayingKey)
+            }
         }
         val closeNowPlaying: () -> Unit = {
             isNowPlayingLyricsExpanded = false
@@ -96,6 +100,7 @@ fun CurettoNavRoot(
         }
         val handleNowPlayingBack: () -> Unit = {
             if (isNowPlayingLyricsExpanded) {
+                predictiveBackProgress.floatValue = 0f
                 isNowPlayingLyricsExpanded = false
             } else {
                 closeNowPlaying()
@@ -155,7 +160,11 @@ fun CurettoNavRoot(
         LaunchedEffect(navigationEventState) {
             snapshotFlow { navigationEventState.transitionState }
                 .collect { transition ->
-                    if (transition is InProgress && !currentIsLyricsExpanded) {
+                    if (
+                        transition is InProgress &&
+                        currentIsNowPlayingOpen &&
+                        !currentIsLyricsExpanded
+                    ) {
                         predictiveBackProgress.floatValue = transition.latestEvent.progress
                     }
                 }
@@ -174,10 +183,7 @@ fun CurettoNavRoot(
                 state = navigationEventState,
                 isBackEnabled = isNowPlayingOpen,
                 onBackCancelled = { predictiveBackProgress.floatValue = 0f },
-                onBackCompleted = {
-                    predictiveBackProgress.floatValue = 0f
-                    handleNowPlayingBack()
-                }
+                onBackCompleted = handleNowPlayingBack
             )
         }
     }

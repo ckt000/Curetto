@@ -18,6 +18,7 @@ import androidx.navigation3.scene.OverlayScene
 import androidx.navigation3.scene.Scene
 import androidx.navigation3.scene.SceneStrategy
 import androidx.navigation3.scene.SceneStrategyScope
+import kotlin.math.roundToInt
 
 private const val NOW_PLAYING_ENTER_DURATION_MS = 320
 private const val NOW_PLAYING_EXIT_DURATION_MS = 280
@@ -118,10 +119,22 @@ private class NowPlayingOverlayScene(
     }
 
     override suspend fun onRemove() {
+        slideFraction.stop()
+        val startFraction = (
+            slideFraction.value +
+                predictiveBackProgress.floatValue * PREDICTIVE_BACK_TRANSLATION_FRACTION
+            ).coerceIn(0f, 1f)
+        slideFraction.snapTo(startFraction)
+        predictiveBackProgress.floatValue = 0f
+        val remainingFraction = (1f - startFraction).coerceIn(0f, 1f)
+        if (remainingFraction <= 0f) return
+        val durationMs = (NOW_PLAYING_EXIT_DURATION_MS * remainingFraction)
+            .roundToInt()
+            .coerceAtLeast(1)
         slideFraction.animateTo(
             targetValue = 1f,
             animationSpec = tween(
-                durationMillis = NOW_PLAYING_EXIT_DURATION_MS,
+                durationMillis = durationMs,
                 easing = FastOutSlowInEasing
             )
         )
