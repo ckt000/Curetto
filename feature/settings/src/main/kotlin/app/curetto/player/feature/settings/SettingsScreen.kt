@@ -283,10 +283,9 @@ fun SettingsScreen(
     }
 }
 
-private fun hasReadMediaImagesPermission(context: Context): Boolean =
-    context.checkSelfPermission(
-        Manifest.permission.READ_MEDIA_IMAGES
-    ) == PackageManager.PERMISSION_GRANTED
+private fun hasReadMediaImagesPermission(context: Context): Boolean = context.checkSelfPermission(
+    Manifest.permission.READ_MEDIA_IMAGES
+) == PackageManager.PERMISSION_GRANTED
 
 private fun launchPickerSafely(viewModel: SettingsViewModel, launch: () -> Unit) {
     try {

@@ -80,19 +80,17 @@ internal fun isIgnoringBatteryOptimizations(context: Context): Boolean {
     return powerManager.isIgnoringBatteryOptimizations(context.packageName)
 }
 
-internal fun hasNotificationPermission(context: Context): Boolean =
-    context.checkSelfPermission(
-        Manifest.permission.POST_NOTIFICATIONS
-    ) == PackageManager.PERMISSION_GRANTED
+internal fun hasNotificationPermission(context: Context): Boolean = context.checkSelfPermission(
+    Manifest.permission.POST_NOTIFICATIONS
+) == PackageManager.PERMISSION_GRANTED
 
 /**
  * Android 17 (API 37) gates "accepting an incoming TCP connection" behind the
  * `ACCESS_LOCAL_NETWORK` runtime permission.
  */
-internal fun hasLocalNetworkPermission(context: Context): Boolean =
-    context.checkSelfPermission(
-        Manifest.permission.ACCESS_LOCAL_NETWORK
-    ) == PackageManager.PERMISSION_GRANTED
+internal fun hasLocalNetworkPermission(context: Context): Boolean = context.checkSelfPermission(
+    Manifest.permission.ACCESS_LOCAL_NETWORK
+) == PackageManager.PERMISSION_GRANTED
 
 internal sealed interface BridgeHealth {
     data object Checking : BridgeHealth
