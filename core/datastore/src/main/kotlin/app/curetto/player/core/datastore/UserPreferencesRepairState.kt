@@ -1,7 +1,6 @@
 package app.curetto.player.core.datastore
 
 import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
 import app.curetto.player.core.datastore.di.UserPreferencesDataStore
 import javax.inject.Inject
 import kotlinx.coroutines.flow.Flow
@@ -9,8 +8,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /**
- * Reports whether the `user_preferences` file was unreadable and has been replaced by its
- * corruption handler.
+ * Reports whether the `user_preferences.json` file was unreadable and has been replaced by its
+ * corruption handler (or migrated from a corrupt legacy `.preferences_pb` file).
  *
  * The scan whitelist lives in that file, so a repair leaves the stored folder list unknown: the
  * repository then reports the documented default (`Music/sync/`) even though the user's real
@@ -32,11 +31,11 @@ interface UserPreferencesRepairState {
  * treats "not repaired" as permission to reconcile and delete.
  */
 class UserPreferencesRepairStateImpl @Inject constructor(
-    @UserPreferencesDataStore private val dataStore: DataStore<Preferences>
+    @UserPreferencesDataStore private val dataStore: DataStore<UserPreferencesData>
 ) : UserPreferencesRepairState {
     override suspend fun wasRepairedFromCorruption(): Boolean =
-        dataStore.data.first()[USER_PREFERENCES_REPAIRED] == true
+        dataStore.data.first().repairedFromCorruption
 
     override fun observeRepairedFromCorruption(): Flow<Boolean> =
-        dataStore.data.map { preferences -> preferences[USER_PREFERENCES_REPAIRED] == true }
+        dataStore.data.map(UserPreferencesData::repairedFromCorruption)
 }

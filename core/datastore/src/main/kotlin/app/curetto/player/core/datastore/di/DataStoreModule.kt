@@ -1,20 +1,23 @@
 package app.curetto.player.core.datastore.di
 
 import android.content.Context
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.core.FileStorage
+import androidx.datastore.core.Serializer
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.PreferencesFileSerializer
-import androidx.datastore.preferences.preferencesDataStoreFile
-import app.curetto.player.core.datastore.LOCAL_DEVICE_STATE_REPAIRED
+import androidx.datastore.dataStoreFile
+import app.curetto.player.core.datastore.LocalDeviceStateData
+import app.curetto.player.core.datastore.LocalDeviceStateDataSerializer
 import app.curetto.player.core.datastore.LocalDeviceStateStore
 import app.curetto.player.core.datastore.LocalDeviceStateStoreImpl
 import app.curetto.player.core.datastore.PreferencesRepositoryImpl
-import app.curetto.player.core.datastore.USER_PREFERENCES_REPAIRED
+import app.curetto.player.core.datastore.UserPreferencesData
+import app.curetto.player.core.datastore.UserPreferencesDataSerializer
 import app.curetto.player.core.datastore.UserPreferencesRepairState
 import app.curetto.player.core.datastore.UserPreferencesRepairStateImpl
-import app.curetto.player.core.datastore.repairedPreferences
+import app.curetto.player.core.datastore.localDeviceStateLegacyMigration
+import app.curetto.player.core.datastore.userPreferencesLegacyMigration
 import app.curetto.player.core.model.PreferencesRepository
 import app.curetto.player.core.model.SafTreeUriProvider
 import app.curetto.player.core.model.SafTreeUriStore
@@ -29,10 +32,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 /**
- * Provides the two independent Preferences DataStore files and binds their consumers.
+ * Provides the two independent typed DataStore files and binds their consumers.
  *
- * `user_preferences` holds user settings that may be backed up, while `local_device_state`
- * holds device-only scan state that is excluded from backup.
+ * `user_preferences.json` holds user settings that may be backed up, while
+ * `local_device_state.json` holds device-only scan state that is excluded from backup.
  */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -62,18 +65,29 @@ abstract class DataStoreModule {
     ): UserPreferencesRepairState
 
     companion object {
-        private const val USER_PREFERENCES_FILE_NAME = "user_preferences"
-        private const val LOCAL_DEVICE_STATE_FILE_NAME = "local_device_state"
+        private const val USER_PREFERENCES_LEGACY_NAME = "user_preferences"
+        private const val USER_PREFERENCES_FILE_NAME = "user_preferences.json"
+        private const val LOCAL_DEVICE_STATE_LEGACY_NAME = "local_device_state"
+        private const val LOCAL_DEVICE_STATE_FILE_NAME = "local_device_state.json"
 
         @Provides
         @Singleton
         @UserPreferencesDataStore
         fun provideUserPreferencesDataStore(
             @ApplicationContext context: Context
-        ): DataStore<Preferences> = createPreferencesDataStore(
+        ): DataStore<UserPreferencesData> = createTypedDataStore(
             context = context,
             fileName = USER_PREFERENCES_FILE_NAME,
-            repairMarker = USER_PREFERENCES_REPAIRED
+            serializer = UserPreferencesDataSerializer,
+            corruptionHandler = ReplaceFileCorruptionHandler {
+                UserPreferencesData(repairedFromCorruption = true)
+            },
+            migrations = listOf(
+                userPreferencesLegacyMigration(
+                    context = context,
+                    legacyFileName = USER_PREFERENCES_LEGACY_NAME
+                )
+            )
         )
 
         @Provides
@@ -81,47 +95,46 @@ abstract class DataStoreModule {
         @LocalDeviceStateDataStore
         fun provideLocalDeviceStateDataStore(
             @ApplicationContext context: Context
-        ): DataStore<Preferences> = createPreferencesDataStore(
+        ): DataStore<LocalDeviceStateData> = createTypedDataStore(
             context = context,
             fileName = LOCAL_DEVICE_STATE_FILE_NAME,
-            repairMarker = LOCAL_DEVICE_STATE_REPAIRED
+            serializer = LocalDeviceStateDataSerializer,
+            corruptionHandler = ReplaceFileCorruptionHandler {
+                LocalDeviceStateData(repairedFromCorruption = true)
+            },
+            migrations = listOf(
+                localDeviceStateLegacyMigration(
+                    context = context,
+                    legacyFileName = LOCAL_DEVICE_STATE_LEGACY_NAME
+                )
+            )
         )
 
         /**
-         * Builds a Preferences DataStore on the `DataStore.Builder` API, the current alternative to
-         * `DataStoreFactory` / `PreferenceDataStoreFactory` that takes a `CoroutineContext`
-         * instead of a `CoroutineScope`.
-         *
-         * The context must carry a `Job` and must outlive every caller, so it is a process-wide
+         * Builds a typed DataStore on the `DataStore.Builder` API, taking a process-wide
          * `SupervisorJob` on `Dispatchers.IO`; cancelling it would terminate DataStore's internal
-         * operations. The storage is the same `FileStorage` + [PreferencesFileSerializer] pair the
-         * preferences factory builds internally, so the on-disk format and file name are unchanged.
+         * operations.
          *
-         * Both stores get a [ReplaceFileCorruptionHandler], because a corrupt file that keeps
-         * throwing `CorruptionException` on every read and every later `edit {}` leaves the app
-         * unusable. The handler never repairs to empty preferences: it writes [repairMarker] alone,
-         * so a repaired file stays distinguishable from a file that was never written. That
-         * distinction is what keeps corruption from reaching the two destructive paths - the scan
-         * reconciliation that deletes every track outside the resolved whitelist, and
-         * `DeviceIdentityManager.ensureIdentityMigrated()`, which clears the whole `tracks` table
-         * when the device instance id reads as absent. A file that does not exist yields the
-         * serializer's default value and never reaches the handler, so a fresh install and a
-         * restored database (which excludes `local_device_state`) keep their existing behaviour.
+         * Both stores carry a [ReplaceFileCorruptionHandler] that sets `repairedFromCorruption =
+         * true` rather than returning clean defaults, keeping repaired files distinguishable from
+         * fresh installs so neither scan reconciliation nor `DeviceIdentityManager` wipes tracks.
+         * One-time [migrations] import legacy `.preferences_pb` files on first access.
          */
-        private fun createPreferencesDataStore(
+        private fun <T> createTypedDataStore(
             context: Context,
             fileName: String,
-            repairMarker: Preferences.Key<Boolean>
-        ): DataStore<Preferences> = DataStore.Builder(
+            serializer: Serializer<T>,
+            corruptionHandler: ReplaceFileCorruptionHandler<T>,
+            migrations: List<DataMigration<T>>
+        ): DataStore<T> = DataStore.Builder(
             storage = FileStorage(
-                serializer = PreferencesFileSerializer,
-                produceFile = { context.preferencesDataStoreFile(fileName) }
+                serializer = serializer,
+                produceFile = { context.dataStoreFile(fileName) }
             ),
             context = SupervisorJob() + Dispatchers.IO
         )
-            .setCorruptionHandler(
-                ReplaceFileCorruptionHandler { repairedPreferences(repairMarker) }
-            )
+            .setCorruptionHandler(corruptionHandler)
+            .addMigrations(migrations)
             .build()
     }
 }

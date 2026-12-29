@@ -15,7 +15,7 @@ data class SavedPlaybackQueue(
 )
 
 /**
- * Device-local state stored in local_device_state.preferences_pb. This file is deliberately
+ * Device-local state stored in local_device_state.json. This file is deliberately
  * excluded from cloud backup for device transfer (see data_extraction_rules.xml).
  */
 interface LocalDeviceStateStore : SafTreeUriStore {

@@ -1,11 +1,13 @@
 package app.curetto.addons.runtime
 
 import android.content.Context
+import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import androidx.datastore.core.Serializer
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.dataStore
+import java.io.InputStream
+import java.io.OutputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -15,16 +17,48 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 
-private val Context.addonHostDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "curetto_addons_host_preferences"
+@Serializable
+internal data class AddonHostPreferencesData(val hostLocaleTag: String? = null)
+
+private object AddonHostPreferencesDataSerializer : Serializer<AddonHostPreferencesData> {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    override val defaultValue: AddonHostPreferencesData = AddonHostPreferencesData()
+
+    override suspend fun readFrom(input: InputStream): AddonHostPreferencesData {
+        val text = input.readBytes().toString(Charsets.UTF_8)
+        return try {
+            json.decodeFromString(AddonHostPreferencesData.serializer(), text)
+        } catch (exception: SerializationException) {
+            throw CorruptionException("Unable to read addon host preferences JSON", exception)
+        } catch (exception: IllegalArgumentException) {
+            throw CorruptionException("Unable to read addon host preferences JSON", exception)
+        }
+    }
+
+    override suspend fun writeTo(t: AddonHostPreferencesData, output: OutputStream) {
+        val encoded = json.encodeToString(AddonHostPreferencesData.serializer(), t)
+        output.write(encoded.toByteArray(Charsets.UTF_8))
+    }
+}
+
+private val Context.addonHostDataStore: DataStore<AddonHostPreferencesData> by dataStore(
+    fileName = "curetto_addons_host_preferences.json",
+    serializer = AddonHostPreferencesDataSerializer,
+    corruptionHandler = ReplaceFileCorruptionHandler { AddonHostPreferencesData() }
 )
 
 /**
  * Process-scoped cache and DataStore persistence for the host UI locale shared across add-ons.
  */
 object AddonHostPreferences {
-    private val KEY_HOST_LOCALE_TAG = stringPreferencesKey("host_locale_tag")
     private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val persistenceMutex = Mutex()
 
@@ -38,8 +72,8 @@ object AddonHostPreferences {
 
     fun hostLocaleTagFlow(context: Context): Flow<String?> =
         context.applicationContext.addonHostDataStore.data
-            .map { preferences ->
-                preferences[KEY_HOST_LOCALE_TAG]?.takeIf { it.isNotBlank() }
+            .map { data ->
+                data.hostLocaleTag?.takeIf { it.isNotBlank() }
             }
             .map { tag ->
                 cacheInitialHostLocaleTag(tag)
@@ -74,8 +108,8 @@ object AddonHostPreferences {
         persistenceMutex.withLock {
             val latest = cachedLocaleTag ?: return@withLock
             if (lastPersistedLocaleTag == latest) return@withLock
-            appContext.addonHostDataStore.edit { preferences ->
-                preferences[KEY_HOST_LOCALE_TAG] = latest
+            appContext.addonHostDataStore.updateData { current ->
+                current.copy(hostLocaleTag = latest)
             }
             lastPersistedLocaleTag = latest
         }
