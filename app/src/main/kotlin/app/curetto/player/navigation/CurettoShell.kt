@@ -181,11 +181,9 @@ internal fun CurettoShell(
     }
 
     LaunchedEffect(openNowPlayingSignal, currentTrack) {
-        if (openNowPlayingSignal > handledOpenNowPlayingSignal) {
+        if (openNowPlayingSignal > handledOpenNowPlayingSignal && currentTrack != null) {
             handledOpenNowPlayingSignal = openNowPlayingSignal
-            if (currentTrack != null) {
-                onOpenNowPlaying()
-            }
+            onOpenNowPlaying()
         }
     }
 

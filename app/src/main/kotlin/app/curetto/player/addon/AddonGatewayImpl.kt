@@ -30,7 +30,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -127,7 +126,7 @@ class AddonGatewayImpl @Inject constructor(
             }
         }
 
-    override fun startAddonService(
+    override suspend fun startAddonService(
         packageName: String,
         serviceClassName: String,
         localeTag: String?
@@ -149,16 +148,12 @@ class AddonGatewayImpl @Inject constructor(
             !cacheLoaded &&
             serviceClassName.isNotBlank()
         ) {
-            val loadedFromDisk = try {
-                runBlocking(ioDispatcher) {
-                    withTimeoutOrNull(CACHE_LOAD_SYNC_TIMEOUT_MS) {
-                        descriptorStore.loadAll()
-                    }
+            withContext(ioDispatcher) {
+                refreshMutex.withLock {
+                    ensureCacheLoadedLocked()
                 }
-            } catch (_: Exception) {
-                null
             }
-            declaredInCache = loadedFromDisk?.get(packageName).orEmpty().any { descriptor ->
+            declaredInCache = cachedDescriptorsSnapshot[packageName].orEmpty().any { descriptor ->
                 descriptor.serviceClassName == serviceClassName
             }
         }
@@ -506,6 +501,5 @@ class AddonGatewayImpl @Inject constructor(
 
     private companion object {
         const val PROVIDER_IPC_TIMEOUT_MS = 12_000L
-        const val CACHE_LOAD_SYNC_TIMEOUT_MS = 500L
     }
 }

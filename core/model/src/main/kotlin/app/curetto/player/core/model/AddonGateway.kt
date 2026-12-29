@@ -48,7 +48,7 @@ interface AddonGateway {
 
     suspend fun stopAddon(packageName: String, addonId: String): Result<Unit>
 
-    fun startAddonService(
+    suspend fun startAddonService(
         packageName: String,
         serviceClassName: String,
         localeTag: String? = null

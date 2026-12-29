@@ -69,6 +69,7 @@ import app.curetto.player.core.model.PlaylistSortField
 import app.curetto.player.core.model.PlaylistSummary
 import app.curetto.player.core.model.TrackSummary
 import app.curetto.player.feature.library.components.DraggableFastScrollbar
+import app.curetto.player.feature.library.components.FAST_SCROLLBAR_TOUCH_GUTTER
 import app.curetto.player.feature.library.components.TrackRow
 import app.curetto.player.feature.library.components.formatYearMonth
 import kotlinx.coroutines.CancellationException
@@ -375,7 +376,7 @@ internal fun FoldersTab(
             cacheWindow = cacheWindow,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
-                end = if (canScroll) 8.dp else 0.dp,
+                end = if (canScroll) FAST_SCROLLBAR_TOUCH_GUTTER else 0.dp,
                 bottom = bottomPadding
             )
         ) {
@@ -661,7 +662,7 @@ internal fun GenresTab(
                 cacheWindow = cacheWindow,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    end = if (canScroll) 8.dp else 0.dp,
+                    end = if (canScroll) FAST_SCROLLBAR_TOUCH_GUTTER else 0.dp,
                     bottom = bottomPadding
                 )
             ) {

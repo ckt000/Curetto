@@ -38,9 +38,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -170,7 +172,7 @@ class LibraryViewModel @Inject constructor(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private val activeSongsQuery: StateFlow<String> = trimmedQuery
+    val activeSongsQuery: StateFlow<String> = trimmedQuery
         .debounce { search -> if (search.isEmpty()) 0L else SEARCH_DEBOUNCE_MS }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, "")
@@ -202,7 +204,7 @@ class LibraryViewModel @Inject constructor(
                 flow {
                     if (keyChanged) emit(emptyMap())
                     emit(libraryRepository.getVisibleSectionStarts(search))
-                }
+                }.catch { emit(emptyMap()) }
             } else {
                 flowOf(emptyMap())
             }
@@ -261,7 +263,7 @@ class LibraryViewModel @Inject constructor(
     private var pendingPlaylistSort: Pair<PlaylistSortField, SortDirection>? = null
 
     fun onQueryChange(value: String) {
-        query.value = value
+        query.value = value.take(MAX_SEARCH_QUERY_LENGTH)
     }
 
     /** Scrolls the songs list to the playing track, clearing any search query first. */
@@ -269,6 +271,9 @@ class LibraryViewModel @Inject constructor(
         val playing = playerGateway.playbackState.value.currentTrack ?: return
         locateJob?.cancel()
         locateJob = viewModelScope.launch {
+            if (query.value.isNotEmpty()) {
+                query.value = ""
+            }
             val located = runSuspendCatching {
                 libraryRepository.locateVisibleTrack(
                     fileId = playing.fileId,
@@ -284,9 +289,7 @@ class LibraryViewModel @Inject constructor(
                 _messages.tryEmit(UiText.StringResource(R.string.message_locate_not_visible))
                 return@launch
             }
-            if (query.value.isNotEmpty()) {
-                query.value = ""
-            }
+            activeSongsQuery.first { it.isEmpty() }
             _locateRequest.value = LocateTrackRequest(
                 fileId = target.fileId,
                 itemIndex = target.itemIndex,
@@ -567,6 +570,7 @@ class LibraryViewModel @Inject constructor(
     }
 }
 
+private const val MAX_SEARCH_QUERY_LENGTH = 512
 private const val SEARCH_DEBOUNCE_MS = 180L
 
 private fun SortDirection.toggled(): SortDirection =

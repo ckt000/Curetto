@@ -98,6 +98,7 @@ fun LibraryScreen(
     val isLibraryHasTracks = libraryEmpty == false
     val preferences by viewModel.preferences.collectAsStateWithLifecycle()
     val query by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val activeSongsQuery by viewModel.activeSongsQuery.collectAsStateWithLifecycle()
     val currentPlayingFileId by viewModel.currentPlayingFileId.collectAsStateWithLifecycle()
     val locateRequest by viewModel.locateRequest.collectAsStateWithLifecycle()
 
@@ -283,6 +284,7 @@ fun LibraryScreen(
                                         pagingItems = pagedTracks,
                                         sectionStarts = sectionStarts,
                                         query = query,
+                                        activeSongsQuery = activeSongsQuery,
                                         currentPlayingFileId = currentPlayingFileId,
                                         locateRequest = locateRequest,
                                         onLocateConsumed = viewModel::consumeLocateRequest,

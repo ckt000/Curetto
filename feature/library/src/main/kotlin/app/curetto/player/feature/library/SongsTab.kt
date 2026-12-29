@@ -22,6 +22,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -41,6 +42,7 @@ import app.curetto.player.core.model.TrackSortField
 import app.curetto.player.core.model.TrackSummary
 import app.curetto.player.feature.library.components.DraggableFastIndexBar
 import app.curetto.player.feature.library.components.DraggableFastScrollbar
+import app.curetto.player.feature.library.components.FAST_SCROLLBAR_TOUCH_GUTTER
 import app.curetto.player.feature.library.components.TrackOverflowMenu
 import app.curetto.player.feature.library.components.TrackRow
 import app.curetto.player.feature.library.components.formatYearMonth
@@ -52,7 +54,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 // Right-hand slot reserved for the fast index touch target so it never overlaps row actions:
 // 4.dp outer end margin + 48.dp rail touch width (FastIndexBar RAIL_TOUCH_WIDTH).
 private val FAST_INDEX_TOUCH_GUTTER = 52.dp
-private val FAST_SCROLLBAR_GUTTER = 12.dp
 private const val LOCATE_TIMEOUT_MS = 5_000L
 
 @Composable
@@ -60,6 +61,7 @@ internal fun SongsTab(
     pagingItems: LazyPagingItems<PagedTrackItem>,
     sectionStarts: Map<String, Int>,
     query: String,
+    activeSongsQuery: String,
     currentPlayingFileId: Long?,
     locateRequest: LocateTrackRequest?,
     onLocateConsumed: (Long) -> Unit,
@@ -73,6 +75,8 @@ internal fun SongsTab(
 ) {
     val cacheWindow = remember { LazyLayoutCacheWindow(ahead = 400.dp, behind = 200.dp) }
     val listState = rememberLazyListState()
+    val currentActiveSongsQuery by rememberUpdatedState(activeSongsQuery)
+    val currentOnLocateConsumed by rememberUpdatedState(onLocateConsumed)
     val canScroll by remember(listState) {
         derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
     }
@@ -121,15 +125,8 @@ internal fun SongsTab(
     val albumFallback = stringResource(R.string.unknown_album)
     var highlightedFileId by remember { mutableStateOf<Long?>(null) }
 
-    LaunchedEffect(locateRequest, pagingItems.loadState.refresh, pagingItems.itemCount) {
+    LaunchedEffect(locateRequest) {
         val request = locateRequest ?: return@LaunchedEffect
-        if (pagingItems.loadState.refresh !is LoadState.NotLoading) return@LaunchedEffect
-        val count = pagingItems.itemCount
-        if (count == 0) {
-            onLocateConsumed(request.token)
-            return@LaunchedEffect
-        }
-        val targetIndex = request.itemIndex.coerceIn(0, count - 1)
 
         suspend fun scrollTo(index: Int) {
             if (abs(listState.firstVisibleItemIndex - index) > 30) {
@@ -139,30 +136,64 @@ internal fun SongsTab(
             }
         }
 
-        if (pagingItems.peek(targetIndex) == null) {
-            scrollTo(targetIndex)
-        }
-        val settledRow = withTimeoutOrNull(LOCATE_TIMEOUT_MS) {
-            snapshotFlow {
-                if (targetIndex !in 0 until pagingItems.itemCount) {
-                    null
-                } else {
-                    pagingItems.peek(targetIndex)
+        withTimeoutOrNull(LOCATE_TIMEOUT_MS) {
+            while (true) {
+                snapshotFlow {
+                    Triple(
+                        currentActiveSongsQuery,
+                        pagingItems.loadState.refresh,
+                        pagingItems.itemSnapshotList
+                    )
+                }.first { (active, refresh, snapshot) ->
+                    active.isEmpty() &&
+                        refresh is LoadState.NotLoading &&
+                        snapshot.isNotEmpty()
                 }
-            }.first { row -> row != null }
-        }
-        val matchedIndex = if (settledRow?.track?.fileId == request.fileId) {
-            targetIndex
-        } else {
-            (0 until pagingItems.itemCount).firstOrNull { index ->
-                pagingItems.peek(index)?.track?.fileId == request.fileId
+                val count = pagingItems.itemCount
+                if (count == 0) continue
+                val snapshotBefore = pagingItems.itemSnapshotList
+                if (request.itemIndex !in 0 until count) {
+                    val fallbackIndex = (0 until count).firstOrNull { index ->
+                        pagingItems.peek(index)?.track?.fileId == request.fileId
+                    }
+                    if (fallbackIndex != null) {
+                        scrollTo(fallbackIndex)
+                        highlightedFileId = request.fileId
+                        return@withTimeoutOrNull
+                    }
+                    snapshotFlow { pagingItems.itemSnapshotList }
+                        .first { snapshot -> snapshot !== snapshotBefore }
+                    continue
+                }
+                val targetIndex = request.itemIndex
+                if (pagingItems.peek(targetIndex) == null) {
+                    scrollTo(targetIndex)
+                }
+                val settledRow = snapshotFlow {
+                    if (targetIndex !in 0 until pagingItems.itemCount) {
+                        null
+                    } else {
+                        pagingItems.peek(targetIndex)
+                    }
+                }.first { row -> row != null }
+                val currentCount = pagingItems.itemCount
+                val matchedIndex = if (settledRow?.track?.fileId == request.fileId) {
+                    targetIndex
+                } else {
+                    (0 until currentCount).firstOrNull { index ->
+                        pagingItems.peek(index)?.track?.fileId == request.fileId
+                    }
+                }
+                if (matchedIndex != null) {
+                    scrollTo(matchedIndex)
+                    highlightedFileId = request.fileId
+                    return@withTimeoutOrNull
+                }
+                snapshotFlow { pagingItems.itemSnapshotList }
+                    .first { snapshot -> snapshot !== snapshotBefore }
             }
         }
-        if (matchedIndex != null) {
-            scrollTo(matchedIndex)
-            highlightedFileId = request.fileId
-        }
-        onLocateConsumed(request.token)
+        currentOnLocateConsumed(request.token)
     }
 
     LaunchedEffect(highlightedFileId) {
@@ -187,7 +218,7 @@ internal fun SongsTab(
             contentPadding = PaddingValues(
                 end = when {
                     showFastIndexRail -> FAST_INDEX_TOUCH_GUTTER
-                    showFastScrollbar -> FAST_SCROLLBAR_GUTTER
+                    showFastScrollbar -> FAST_SCROLLBAR_TOUCH_GUTTER
                     else -> 0.dp
                 },
                 bottom = bottomPadding

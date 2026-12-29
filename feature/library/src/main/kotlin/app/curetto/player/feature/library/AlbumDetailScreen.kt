@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,6 +68,7 @@ import app.curetto.player.core.model.PlaylistSummary
 import app.curetto.player.core.model.TrackSummary
 import app.curetto.player.feature.library.components.AddToPlaylistDialog
 import app.curetto.player.feature.library.components.DraggableFastScrollbar
+import app.curetto.player.feature.library.components.FAST_SCROLLBAR_TOUCH_GUTTER
 import app.curetto.player.feature.library.components.TrackOverflowMenu
 import app.curetto.player.feature.library.components.TrackRow
 import app.curetto.player.feature.library.navigation.AlbumDetailKey
@@ -195,6 +197,9 @@ fun AlbumDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var addToPlaylistTarget by remember { mutableStateOf<TrackSummary?>(null) }
     val listState = rememberLazyListState()
+    val canScroll by remember(listState) {
+        derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
+    }
     val header = remember(tracks, key.albumKey) { albumDetailHeader(tracks, key.albumKey) }
 
     LaunchedEffect(viewModel, snackbarHostState) {
@@ -252,7 +257,8 @@ fun AlbumDetailScreen(
                     contentPadding = PaddingValues(
                         start = innerPadding.calculateStartPadding(layoutDirection),
                         top = innerPadding.calculateTopPadding(),
-                        end = innerPadding.calculateEndPadding(layoutDirection),
+                        end = innerPadding.calculateEndPadding(layoutDirection) +
+                            if (canScroll) FAST_SCROLLBAR_TOUCH_GUTTER else 0.dp,
                         bottom = innerPadding.calculateBottomPadding() + miniPlayerPadding + 16.dp
                     )
                 ) {
