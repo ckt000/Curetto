@@ -219,8 +219,6 @@ fun SettingsScreen(
                 }
                 item {
                     LibraryToolsSection(
-                        pinyinFallbackForHan = preferences.pinyinFallbackForHan,
-                        onPinyinFallbackForHanChange = viewModel::setPinyinFallbackForHan,
                         hasImagesPermission = hasImagesPermission,
                         onRequestImagesPermission = {
                             imagesPermissionLauncher.launch(Manifest.permission.READ_MEDIA_IMAGES)
@@ -333,5 +331,9 @@ private fun handlePickedDirectory(context: Context, uri: Uri, viewModel: Setting
         viewModel.reportError(UiText.StringResource(R.string.whitelist_permission_failed))
         return
     }
-    viewModel.addWhitelistPath(relativePath, uri.toString())
+    viewModel.addWhitelistPath(
+        relativePath = relativePath,
+        treeUri = uri.toString(),
+        onReleaseUris = { uris -> releasePersistableGrants(context, uris) }
+    )
 }

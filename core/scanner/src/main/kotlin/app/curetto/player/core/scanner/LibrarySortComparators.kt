@@ -22,8 +22,7 @@ object LibrarySortComparators {
         left: TrackSummary,
         right: TrackSummary,
         field: TrackSortField,
-        direction: SortDirection,
-        pinyinFallback: Boolean
+        direction: SortDirection
     ): Int = when (field) {
         TrackSortField.TITLE -> {
             val primary = applyDirection(
@@ -32,8 +31,8 @@ object LibrarySortComparators {
             )
             if (primary != 0) primary else left.fileId.compareTo(right.fileId)
         }
-        TrackSortField.ARTIST -> compareTracksByArtist(left, right, direction, pinyinFallback)
-        TrackSortField.ALBUM -> compareTracksByAlbum(left, right, direction, pinyinFallback)
+        TrackSortField.ARTIST -> compareTracksByArtist(left, right, direction)
+        TrackSortField.ALBUM -> compareTracksByAlbum(left, right, direction)
         TrackSortField.DATE_ADDED -> {
             val primary = applyDirection(
                 left.dateAddedMs.compareTo(right.dateAddedMs),
@@ -54,15 +53,14 @@ object LibrarySortComparators {
         left: AlbumSummary,
         right: AlbumSummary,
         field: AlbumSortField,
-        direction: SortDirection,
-        pinyinFallback: Boolean
+        direction: SortDirection
     ): Int = when (field) {
         AlbumSortField.TITLE -> applyDirection(
             SortKeyGenerator.compareLabels(
                 left.albumName,
-                albumNameSortKey(left.albumName, pinyinFallback),
+                SortKeyGenerator.localSortKey(left.albumName),
                 right.albumName,
-                albumNameSortKey(right.albumName, pinyinFallback)
+                SortKeyGenerator.localSortKey(right.albumName)
             ),
             direction
         )
@@ -70,29 +68,21 @@ object LibrarySortComparators {
             val primary = applyDirection(
                 SortKeyGenerator.compareLabels(
                     left.displayArtist,
-                    artistNameSortKey(left.displayArtist, pinyinFallback),
+                    SortKeyGenerator.localSortKey(left.displayArtist),
                     right.displayArtist,
-                    artistNameSortKey(right.displayArtist, pinyinFallback)
+                    SortKeyGenerator.localSortKey(right.displayArtist)
                 ),
                 direction
             )
-            if (primary != 0) {
-                primary
-            } else {
-                compareAlbumNames(left, right, pinyinFallback)
-            }
+            if (primary != 0) primary else compareAlbumNames(left, right)
         }
-        AlbumSortField.YEAR -> compareAlbumYears(left, right, direction, pinyinFallback)
+        AlbumSortField.YEAR -> compareAlbumYears(left, right, direction)
         AlbumSortField.TRACK_COUNT -> {
             val primary = applyDirection(
                 left.trackCount.compareTo(right.trackCount),
                 direction
             )
-            if (primary != 0) {
-                primary
-            } else {
-                compareAlbumNames(left, right, pinyinFallback)
-            }
+            if (primary != 0) primary else compareAlbumNames(left, right)
         }
     }
 
@@ -145,20 +135,19 @@ object LibrarySortComparators {
     private fun compareTracksByArtist(
         left: TrackSummary,
         right: TrackSummary,
-        direction: SortDirection,
-        pinyinFallback: Boolean
+        direction: SortDirection
     ): Int {
         val primary = applyDirection(
             SortKeyGenerator.compareLabels(
                 primaryArtistLabel(left),
-                primaryArtistSortKey(left, pinyinFallback),
+                primaryArtistSortKey(left),
                 primaryArtistLabel(right),
-                primaryArtistSortKey(right, pinyinFallback)
+                primaryArtistSortKey(right)
             ),
             direction
         )
         if (primary != 0) return primary
-        val byAlbum = compareTrackAlbumNames(left, right, pinyinFallback)
+        val byAlbum = compareTrackAlbumNames(left, right)
         if (byAlbum != 0) return byAlbum
         val byDisc = (left.discNumber ?: Int.MAX_VALUE)
             .compareTo(right.discNumber ?: Int.MAX_VALUE)
@@ -172,15 +161,14 @@ object LibrarySortComparators {
     private fun compareTracksByAlbum(
         left: TrackSummary,
         right: TrackSummary,
-        direction: SortDirection,
-        pinyinFallback: Boolean
+        direction: SortDirection
     ): Int {
         val primary = applyDirection(
             SortKeyGenerator.compareLabels(
                 left.albumName,
-                albumSortKey(left.albumName, pinyinFallback),
+                SortKeyGenerator.localSortKey(left.albumName),
                 right.albumName,
-                albumSortKey(right.albumName, pinyinFallback)
+                SortKeyGenerator.localSortKey(right.albumName)
             ),
             direction
         )
@@ -197,41 +185,34 @@ object LibrarySortComparators {
     private fun compareAlbumYears(
         left: AlbumSummary,
         right: AlbumSummary,
-        direction: SortDirection,
-        pinyinFallback: Boolean
+        direction: SortDirection
     ): Int {
         val leftYear = left.year
         val rightYear = right.year
         if (leftYear == null && rightYear == null) {
-            return compareAlbumNames(left, right, pinyinFallback)
+            return compareAlbumNames(left, right)
         }
         if (leftYear == null) return 1
         if (rightYear == null) return -1
         val primary = applyDirection(leftYear.compareTo(rightYear), direction)
-        return if (primary != 0) primary else compareAlbumNames(left, right, pinyinFallback)
+        return if (primary != 0) primary else compareAlbumNames(left, right)
     }
 
-    private fun compareAlbumNames(
-        left: AlbumSummary,
-        right: AlbumSummary,
-        pinyinFallback: Boolean
-    ): Int = SortKeyGenerator.compareLabels(
-        left.albumName,
-        albumNameSortKey(left.albumName, pinyinFallback),
-        right.albumName,
-        albumNameSortKey(right.albumName, pinyinFallback)
-    )
+    private fun compareAlbumNames(left: AlbumSummary, right: AlbumSummary): Int =
+        SortKeyGenerator.compareLabels(
+            left.albumName,
+            SortKeyGenerator.localSortKey(left.albumName),
+            right.albumName,
+            SortKeyGenerator.localSortKey(right.albumName)
+        )
 
-    private fun compareTrackAlbumNames(
-        left: TrackSummary,
-        right: TrackSummary,
-        pinyinFallback: Boolean
-    ): Int = SortKeyGenerator.compareLabels(
-        left.albumName,
-        albumSortKey(left.albumName, pinyinFallback),
-        right.albumName,
-        albumSortKey(right.albumName, pinyinFallback)
-    )
+    private fun compareTrackAlbumNames(left: TrackSummary, right: TrackSummary): Int =
+        SortKeyGenerator.compareLabels(
+            left.albumName,
+            SortKeyGenerator.localSortKey(left.albumName),
+            right.albumName,
+            SortKeyGenerator.localSortKey(right.albumName)
+        )
 
     private fun compareArtistNames(left: ArtistSummary, right: ArtistSummary): Int =
         SortKeyGenerator.compareLabels(left.name, left.sortKey, right.name, right.sortKey)
@@ -247,23 +228,10 @@ object LibrarySortComparators {
     private fun primaryArtistLabel(track: TrackSummary): String =
         track.artists.firstOrNull().orEmpty()
 
-    private fun primaryArtistSortKey(track: TrackSummary, pinyinFallback: Boolean): String? {
+    private fun primaryArtistSortKey(track: TrackSummary): String? {
         track.artistSortKey?.takeIf { it.isNotBlank() }?.let { return it }
-        val artist = primaryArtistLabel(track)
-        return SortKeyGenerator.effectiveSortKey(null, artist, pinyinFallback)
-            ?: SortKeyGenerator.localSortKey(artist)
+        return SortKeyGenerator.localSortKey(primaryArtistLabel(track))
     }
-
-    private fun albumSortKey(albumName: String, pinyinFallback: Boolean): String? =
-        SortKeyGenerator.effectiveSortKey(null, albumName, pinyinFallback)
-            ?: SortKeyGenerator.localSortKey(albumName)
-
-    private fun albumNameSortKey(albumName: String, pinyinFallback: Boolean): String? =
-        albumSortKey(albumName, pinyinFallback)
-
-    private fun artistNameSortKey(artistName: String, pinyinFallback: Boolean): String? =
-        SortKeyGenerator.effectiveSortKey(null, artistName, pinyinFallback)
-            ?: SortKeyGenerator.localSortKey(artistName)
 
     private fun applyDirection(comparison: Int, direction: SortDirection): Int =
         if (direction == SortDirection.DESCENDING) -comparison else comparison

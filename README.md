@@ -120,13 +120,7 @@ factory.
   hiragana by code-point offset), while section labels come from
   `JapaneseSortText.sectionKey` (`A-Z`, base-hiragana kana rows, Hangul, or fixed
   kanji/other buckets). `TrackDao` paged SQL queries instead order by first-code-point
-  script category buckets (`CASE`) plus `COLLATE NOCASE` text comparison. Pinyin
-  transliteration is off by default and is opt-in through the
-  `Sort unmarked Han by pinyin` setting (`pinyinFallbackForHan`, under
-  Settings -> Library and Sorting): when it is on, titles whose resolved sort key is
-  still `null` (no AI/manual key, no embedded tag and no local normalization), and
-  album and artist labels, are transliterated with the ICU `"Han-Latin; Latin-ASCII"`
-  rule for display ordering only, and nothing is written back to Room.
+  script category buckets (`CASE`) plus `COLLATE NOCASE` text comparison.
 - Legacy text payloads in ID3v2 tags and `.lrc` files are decoded by the
   zero-dependency `SafeCharsetDecoder` (BOM for UTF-8/UTF-16LE/UTF-16BE, strict UTF-8,
   then Windows-31J and GB18030 trial decodes that are scored against each other with

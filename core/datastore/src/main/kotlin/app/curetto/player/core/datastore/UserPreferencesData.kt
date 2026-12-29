@@ -45,7 +45,6 @@ data class UserPreferencesData(
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     @Serializable(with = GridDensitySerializer::class)
     val gridDensity: GridDensity = GridDensity.STANDARD,
-    val pinyinFallbackForHan: Boolean = false,
     @Serializable(with = TrackSortFieldSerializer::class)
     val trackSortField: TrackSortField = TrackSortField.TITLE,
     val trackSortDirection: String? = null,
@@ -67,7 +66,6 @@ internal fun UserPreferencesData.toUserPreferences(): UserPreferences = UserPref
     artworkColorMode = artworkColorMode,
     themeMode = themeMode,
     gridDensity = gridDensity,
-    pinyinFallbackForHan = pinyinFallbackForHan,
     trackSortField = trackSortField,
     trackSortDirection = resolveSortDirection(trackSortDirection, trackSortField.defaultDirection),
     albumSortField = albumSortField,

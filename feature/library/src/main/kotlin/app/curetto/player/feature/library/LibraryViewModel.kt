@@ -170,9 +170,10 @@ class LibraryViewModel @Inject constructor(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private val debouncedQuery: Flow<String> = trimmedQuery
+    private val activeSongsQuery: StateFlow<String> = trimmedQuery
         .debounce { search -> if (search.isEmpty()) 0L else SEARCH_DEBOUNCE_MS }
         .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
 
     private var lastSectionQuerySort: Pair<String, SongSortPreference>? = null
 
@@ -181,7 +182,7 @@ class LibraryViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** Paged songs list with inline section headers aligned 1:1 with Room paging rows. */
-    val pagedTracks: Flow<PagingData<PagedTrackItem>> = debouncedQuery
+    val pagedTracks: Flow<PagingData<PagedTrackItem>> = activeSongsQuery
         .flatMapLatest { search ->
             libraryRepository.observePagedVisibleTracks(search)
         }
@@ -189,7 +190,7 @@ class LibraryViewModel @Inject constructor(
 
     /** Header item indices for the fast index rail, mapping each section label to its row. */
     val sectionStarts: StateFlow<Map<String, Int>> = combine(
-        debouncedQuery,
+        activeSongsQuery,
         songSortPreference,
         libraryRepository.observeVisibleTracksChanged().onStart { emit(Unit) }
     ) { search, sort, _ -> search to sort }
@@ -305,10 +306,22 @@ class LibraryViewModel @Inject constructor(
         playbackJob?.cancel()
         playbackJob = viewModelScope.launch {
             runSuspendCatching {
-                val list = libraryRepository.getPlayableVisibleTracks(trimmedQuery.value)
+                val activeQuery = activeSongsQuery.value
+                val list = libraryRepository.getPlayableVisibleTracks(activeQuery)
                 val index = list.indexOfFirst { it.fileId == track.fileId }
-                if (index < 0) return@runSuspendCatching
-                playerGateway.playTracks(list, index)
+                if (index >= 0) {
+                    playerGateway.playTracks(list, index)
+                } else if (activeQuery.isNotEmpty()) {
+                    val allTracks = libraryRepository.getPlayableVisibleTracks("")
+                    val allIndex = allTracks.indexOfFirst { it.fileId == track.fileId }
+                    if (allIndex >= 0) {
+                        playerGateway.playTracks(allTracks, allIndex)
+                    } else {
+                        playerGateway.playTracks(listOf(track), 0)
+                    }
+                } else {
+                    playerGateway.playTracks(listOf(track), 0)
+                }
             }.onFailure {
                 _messages.tryEmit(UiText.StringResource(R.string.message_playback_failed))
             }
@@ -320,7 +333,7 @@ class LibraryViewModel @Inject constructor(
         playbackJob?.cancel()
         playbackJob = viewModelScope.launch {
             runSuspendCatching {
-                val list = libraryRepository.getPlayableVisibleTracks(trimmedQuery.value)
+                val list = libraryRepository.getPlayableVisibleTracks(activeSongsQuery.value)
                 if (list.isEmpty()) return@runSuspendCatching
                 playerGateway.playTracks(list, startIndex = 0)
             }.onFailure {

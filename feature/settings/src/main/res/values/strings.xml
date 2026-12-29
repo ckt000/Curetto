@@ -16,6 +16,7 @@
     <string name="saf_picker_unavailable">No system file picker is available on this device</string>
     <string name="whitelist_read_failed">Failed to read whitelist folders</string>
     <string name="whitelist_updated">Whitelist updated; rescanning library</string>
+    <string name="whitelist_limit_reached">You can add up to %1$d whitelisted folders</string>
     <string name="whitelist_update_failed">Failed to update whitelist: %1$s</string>
     <string name="rule_name_pattern_required">Rule name and match pattern cannot be empty</string>
     <string name="rule_regex_invalid">Invalid regular expression; check it and try again</string>
@@ -30,7 +31,6 @@
     <string name="save_artwork_color_mode_failed">Failed to save artwork color mode: %1$s</string>
     <string name="save_theme_mode_failed">Failed to save theme setting: %1$s</string>
     <string name="save_grid_density_failed">Failed to save grid density: %1$s</string>
-    <string name="save_pinyin_fallback_failed">Failed to save pinyin sorting setting: %1$s</string>
     <string name="backup_exported">Backup exported</string>
     <string name="export_failed">Export failed: %1$s</string>
     <string name="import_failed">Import failed: %1$s</string>
@@ -111,14 +111,12 @@
     <string name="rule_max_duration_label">Max duration (seconds, optional)</string>
     <string name="rule_max_duration_error">Enter a positive whole number</string>
     <string name="library_tools_title">Library and Sorting</string>
-    <string name="library_tools_subtitle">Filter audit, add-ons and pinyin sorting</string>
+    <string name="library_tools_subtitle">Filter audit and add-ons</string>
     <string name="audit_entry_subtitle">View blocked instrumentals and voice tracks; exempt single tracks</string>
     <string name="cover_art_permission_title">Folder cover art access</string>
     <string name="cover_art_permission_granted">Granted: Curetto can read sibling cover images such as cover.jpg</string>
     <string name="cover_art_permission_missing">Allow photo access to load sibling cover images such as cover.jpg or folder.png</string>
     <string name="cover_art_permission_button">Grant</string>
-    <string name="pinyin_fallback_title">Sort unmarked Han by pinyin</string>
-    <string name="pinyin_fallback_description">Suitable for Mandarin or mixed Chinese/English libraries; affects display sorting only and does not rewrite bridge markers</string>
     <string name="addons_title">Add-ons</string>
     <string name="addons_subtitle">Installed companion add-ons available to Curetto</string>
     <string name="addons_entry_subtitle">Manage installed companion add-ons</string>

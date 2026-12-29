@@ -167,7 +167,6 @@ internal data class BackupUserPreferencesDto(
     val artworkColorMode: String = "VIBRANT_FIRST",
     val themeMode: String = "SYSTEM",
     val gridDensity: String = "STANDARD",
-    val pinyinFallbackForHan: Boolean = false,
     val trackSortField: String = "TITLE",
     val trackSortDirection: String = "ASCENDING",
     val albumSortField: String = "TITLE",

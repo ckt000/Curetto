@@ -427,30 +427,26 @@ class LibrarySortComparatorsTest {
     private fun sortedTracks(
         tracks: List<TrackSummary>,
         field: TrackSortField,
-        direction: SortDirection,
-        pinyinFallback: Boolean = false
+        direction: SortDirection
     ): List<TrackSummary> = tracks.sortedWith { left, right ->
         LibrarySortComparators.compareTracks(
             left,
             right,
             field,
-            direction,
-            pinyinFallback
+            direction
         )
     }
 
     private fun sortedAlbums(
         albums: List<AlbumSummary>,
         field: AlbumSortField,
-        direction: SortDirection,
-        pinyinFallback: Boolean = false
+        direction: SortDirection
     ): List<AlbumSummary> = albums.sortedWith { left, right ->
         LibrarySortComparators.compareAlbums(
             left,
             right,
             field,
-            direction,
-            pinyinFallback
+            direction
         )
     }
 

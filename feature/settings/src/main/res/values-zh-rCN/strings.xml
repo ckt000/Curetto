@@ -16,6 +16,7 @@
     <string name="saf_picker_unavailable">当前设备没有可用的系统文件选择器</string>
     <string name="whitelist_read_failed">读取白名单目录失败</string>
     <string name="whitelist_updated">白名单已更新，正在重新扫描曲库</string>
+    <string name="whitelist_limit_reached">最多只能添加 %1$d 个白名单目录</string>
     <string name="whitelist_update_failed">更新白名单失败：%1$s</string>
     <string name="rule_name_pattern_required">规则名称和匹配内容不能为空</string>
     <string name="rule_regex_invalid">正则表达式无效，请检查后重试</string>
@@ -30,7 +31,6 @@
     <string name="save_artwork_color_mode_failed">保存取色模式失败：%1$s</string>
     <string name="save_theme_mode_failed">保存主题设置失败：%1$s</string>
     <string name="save_grid_density_failed">保存网格密度失败：%1$s</string>
-    <string name="save_pinyin_fallback_failed">保存拼音归类设置失败：%1$s</string>
     <string name="backup_exported">备份已导出</string>
     <string name="export_failed">导出失败：%1$s</string>
     <string name="import_failed">导入失败：%1$s</string>
@@ -108,14 +108,12 @@
     <string name="rule_max_duration_label">最长时长（秒，可选）</string>
     <string name="rule_max_duration_error">请输入正整数</string>
     <string name="library_tools_title">曲库与排序</string>
-    <string name="library_tools_subtitle">过滤审计、扩展组件与拼音归类</string>
+    <string name="library_tools_subtitle">过滤审计与扩展组件</string>
     <string name="audit_entry_subtitle">查看被屏蔽的伴奏/语音，支持单曲豁免</string>
     <string name="cover_art_permission_title">同目录封面读取权限</string>
     <string name="cover_art_permission_granted">已授权：可读取同目录 cover.jpg 等外挂封面</string>
     <string name="cover_art_permission_missing">授予图片读取权限以加载同目录 cover.jpg、folder.png 等外挂封面</string>
     <string name="cover_art_permission_button">授权</string>
-    <string name="pinyin_fallback_title">未标注汉字按拼音归类</string>
-    <string name="pinyin_fallback_description">适合华语或中英混排曲库；仅影响展示排序，不改写桥接标记</string>
     <string name="addons_title">扩展</string>
     <string name="addons_subtitle">可供 Curetto 使用的已安装伴生扩展</string>
     <string name="addons_entry_subtitle">管理已安装的伴生扩展</string>

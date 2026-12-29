@@ -43,7 +43,6 @@ data class UserPreferences(
     val artworkColorMode: ArtworkColorMode = ArtworkColorMode.VIBRANT_FIRST,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val gridDensity: GridDensity = GridDensity.STANDARD,
-    val pinyinFallbackForHan: Boolean = false,
     val trackSortField: TrackSortField = TrackSortField.TITLE,
     val trackSortDirection: SortDirection = SortDirection.ASCENDING,
     val albumSortField: AlbumSortField = AlbumSortField.TITLE,

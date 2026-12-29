@@ -110,7 +110,6 @@ class PreferencesRepositoryImpl @Inject constructor(
                 artworkColorMode = preferences.artworkColorMode,
                 themeMode = preferences.themeMode,
                 gridDensity = preferences.gridDensity,
-                pinyinFallbackForHan = preferences.pinyinFallbackForHan,
                 trackSortField = preferences.trackSortField,
                 trackSortDirection = preferences.trackSortDirection.name,
                 albumSortField = preferences.albumSortField,
@@ -138,10 +137,6 @@ class PreferencesRepositoryImpl @Inject constructor(
 
     override suspend fun setGridDensity(density: GridDensity) {
         dataStore.updateData { current -> current.copy(gridDensity = density) }
-    }
-
-    override suspend fun setPinyinFallbackForHan(enabled: Boolean) {
-        dataStore.updateData { current -> current.copy(pinyinFallbackForHan = enabled) }
     }
 
     override suspend fun setTrackSort(field: TrackSortField, direction: SortDirection) {

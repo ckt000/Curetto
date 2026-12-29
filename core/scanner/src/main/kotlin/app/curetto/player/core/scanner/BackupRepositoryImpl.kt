@@ -565,7 +565,6 @@ class BackupRepositoryImpl @Inject constructor(
                 ),
                 themeMode = parseEnum(preferences.themeMode, AppThemeMode.SYSTEM),
                 gridDensity = parseEnum(preferences.gridDensity, GridDensity.STANDARD),
-                pinyinFallbackForHan = preferences.pinyinFallbackForHan,
                 trackSortField = trackSortField,
                 trackSortDirection = parseEnum(
                     preferences.trackSortDirection,
@@ -718,7 +717,6 @@ class BackupRepositoryImpl @Inject constructor(
         artworkColorMode = artworkColorMode.name,
         themeMode = themeMode.name,
         gridDensity = gridDensity.name,
-        pinyinFallbackForHan = pinyinFallbackForHan,
         trackSortField = trackSortField.name,
         trackSortDirection = trackSortDirection.name,
         albumSortField = albumSortField.name,

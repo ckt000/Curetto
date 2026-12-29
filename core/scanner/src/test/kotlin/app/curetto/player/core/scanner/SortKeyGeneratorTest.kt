@@ -119,16 +119,6 @@ class SortKeyGeneratorTest {
     }
 
     @Test
-    fun effectiveSortKeyKeepsStoredKeyAndHonorsPinyinToggle() {
-        assertEquals(
-            "bridge-key",
-            SortKeyGenerator.effectiveSortKey("bridge-key", "夜に駆ける", true)
-        )
-        assertNull(SortKeyGenerator.effectiveSortKey(null, "夜に駆ける", false))
-        assertNull(SortKeyGenerator.effectiveSortKey(null, "あいうえお", true))
-    }
-
-    @Test
     fun generateFoldsExplicitKatakanaSortKeyToHiragana() {
         assertEquals(
             "よるにかける",
@@ -138,10 +128,5 @@ class SortKeyGeneratorTest {
             "よねづけんし",
             SortKeyGenerator.generateArtist("米津玄師", "ヨネヅケンシ")
         )
-    }
-
-    @Test
-    fun effectiveSortKeyReturnsNullForBlankTitle() {
-        assertNull(SortKeyGenerator.effectiveSortKey(null, "   ", true))
     }
 }

@@ -1,7 +1,6 @@
 package app.curetto.player.core.scanner
 
 import android.icu.text.Collator
-import android.icu.text.Transliterator
 import app.curetto.player.core.model.JapaneseSortText
 import app.curetto.player.core.model.TrackSummary
 import java.util.Locale
@@ -25,9 +24,6 @@ object SortKeyGenerator {
         java.text.Collator.getInstance(Locale.JAPANESE).apply {
             strength = java.text.Collator.PRIMARY
         }
-    }
-    private val hanLatinTransliterator: ThreadLocal<Transliterator?> = ThreadLocal.withInitial {
-        runCatching { Transliterator.getInstance(HAN_LATIN_RULE) }.getOrNull()
     }
 
     fun generate(title: String, titleSort: String?, storedTitleSortKey: String? = null): String? {
@@ -53,23 +49,6 @@ object SortKeyGenerator {
     fun localSortKey(title: String): String? = JapaneseSortText.localSortKey(title)
 
     fun containsKanji(text: String): Boolean = JapaneseSortText.containsKanji(text)
-
-    /**
-     * Returns the presentation sort key for a track. An explicit stored/bridge key always wins;
-     * otherwise an optional pinyin fallback transliterates Han characters for display ordering
-     * without ever writing back to Room.
-     */
-    fun effectiveSortKey(trackSortKey: String?, title: String, pinyinFallback: Boolean): String? {
-        if (trackSortKey != null) return trackSortKey
-        if (!pinyinFallback) return null
-        if (!JapaneseSortText.containsKanji(title)) return null
-        val transliterated = runCatching {
-            hanLatinTransliterator.get()?.transliterate(title)
-        }.getOrNull()
-        return transliterated
-            ?.let { JapaneseSortText.normalizeLatin(it) }
-            ?.takeIf { it.isNotBlank() }
-    }
 
     fun compareSortKeys(left: String?, right: String?): Int {
         val leftCategory = JapaneseSortText.sortCategory(left)
@@ -114,6 +93,4 @@ object SortKeyGenerator {
     } catch (e: LinkageError) {
         requireNotNull(fallbackCollator.get()).compare(left, right)
     }
-
-    private const val HAN_LATIN_RULE = "Han-Latin; Latin-ASCII"
 }

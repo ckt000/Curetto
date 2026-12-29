@@ -281,8 +281,6 @@ internal fun WhitelistSection(
 
 @Composable
 internal fun LibraryToolsSection(
-    pinyinFallbackForHan: Boolean,
-    onPinyinFallbackForHanChange: (Boolean) -> Unit,
     hasImagesPermission: Boolean,
     onRequestImagesPermission: () -> Unit,
     addons: List<InstalledAddon>,
@@ -345,35 +343,6 @@ internal fun LibraryToolsSection(
                         subtitle = stringResource(R.string.addons_entry_subtitle),
                         onClick = onOpenAddons,
                         modifier = Modifier.testTag("settings_addons_row")
-                    )
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .toggleable(
-                            value = pinyinFallbackForHan,
-                            role = Role.Switch,
-                            onValueChange = onPinyinFallbackForHanChange
-                        )
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.pinyin_fallback_title),
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = stringResource(R.string.pinyin_fallback_description),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = pinyinFallbackForHan,
-                        onCheckedChange = null,
-                        modifier = Modifier.testTag("settings_pinyin_fallback_switch")
                     )
                 }
             }

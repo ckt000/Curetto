@@ -91,6 +91,7 @@ class PlayerGatewayImpl @Inject constructor(
     private var queueGeneration: Long = 0L
     private var lastObservedQueueIndex: Int = -1
     private var wrapReorderJob: Job? = null
+    private var initialRestoreJob: Job? = null
     private var hasLocalQueueInteraction: Boolean = false
 
     private val hasPlaybackSubscribers = MutableStateFlow(false)
@@ -139,16 +140,17 @@ class PlayerGatewayImpl @Inject constructor(
             val expectedGeneration = queueGeneration
             wrapReorderJob = scope.launch {
                 try {
-                    commandMutex.withLock {
+                    val outcome = commandMutex.withLock {
                         if (queueGeneration != expectedGeneration ||
                             connector.currentController !== controller ||
                             currentOrderMode != modeToApply
                         ) {
-                            return@withLock
+                            return@withLock ReorderOutcome.ABORTED
                         }
-                        reorderLiveQueueLocked(controller, modeToApply)
+                        reorderLiveQueueLocked(controller, modeToApply, expectedGeneration)
                     }
-                    if (queueGeneration == expectedGeneration &&
+                    if (outcome == ReorderOutcome.EXECUTED &&
+                        queueGeneration == expectedGeneration &&
                         connector.currentController === controller
                     ) {
                         refreshState(controller, rebuildQueue = true)
@@ -168,6 +170,15 @@ class PlayerGatewayImpl @Inject constructor(
         playerListener = playerListener,
         getRestoredState = { mutablePlayerState.value },
         onConnected = { controller, hydrateRestored ->
+            if (controller.mediaItemCount > 0 && originalQueue.isNotEmpty()) {
+                val originalIds = originalQueue.mapTo(HashSet()) { it.fileId }
+                val hasOverlap = (0 until controller.mediaItemCount).any { idx ->
+                    controller.getMediaItemAt(idx).mediaId.toLongOrNull() in originalIds
+                }
+                if (!hasOverlap) {
+                    originalQueue = emptyList()
+                }
+            }
             refreshState(controller, rebuildQueue = true, persist = hydrateRestored)
         },
         onDisconnected = {
@@ -181,7 +192,8 @@ class PlayerGatewayImpl @Inject constructor(
             hasLocalQueueInteraction = false
             persistence.resetSnapshot()
             mutablePlayerState.value = PlaybackState()
-            scope.launch { restoreLastQueue() }
+            initialRestoreJob?.cancel()
+            initialRestoreJob = scope.launch { restoreLastQueue() }
         }
     )
 
@@ -203,9 +215,13 @@ class PlayerGatewayImpl @Inject constructor(
                     }
                 }
         }
-        scope.launch {
+        initialRestoreJob = scope.launch {
             restoreLastQueue()
         }
+    }
+
+    private suspend fun ensureInitialRestoreCompleted() {
+        initialRestoreJob?.join()
     }
 
     private fun canRestoreOrClearEmptyQueue(): Boolean = !hasLocalQueueInteraction &&
@@ -316,6 +332,7 @@ class PlayerGatewayImpl @Inject constructor(
         mode: PlayOrderMode
     ) {
         if (orderedTracks.isEmpty()) return
+        initialRestoreJob?.cancel()
         hasLocalQueueInteraction = true
         connector.pendingRestoredQueue = false
         val controller = connector.connectedController(
@@ -349,6 +366,7 @@ class PlayerGatewayImpl @Inject constructor(
 
     override suspend fun togglePlayPause() {
         runOnGateway {
+            ensureInitialRestoreCompleted()
             hasLocalQueueInteraction = true
             val controller = connector.connectedController() ?: return@runOnGateway
             val activelyPlaying = controller.playWhenReady &&
@@ -372,6 +390,7 @@ class PlayerGatewayImpl @Inject constructor(
 
     override suspend fun seekTo(positionMs: Long) {
         runOnGateway {
+            ensureInitialRestoreCompleted()
             hasLocalQueueInteraction = true
             val controller = connector.connectedController() ?: return@runOnGateway
             controller.seekTo(positionMs.coerceAtLeast(0L))
@@ -381,6 +400,7 @@ class PlayerGatewayImpl @Inject constructor(
 
     override suspend fun skipNext() {
         runOnGateway {
+            ensureInitialRestoreCompleted()
             hasLocalQueueInteraction = true
             val controller = connector.connectedController() ?: return@runOnGateway
             controller.seekToNext()
@@ -390,6 +410,7 @@ class PlayerGatewayImpl @Inject constructor(
 
     override suspend fun skipPrevious() {
         runOnGateway {
+            ensureInitialRestoreCompleted()
             hasLocalQueueInteraction = true
             val controller = connector.connectedController() ?: return@runOnGateway
             controller.seekToPrevious()
@@ -399,6 +420,7 @@ class PlayerGatewayImpl @Inject constructor(
 
     override suspend fun skipToQueueIndex(index: Int) {
         runOnGateway {
+            ensureInitialRestoreCompleted()
             commandMutex.withLock {
                 hasLocalQueueInteraction = true
                 val controller = connector.connectedController() ?: return@withLock
@@ -437,6 +459,7 @@ class PlayerGatewayImpl @Inject constructor(
     }
 
     private suspend fun applyPlayOrderMode(fixedMode: PlayOrderMode?) {
+        ensureInitialRestoreCompleted()
         cancelPendingReorder()
         val generation = ++queueGeneration
         commandMutex.withLock {
@@ -452,13 +475,18 @@ class PlayerGatewayImpl @Inject constructor(
                 refreshState(controller, rebuildQueue = false)
                 return@withLock
             }
-            currentOrderMode = mode
-            if (controller.mediaItemCount > 0) {
+            val outcome = if (controller.mediaItemCount > 0) {
                 reorderLiveQueueLocked(controller, mode, generation)
+            } else {
+                ReorderOutcome.ALREADY_SATISFIED
             }
-            if (generation != queueGeneration || connector.currentController !== controller) {
+            if (outcome == ReorderOutcome.ABORTED ||
+                generation != queueGeneration ||
+                connector.currentController !== controller
+            ) {
                 return@withLock
             }
+            currentOrderMode = mode
             controller.shuffleModeEnabled = false
             refreshState(controller, rebuildQueue = true)
             persistSnapshot(mutablePlayerState.value)
@@ -467,6 +495,7 @@ class PlayerGatewayImpl @Inject constructor(
 
     override suspend fun cycleRepeatMode() {
         runOnGateway {
+            ensureInitialRestoreCompleted()
             commandMutex.withLock {
                 hasLocalQueueInteraction = true
                 val controller = connector.connectedController() ?: return@withLock
@@ -484,6 +513,7 @@ class PlayerGatewayImpl @Inject constructor(
 
     override suspend fun enqueueNext(track: TrackSummary) {
         runOnGateway {
+            ensureInitialRestoreCompleted()
             commandMutex.withLock {
                 cancelPendingReorder()
                 hasLocalQueueInteraction = true
@@ -515,6 +545,7 @@ class PlayerGatewayImpl @Inject constructor(
 
     override suspend fun removeFromQueue(index: Int) {
         runOnGateway {
+            ensureInitialRestoreCompleted()
             commandMutex.withLock {
                 cancelPendingReorder()
                 hasLocalQueueInteraction = true
@@ -537,6 +568,7 @@ class PlayerGatewayImpl @Inject constructor(
     override suspend fun clearQueue() {
         runOnGateway {
             commandMutex.withLock {
+                initialRestoreJob?.cancel()
                 cancelPendingReorder()
                 queueGeneration += 1
                 hasLocalQueueInteraction = true
@@ -636,13 +668,19 @@ class PlayerGatewayImpl @Inject constructor(
         persistence.persistSnapshot(state, originalQueue)
     }
 
+    private enum class ReorderOutcome {
+        EXECUTED,
+        ALREADY_SATISFIED,
+        ABORTED
+    }
+
     private suspend fun reorderLiveQueueLocked(
         controller: MediaController,
         mode: PlayOrderMode,
         expectedGeneration: Long = queueGeneration
-    ) {
+    ): ReorderOutcome {
         val count = controller.mediaItemCount
-        if (count <= 0) return
+        if (count <= 0) return ReorderOutcome.ALREADY_SATISFIED
         val currentIdx = controller.currentMediaItemIndex.coerceIn(0, count - 1)
         val visibleQueue = buildQueue(controller, count)
         val plan = queueOrderer.prepareLiveReorder(
@@ -651,24 +689,24 @@ class PlayerGatewayImpl @Inject constructor(
             originalSnapshot = originalQueue.toList(),
             manuallyQueuedCounts = manualQueue.snapshot().toMap(),
             mode = mode
-        ) ?: return
+        ) ?: return ReorderOutcome.ABORTED
         if (expectedGeneration != queueGeneration || connector.currentController !== controller) {
-            return
+            return ReorderOutcome.ABORTED
         }
         val liveCount = controller.mediaItemCount
-        if (liveCount <= 0) return
+        if (liveCount <= 0) return ReorderOutcome.ABORTED
         val liveIdx = controller.currentMediaItemIndex.coerceIn(0, liveCount - 1)
         if (controller.getMediaItemAt(liveIdx).mediaId != plan.currentFileId.toString()) {
-            return
+            return ReorderOutcome.ABORTED
         }
         val keepNextFileId = plan.keepNextFileId
         if (keepNextFileId != null &&
             !controller.isLiveNextItem(liveIdx, liveCount, keepNextFileId)
         ) {
-            return
+            return ReorderOutcome.ABORTED
         }
         if (visibleQueue.map { it.fileId } == plan.expectedIds) {
-            return
+            return ReorderOutcome.ALREADY_SATISFIED
         }
         reorderGuard.begin(
             expectedIds = plan.expectedIds,
@@ -700,6 +738,7 @@ class PlayerGatewayImpl @Inject constructor(
                 }
             }
         }
+        return ReorderOutcome.EXECUTED
     }
 
     private fun cancelPendingReorder() {

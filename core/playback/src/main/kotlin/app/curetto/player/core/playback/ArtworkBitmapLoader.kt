@@ -15,13 +15,11 @@ import com.google.common.util.concurrent.ListenableFuture
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
@@ -34,16 +32,15 @@ import kotlinx.coroutines.launch
  * audio file first, falls back to decoding the URI as a plain image, and always returns a
  * bitmap whose longest edge is at most [MAX_ARTWORK_SIZE] pixels.
  *
- * Decoding executes on a single-parallelism background coroutine dispatcher so Media3
- * notification updates never block the main thread. Superseded requests cancel cleanly, and a
- * small LRU cache speeds up repeated lookups.
+ * Decoding executes serially on a single-parallelism background coroutine dispatcher so Media3
+ * notification updates never block the main thread. Each returned future cancels only its own job,
+ * and a small LRU cache speeds up repeated lookups.
  */
 @OptIn(UnstableApi::class)
 internal class ArtworkBitmapLoader(context: Context) : BitmapLoader {
     private val appContext: Context = context.applicationContext
     private val resolver: ContentResolver = appContext.contentResolver
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-    private val activeJob = AtomicReference<Job?>(null)
     private val released = AtomicBoolean(false)
     private val bitmapCache = LruCache<String, Bitmap>(MAX_CACHE_ENTRIES)
 
@@ -69,7 +66,6 @@ internal class ArtworkBitmapLoader(context: Context) : BitmapLoader {
 
     fun release() {
         released.set(true)
-        activeJob.getAndSet(null)?.cancel()
         scope.cancel()
         synchronized(bitmapCache) {
             bitmapCache.evictAll()
@@ -90,6 +86,13 @@ internal class ArtworkBitmapLoader(context: Context) : BitmapLoader {
         val job = scope.launch {
             try {
                 ensureActive()
+                if (cacheKey != null) {
+                    val cached = synchronized(bitmapCache) { bitmapCache.get(cacheKey) }
+                    if (cached != null && !cached.isRecycled) {
+                        result.complete(cached)
+                        return@launch
+                    }
+                }
                 val bitmap = loader()
                 ensureActive()
                 if (cacheKey != null && !bitmap.isRecycled) {
@@ -113,14 +116,11 @@ internal class ArtworkBitmapLoader(context: Context) : BitmapLoader {
             }
         }
         job.invokeOnCompletion { cause ->
-            activeJob.compareAndSet(job, null)
             if (cause is CancellationException && result.isActive) {
                 result.cancel(cause)
             }
         }
-        activeJob.getAndSet(job)?.cancel()
         if (released.get()) {
-            activeJob.compareAndSet(job, null)
             job.cancel()
             result.cancel()
         }

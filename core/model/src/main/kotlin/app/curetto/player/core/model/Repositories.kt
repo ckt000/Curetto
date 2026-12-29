@@ -141,8 +141,6 @@ interface PreferencesRepository {
 
     suspend fun setGridDensity(density: GridDensity)
 
-    suspend fun setPinyinFallbackForHan(enabled: Boolean)
-
     suspend fun setTrackSort(field: TrackSortField, direction: SortDirection)
 
     suspend fun setAlbumSort(field: AlbumSortField, direction: SortDirection)
@@ -200,9 +198,9 @@ interface PlayerGateway {
 /**
  * Section label rule shared by the songs list, its fast index and the canonical SQL sort columns.
  *
- * [sortKey] and [artistSortKey] must be the stored database keys, never a dynamic pinyin fallback
- * key. Delegates to [JapaneseSortText.canonicalTitleSortKey] and
- * [JapaneseSortText.canonicalArtistSortKey] so Kotlin and SQLite share one source of truth.
+ * [sortKey] and [artistSortKey] must be the stored database keys. Delegates to
+ * [JapaneseSortText.canonicalTitleSortKey] and [JapaneseSortText.canonicalArtistSortKey] so
+ * Kotlin and SQLite share one source of truth.
  */
 fun songsSectionKeyFor(
     sortField: TrackSortField,

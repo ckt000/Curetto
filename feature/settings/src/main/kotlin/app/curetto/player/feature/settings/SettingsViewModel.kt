@@ -21,6 +21,7 @@ import app.curetto.player.core.model.RuleTargetField
 import app.curetto.player.core.model.SafTreeUriStore
 import app.curetto.player.core.model.ScanProgress
 import app.curetto.player.core.model.UserPreferences
+import app.curetto.player.core.model.WhitelistPathPolicy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.io.IOException
 import javax.inject.Inject
@@ -100,15 +101,23 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun addWhitelistPath(relativePath: String, treeUri: String? = null) {
+    fun addWhitelistPath(
+        relativePath: String,
+        treeUri: String? = null,
+        onReleaseUris: (List<String>) -> Unit = {}
+    ) {
         val normalized = normalizeWhitelistPath(relativePath)
         if (normalized == null) {
+            if (treeUri != null) {
+                onReleaseUris(listOf(treeUri))
+            }
             _errorMessage.value = UiText.StringResource(R.string.unrecognized_directory)
             return
         }
         updateWhitelist(
             forcePersist = true,
-            treeUriToSave = treeUri?.let { normalized to it }
+            treeUriToSave = treeUri?.let { normalized to it },
+            onReleaseUris = onReleaseUris
         ) { current ->
             appendWhitelistPath(current, normalized)
         }
@@ -227,12 +236,6 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun setPinyinFallbackForHan(enabled: Boolean) {
-        updatePreference(R.string.save_pinyin_fallback_failed) {
-            preferencesRepository.setPinyinFallbackForHan(enabled)
-        }
-    }
-
     fun exportBackup(outputUriString: String) {
         if (_operationStatus.value != BackupOperationStatus.IDLE) return
         _operationStatus.value = BackupOperationStatus.EXPORTING
@@ -290,6 +293,12 @@ class SettingsViewModel @Inject constructor(
         _importResult.value = null
     }
 
+    private data class WhitelistUpdateResult(
+        val updated: List<String>,
+        val releasedUris: List<String>,
+        val pathAdded: Boolean
+    )
+
     private fun updateWhitelist(
         forcePersist: Boolean = false,
         treeUriToSave: Pair<String, String>? = null,
@@ -298,35 +307,43 @@ class SettingsViewModel @Inject constructor(
     ) {
         viewModelScope.launch {
             val result = runSuspendCatching {
+                val previousUris = safTreeUriStore.getSafTreeUris()
                 val updated = preferencesRepository.updateWhitelistPaths(
                     forcePersist = forcePersist,
                     transform = transform
                 )
-                val previousUris = safTreeUriStore.getSafTreeUris()
-                if (treeUriToSave != null && treeUriToSave.first in updated) {
+                val pathAdded = treeUriToSave == null || treeUriToSave.first in updated
+                if (treeUriToSave != null && pathAdded) {
                     safTreeUriStore.putSafTreeUri(treeUriToSave.first, treeUriToSave.second)
                 }
                 val allowedPaths = updated.toSet()
-                val keptUris = previousUris
-                    .filterKeys { path -> path in allowedPaths }
-                    .values
-                    .toSet() + listOfNotNull(treeUriToSave?.second)
-                val releasedUris = previousUris
-                    .filterKeys { path -> path !in allowedPaths }
-                    .values
+                safTreeUriStore.pruneSafTreeUris(allowedPaths)
+                val finalUris = safTreeUriStore.getSafTreeUris()
+                val keptUris = finalUris.values.toSet()
+                val releasedUris = (previousUris.values + listOfNotNull(treeUriToSave?.second))
                     .filterNot { uri -> uri in keptUris }
                     .distinct()
-                safTreeUriStore.pruneSafTreeUris(allowedPaths)
-                updated to releasedUris
+                WhitelistUpdateResult(
+                    updated = updated,
+                    releasedUris = releasedUris,
+                    pathAdded = pathAdded
+                )
             }
             result
-                .onSuccess { (updated, releasedUris) ->
-                    if (releasedUris.isNotEmpty()) {
-                        onReleaseUris(releasedUris)
+                .onSuccess { update ->
+                    if (update.releasedUris.isNotEmpty()) {
+                        onReleaseUris(update.releasedUris)
                     }
-                    _statusMessage.tryEmit(UiText.StringResource(R.string.whitelist_updated))
-                    if (updated.isNotEmpty()) {
-                        launchIncrementalScan()
+                    if (!update.pathAdded) {
+                        _errorMessage.value = UiText.StringResource(
+                            R.string.whitelist_limit_reached,
+                            WhitelistPathPolicy.MAX_PATHS
+                        )
+                    } else {
+                        _statusMessage.tryEmit(UiText.StringResource(R.string.whitelist_updated))
+                        if (update.updated.isNotEmpty()) {
+                            launchIncrementalScan()
+                        }
                     }
                 }
                 .onFailure { error ->
