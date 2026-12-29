@@ -168,6 +168,9 @@ class BridgeMcpService : Service() {
     @Volatile
     private var server: LoopbackHttpServer? = null
 
+    @Volatile
+    private var startingServer: LoopbackHttpServer? = null
+
     private var startJob: Job? = null
     private var idleJob: Job? = null
     private var localeJob: Job? = null
@@ -241,83 +244,117 @@ class BridgeMcpService : Service() {
             stopSelfResult(startId)
             return Service.START_NOT_STICKY
         }
-        if (server == null && startJob?.isActive != true) {
-            startJob = serviceScope.launch { startServer() }
+        when {
+            startJob?.isActive == true -> {
+                // Startup is already in progress; latestStartId tracks this newer start.
+            }
+            server != null -> {
+                markActivity()
+            }
+            else -> {
+                startJob = serviceScope.launch { startServer(startId) }
+            }
         }
         return Service.START_NOT_STICKY
     }
 
-    private suspend fun startServer() {
-        try {
-            // Android 17 blocks accepting an incoming TCP connection without this permission and
-            // fails silently (a TCP timeout) rather than throwing, so the check happens before the
-            // socket is bound instead of relying on an exception.
-            if (!hasLocalNetworkPermission(this)) {
-                BridgeRuntime.onError(
-                    serviceGeneration,
-                    localizedContext().getString(R.string.service_error_local_network)
+    private suspend fun startServer(initialStartId: Int) {
+        var currentStartId = initialStartId
+        while (currentCoroutineContext().isActive) {
+            var attemptServer: LoopbackHttpServer? = null
+            try {
+                // Android 17 blocks accepting an incoming TCP connection without this permission
+                // and fails silently (a TCP timeout) rather than throwing, so the check happens
+                // before the socket is bound instead of relying on an exception.
+                if (!hasLocalNetworkPermission(this)) {
+                    if (latestStartId != currentStartId) {
+                        currentStartId = latestStartId
+                        continue
+                    }
+                    BridgeRuntime.onError(
+                        serviceGeneration,
+                        localizedContext().getString(R.string.service_error_local_network)
+                    )
+                    val stopped = stopSelfResult(currentStartId)
+                    if (!stopped && latestStartId != currentStartId) {
+                        stopSelf()
+                    }
+                    return
+                }
+                val port = preferences.currentPort()
+                val token = preferences.ensureBearerToken()
+                val idleTimeoutMinutes = preferences.currentIdleTimeoutMinutes()
+                activePort = port
+                activeIdleTimeoutMinutes = idleTimeoutMinutes
+                idleTimeoutMs = idleTimeoutMinutes * 60_000L
+                val dispatcher = McpDispatcher(ipcClient)
+                // Construct without binding the socket and track it in startingServer so
+                // onDestroy and cancellation cleanup always have a handle while starting.
+                val newServer = LoopbackHttpServer(
+                    port = port,
+                    bearerToken = token,
+                    dispatcher = dispatcher,
+                    onMcpRequestStarted = { markActivity() },
+                    onValidMcpRequest = { markActivity() }
                 )
-                stopSelfResult(latestStartId)
+                attemptServer = newServer
+                startingServer = newServer
+                try {
+                    val shutdownToWait = pendingShutdown
+                    withContext(Dispatchers.IO) {
+                        try {
+                            shutdownToWait.get(SHUTDOWN_WAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+                        } catch (_: Exception) {
+                            // Proceed to bind attempt if waiting on prior shutdown timed out.
+                        }
+                        newServer.start()
+                    }
+                } catch (e: CancellationException) {
+                    if (startingServer === newServer) startingServer = null
+                    withContext(NonCancellable + Dispatchers.IO) { newServer.stop() }
+                    throw e
+                }
+                server = newServer
+                if (startingServer === newServer) startingServer = null
+                val now = SystemClock.elapsedRealtime()
+                idleDeadlineElapsedMs = now + idleTimeoutMs
+                BridgeRuntime.onStarted(
+                    generation = serviceGeneration,
+                    port = port,
+                    remainingMs = idleTimeoutMs,
+                    idleTimeoutMinutes = idleTimeoutMinutes,
+                    nowElapsedMs = now
+                )
+                getSystemService(NotificationManager::class.java)?.notify(
+                    NOTIFICATION_ID,
+                    buildNotification(port, activeLocaleTag)
+                )
+                idleJob?.cancel()
+                idleJob = serviceScope.launch { monitorIdle() }
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val failedServer = attemptServer
+                if (failedServer != null) {
+                    if (server === failedServer) server = null
+                    if (startingServer === failedServer) startingServer = null
+                    withContext(NonCancellable + Dispatchers.IO) { failedServer.stop() }
+                }
+                if (latestStartId != currentStartId) {
+                    currentStartId = latestStartId
+                    continue
+                }
+                val fallback = localizedContext().getString(R.string.service_error_start_failed)
+                BridgeRuntime.onError(serviceGeneration, e.message ?: fallback)
+                // BridgeRuntime.onError permanently closes serviceGeneration; if stopSelfResult
+                // reports a newer start raced in, stop cleanly so a fresh instance can start.
+                val stopped = stopSelfResult(currentStartId)
+                if (!stopped && latestStartId != currentStartId) {
+                    stopSelf()
+                }
                 return
             }
-            val port = preferences.currentPort()
-            val token = preferences.ensureBearerToken()
-            val idleTimeoutMinutes = preferences.currentIdleTimeoutMinutes()
-            activePort = port
-            activeIdleTimeoutMinutes = idleTimeoutMinutes
-            idleTimeoutMs = idleTimeoutMinutes * 60_000L
-            val dispatcher = McpDispatcher(ipcClient)
-            // Construct without binding the socket and publish immediately so onDestroy and
-            // cancellation cleanup always have a handle to the instance being started.
-            val newServer = LoopbackHttpServer(
-                port = port,
-                bearerToken = token,
-                dispatcher = dispatcher,
-                onMcpRequestStarted = { markActivity() },
-                onValidMcpRequest = { markActivity() }
-            )
-            server = newServer
-            try {
-                val shutdownToWait = pendingShutdown
-                withContext(Dispatchers.IO) {
-                    try {
-                        shutdownToWait.get(SHUTDOWN_WAIT_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-                    } catch (_: Exception) {
-                        // Proceed to bind attempt if waiting on prior shutdown timed out.
-                    }
-                    newServer.start()
-                }
-            } catch (e: CancellationException) {
-                if (server === newServer) server = null
-                withContext(NonCancellable + Dispatchers.IO) { newServer.stop() }
-                throw e
-            }
-            val now = SystemClock.elapsedRealtime()
-            idleDeadlineElapsedMs = now + idleTimeoutMs
-            BridgeRuntime.onStarted(
-                generation = serviceGeneration,
-                port = port,
-                remainingMs = idleTimeoutMs,
-                idleTimeoutMinutes = idleTimeoutMinutes,
-                nowElapsedMs = now
-            )
-            getSystemService(NotificationManager::class.java)?.notify(
-                NOTIFICATION_ID,
-                buildNotification(port, activeLocaleTag)
-            )
-            idleJob?.cancel()
-            idleJob = serviceScope.launch { monitorIdle() }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val failedServer = server
-            server = null
-            if (failedServer != null) {
-                withContext(NonCancellable + Dispatchers.IO) { failedServer.stop() }
-            }
-            val fallback = localizedContext().getString(R.string.service_error_start_failed)
-            BridgeRuntime.onError(serviceGeneration, e.message ?: fallback)
-            stopSelfResult(latestStartId)
         }
     }
 
@@ -335,12 +372,16 @@ class BridgeMcpService : Service() {
 
     private suspend fun monitorIdle() {
         while (currentCoroutineContext().isActive) {
+            val observedStartId = latestStartId
             val now = SystemClock.elapsedRealtime()
             val remaining = (idleDeadlineElapsedMs - now).coerceAtLeast(0L)
             BridgeRuntime.onCountdown(serviceGeneration, remaining)
             if (remaining <= 0L) {
-                stopSelfResult(latestStartId)
-                return
+                if (observedStartId == latestStartId && stopSelfResult(observedStartId)) {
+                    return
+                }
+                delay(MIN_IDLE_POLL_MS)
+                continue
             }
             delay(remaining.coerceIn(MIN_IDLE_POLL_MS, MAX_IDLE_POLL_MS))
         }
@@ -350,8 +391,9 @@ class BridgeMcpService : Service() {
         idleJob?.cancel()
         startJob?.cancel()
         localeJob?.cancel()
-        val serverToStop = server
+        val serverToStop = server ?: startingServer
         server = null
+        startingServer = null
         serviceScope.cancel()
         stopForeground(Service.STOP_FOREGROUND_REMOVE)
         BridgeRuntime.onStopped(serviceGeneration)

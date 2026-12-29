@@ -19,6 +19,8 @@ private const val CANONICAL_SORT_COLUMNS =
 
 private const val VISIBLE_TRACK_FILTER = "(isExcluded = 0 OR isForceIncluded = 1)"
 
+private const val FLAT_AND_THRESHOLD = 16
+
 private const val ARTISTS_SEARCH_TEXT_SQL =
     "(CASE WHEN artists LIKE '[\"%\"]' THEN " +
         "replace(replace(replace(" +
@@ -146,7 +148,7 @@ internal fun buildBridgeSearchTracksSql(
     val whereClause = if (conditions.isEmpty()) {
         ""
     } else {
-        " WHERE " + conditions.joinToString(separator = " AND ")
+        " WHERE ${joinBalancedAnd(conditions)}"
     }
     val limitPlaceholder = "?${bindings.size + 1}"
     bindings.add(SearchSqlBinding.Integer(limit.toLong()))
@@ -161,10 +163,22 @@ private fun buildSearchClause(
 ): String {
     val predicates = ArrayList<String>()
     appendSearchPredicates(parsed, bindings, predicates)
-    return if (predicates.isEmpty()) {
-        ""
-    } else {
-        " AND " + predicates.joinToString(separator = " AND ")
+    return when {
+        predicates.isEmpty() -> ""
+        predicates.size <= FLAT_AND_THRESHOLD -> " AND ${joinBalancedAnd(predicates)}"
+        else -> " AND (${joinBalancedAnd(predicates)})"
+    }
+}
+
+private fun joinBalancedAnd(predicates: List<String>): String = when {
+    predicates.isEmpty() -> ""
+    predicates.size == 1 -> predicates[0]
+    predicates.size <= FLAT_AND_THRESHOLD -> predicates.joinToString(separator = " AND ")
+    else -> {
+        val mid = predicates.size / 2
+        val left = joinBalancedAnd(predicates.subList(0, mid))
+        val right = joinBalancedAnd(predicates.subList(mid, predicates.size))
+        "($left) AND ($right)"
     }
 }
 

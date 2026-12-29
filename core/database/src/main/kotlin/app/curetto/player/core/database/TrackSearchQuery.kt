@@ -100,6 +100,9 @@ private val KATAKANA_TO_HALF_WIDTH = mapOf(
     '、' to "､"
 )
 
+const val MAX_SHORT_TOKEN_GROUPS = 64
+const val MAX_FTS_TOKEN_GROUPS = 64
+
 data class ParsedTrackSearchQuery(
     val ftsMatchQuery: String,
     val shortTokenGroups: List<List<String>>
@@ -116,6 +119,11 @@ fun parseTrackSearchQuery(rawQuery: String): ParsedTrackSearchQuery {
     val shortTokenGroups = ArrayList<List<String>>()
     for (rawToken in trimmed.split(SEARCH_WHITESPACE_REGEX)) {
         if (rawToken.isBlank()) continue
+        if (ftsGroups.size >= MAX_FTS_TOKEN_GROUPS &&
+            shortTokenGroups.size >= MAX_SHORT_TOKEN_GROUPS
+        ) {
+            break
+        }
         val nfkc = Normalizer.normalize(rawToken, Normalizer.Form.NFKC)
         val hiragana = JapaneseSortText.katakanaToHiragana(nfkc)
         if (!seen.add(hiragana.lowercase(Locale.ROOT))) continue
@@ -127,15 +135,17 @@ fun parseTrackSearchQuery(rawQuery: String): ParsedTrackSearchQuery {
             katakana = katakana
         )
         if (variants.all { it.codePointCount(0, it.length) >= 3 }) {
-            val quotedVariants = variants.map { variant ->
-                "\"${variant.replace("\"", "\"\"")}\""
+            if (ftsGroups.size < MAX_FTS_TOKEN_GROUPS) {
+                val quotedVariants = variants.map { variant ->
+                    "\"${variant.replace("\"", "\"\"")}\""
+                }
+                if (quotedVariants.size == 1) {
+                    ftsGroups.add(quotedVariants[0])
+                } else {
+                    ftsGroups.add("(${quotedVariants.joinToString(separator = " OR ")})")
+                }
             }
-            if (quotedVariants.size == 1) {
-                ftsGroups.add(quotedVariants[0])
-            } else {
-                ftsGroups.add("(${quotedVariants.joinToString(separator = " OR ")})")
-            }
-        } else {
+        } else if (shortTokenGroups.size < MAX_SHORT_TOKEN_GROUPS) {
             shortTokenGroups.add(variants.map(::escapeLikeQuery))
         }
     }

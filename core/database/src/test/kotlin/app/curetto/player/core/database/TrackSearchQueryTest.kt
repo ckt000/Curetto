@@ -322,6 +322,69 @@ class TrackSearchQueryTest {
         assertEquals(listOf(2 to 10L), recorderAll.longBindings)
     }
 
+    @Test
+    fun capsShortAndFtsTokenGroupsOnOversizedQueries() {
+        val shortTokens = (0 until 1_200).joinToString(separator = " ") { index ->
+            val first = (0x4E00 + (index / 40)).toChar()
+            val second = (0x4E00 + (index % 40)).toChar()
+            "$first$second"
+        }
+        val parsedShort = parseTrackSearchQuery(shortTokens)
+        assertEquals("", parsedShort.ftsMatchQuery)
+        assertEquals(MAX_SHORT_TOKEN_GROUPS, parsedShort.shortTokenGroups.size)
+
+        val longTokens = (0 until 1_200).joinToString(separator = " ") { index ->
+            "tok${index.toString().padStart(4, '0')}"
+        }
+        val parsedLong = parseTrackSearchQuery(longTokens)
+        assertTrue(parsedLong.shortTokenGroups.isEmpty())
+        assertEquals(MAX_FTS_TOKEN_GROUPS, parsedLong.ftsMatchQuery.split(" AND ").size)
+    }
+
+    @Test
+    fun buildsBalancedParenthesizedAndTreeForLargePredicateLists() {
+        val oversized = ParsedTrackSearchQuery(
+            ftsMatchQuery = "",
+            shortTokenGroups = List(120) { index -> listOf("t$index") }
+        )
+        val built = buildVisibleSectionRowsSql(oversized, sortField = "TITLE", ascending = true)
+        val maxDepth = maxParenthesisDepth(built.sql)
+        assertTrue(built.sql.contains(") AND ("))
+        assertTrue("Expected balanced shallow SQL depth, was $maxDepth", maxDepth in 4..20)
+        assertEquals(120, built.bindings.size)
+
+        val bridgeBuilt = buildBridgeSearchTracksSql(
+            oversized,
+            includeExcluded = false,
+            limit = 50
+        )
+        val bridgeMaxDepth = maxParenthesisDepth(bridgeBuilt.sql)
+        assertTrue(bridgeBuilt.sql.contains(") AND ("))
+        assertTrue(
+            "Expected balanced shallow bridge SQL depth, was $bridgeMaxDepth",
+            bridgeMaxDepth in 4..20
+        )
+    }
+
+    private fun maxParenthesisDepth(sql: String): Int {
+        var depth = 0
+        var maxDepth = 0
+        for (ch in sql) {
+            when (ch) {
+                '(' -> {
+                    depth++
+                    if (depth > maxDepth) maxDepth = depth
+                }
+                ')' -> {
+                    depth--
+                    assertTrue("Unbalanced closing parenthesis in SQL", depth >= 0)
+                }
+            }
+        }
+        assertEquals("Unbalanced opening parenthesis in SQL", 0, depth)
+        return maxDepth
+    }
+
     private class RecordingStatement : SQLiteStatement {
         val textBindings = ArrayList<Pair<Int, String>>()
         val longBindings = ArrayList<Pair<Int, Long>>()
