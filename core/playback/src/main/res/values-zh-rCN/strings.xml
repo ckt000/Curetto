@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="curetto_playback_channel_name">音乐播放</string>
+    <string name="notification_repeat_off">关闭循环</string>
+    <string name="notification_repeat_all">列表循环</string>
+    <string name="notification_repeat_one">单曲循环</string>
 </resources>

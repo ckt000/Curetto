@@ -47,6 +47,13 @@
     </plurals>
     <string name="track_detail_bitrate">码率</string>
     <string name="track_detail_bitrate_value">%1$d kbps</string>
+    <string name="track_detail_audio_output">当前输出</string>
+    <string name="track_detail_output_offload">硬件 Offload</string>
+    <string name="track_detail_output_offload_active">硬件 DSP 直通中</string>
+    <string name="track_detail_output_offload_sleeping">DSP Offload 休眠省电中</string>
+    <string name="track_detail_output_mono">单声道</string>
+    <string name="track_detail_output_stereo">立体声</string>
+    <string name="track_detail_output_channels">%1$d 声道</string>
     <string name="track_detail_file_size">文件大小</string>
     <string name="track_detail_path">路径</string>
     <string name="track_detail_lyrics_source">歌词来源</string>

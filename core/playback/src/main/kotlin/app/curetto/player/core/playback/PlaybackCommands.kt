@@ -4,6 +4,10 @@ package app.curetto.player.core.playback
 internal const val CMD_MARK_MANUAL_SELECTION =
     "app.curetto.player.playback.action.MARK_MANUAL_SELECTION"
 
+/** Custom session command sent from notification or lock screen controls to cycle repeat mode. */
+internal const val CMD_CYCLE_REPEAT_MODE =
+    "app.curetto.player.playback.action.CYCLE_REPEAT_MODE"
+
 /**
  * Boolean extra of [CMD_MARK_MANUAL_SELECTION]: the selection re-seeks the item that is already
  * current, so no media item transition follows and the armed session itself must be marked.

@@ -8,6 +8,7 @@ import androidx.media3.session.MediaController
 import app.curetto.player.core.database.dao.PlayEventDao
 import app.curetto.player.core.database.dao.TrackDao
 import app.curetto.player.core.datastore.LocalDeviceStateStore
+import app.curetto.player.core.model.AudioOutputInfo
 import app.curetto.player.core.model.PlayOrderMode
 import app.curetto.player.core.model.PlaybackState
 import app.curetto.player.core.model.PlayerGateway
@@ -61,7 +62,8 @@ class PlayerGatewayImpl @Inject constructor(
     private val sleepTimerCoordinator: SleepTimerCoordinator,
     private val playEventDao: PlayEventDao,
     private val trackDao: TrackDao,
-    private val localDeviceStateStore: LocalDeviceStateStore
+    private val localDeviceStateStore: LocalDeviceStateStore,
+    private val audioOutputMonitor: AudioOutputMonitor
 ) : PlayerGateway {
     private val exceptionHandler = CoroutineExceptionHandler { _, error ->
         Log.w(TAG, "Unhandled playback gateway error", error)
@@ -107,6 +109,8 @@ class PlayerGatewayImpl @Inject constructor(
                 sleepTimer = sleepTimerCoordinator.state.value
             )
         )
+
+    override val audioOutput: StateFlow<AudioOutputInfo?> = audioOutputMonitor.audioOutput
 
     private val playerListener: Player.Listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {

@@ -2,6 +2,7 @@ package app.curetto.player.feature.player
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import app.curetto.player.core.model.AudioOutputInfo
 import app.curetto.player.core.model.LibraryRepository
 import app.curetto.player.core.model.LrcLine
 import app.curetto.player.core.model.PlaybackState
@@ -33,6 +34,8 @@ class NowPlayingViewModel @Inject constructor(
 ) : ViewModel() {
 
     val playbackState: StateFlow<PlaybackState> = playerGateway.playbackState
+
+    val audioOutput: StateFlow<AudioOutputInfo?> = playerGateway.audioOutput
 
     private val _trackDetail = MutableStateFlow<TrackDetail?>(null)
     private var openTrackDetailJob: Job? = null

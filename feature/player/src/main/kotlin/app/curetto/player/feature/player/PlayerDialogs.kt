@@ -60,6 +60,7 @@ import app.curetto.player.core.designsystem.format.formatArtistsLocalized
 import app.curetto.player.core.designsystem.format.formatAudioSpec
 import app.curetto.player.core.designsystem.format.formatDurationMs
 import app.curetto.player.core.designsystem.format.formatSampleRateKHz
+import app.curetto.player.core.model.AudioOutputInfo
 import app.curetto.player.core.model.LyricsSource
 import app.curetto.player.core.model.PlayOrderMode
 import app.curetto.player.core.model.SleepTimerState
@@ -290,7 +291,11 @@ internal fun QueueBottomSheet(
 /** Read-only technical details for the currently playing track. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun TrackDetailBottomSheet(detail: TrackDetail, onDismiss: () -> Unit) {
+internal fun TrackDetailBottomSheet(
+    detail: TrackDetail,
+    audioOutput: AudioOutputInfo?,
+    onDismiss: () -> Unit
+) {
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
@@ -352,6 +357,29 @@ internal fun TrackDetailBottomSheet(detail: TrackDetail, onDismiss: () -> Unit) 
     val bitRateLabel = stringResource(R.string.track_detail_bitrate)
     val kbps = bitrateKbps(track.bitRate)
     val bitRateValue = stringResource(R.string.track_detail_bitrate_value, kbps)
+    val outputLabel = stringResource(R.string.track_detail_audio_output)
+    val outputOffloadLabel = stringResource(R.string.track_detail_output_offload)
+    val outputChannelCount = audioOutput?.channelCount ?: 0
+    val outputChannelLabel = when {
+        outputChannelCount <= 0 -> null
+        outputChannelCount == 1 -> stringResource(R.string.track_detail_output_mono)
+        outputChannelCount == 2 -> stringResource(R.string.track_detail_output_stereo)
+        else -> stringResource(R.string.track_detail_output_channels, outputChannelCount)
+    }
+    val outputValue = audioOutput?.let { info ->
+        buildList {
+            if (info.isOffload) add(outputOffloadLabel)
+            if (info.encoding.isNotBlank()) add(info.encoding)
+            formatSampleRateKHz(info.sampleRateHz)?.let(::add)
+            outputChannelLabel?.let(::add)
+        }.joinToString(" · ")
+    }.orEmpty()
+    val outputHint = when {
+        audioOutput == null || !audioOutput.isOffload -> null
+        audioOutput.isSleepingForOffload ->
+            stringResource(R.string.track_detail_output_offload_sleeping)
+        else -> stringResource(R.string.track_detail_output_offload_active)
+    }
     val fileSizeLabel = stringResource(R.string.track_detail_file_size)
     val pathLabel = stringResource(R.string.track_detail_path)
     val lyricsSourceLabel = stringResource(R.string.track_detail_lyrics_source)
@@ -367,6 +395,9 @@ internal fun TrackDetailBottomSheet(detail: TrackDetail, onDismiss: () -> Unit) 
         bitDepthValue,
         bitRateLabel,
         bitRateValue,
+        outputLabel,
+        outputValue,
+        outputHint,
         fileSizeLabel,
         pathLabel,
         lyricsSourceLabel,
@@ -379,7 +410,7 @@ internal fun TrackDetailBottomSheet(detail: TrackDetail, onDismiss: () -> Unit) 
         notSet,
         tapToCopy
     )
-    val rows = remember(detail, context, labels) {
+    val rows = remember(detail, audioOutput, context, labels) {
         buildList {
             if (track.albumName.isNotBlank()) {
                 add(TrackDetailItem("album", albumLabel, track.albumName))
@@ -414,6 +445,16 @@ internal fun TrackDetailBottomSheet(detail: TrackDetail, onDismiss: () -> Unit) 
             }
             if (kbps > 0) {
                 add(TrackDetailItem("bitrate", bitRateLabel, bitRateValue))
+            }
+            if (outputValue.isNotEmpty()) {
+                add(
+                    TrackDetailItem(
+                        "audio_output",
+                        outputLabel,
+                        outputValue,
+                        hint = outputHint
+                    )
+                )
             }
             if (detail.sizeBytes > 0L) {
                 add(

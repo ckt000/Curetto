@@ -25,6 +25,57 @@ internal data class RestoredPlaybackQueue(
     val originalQueue: List<TrackSummary>
 )
 
+internal sealed interface SavedQueueLoadResult {
+    data object Empty : SavedQueueLoadResult
+
+    data object Stale : SavedQueueLoadResult
+
+    data class Restored(val queue: RestoredPlaybackQueue) : SavedQueueLoadResult
+}
+
+internal suspend fun loadSavedPlaybackQueue(
+    localDeviceStateStore: LocalDeviceStateStore,
+    trackDao: TrackDao
+): SavedQueueLoadResult {
+    val saved = withContext(Dispatchers.IO) {
+        localDeviceStateStore.getLastPlaybackQueue()
+    } ?: return SavedQueueLoadResult.Empty
+    val (restoredQueue, originalQueue) = withContext(Dispatchers.IO) {
+        val uniqueIds = (saved.fileIds + saved.originalFileIds).distinct()
+        val byId = trackDao.getVisibleTrackProjectionsByIds(uniqueIds)
+            .associateBy { projection -> projection.fileId }
+        val queue = saved.fileIds.mapNotNull { fileId -> byId[fileId]?.toSummary() }
+        val original = saved.originalFileIds
+            .mapNotNull { fileId -> byId[fileId]?.toSummary() }
+            .ifEmpty { queue }
+        queue to original
+    }
+    if (restoredQueue.isEmpty()) return SavedQueueLoadResult.Stale
+    val orderMode = PlayOrderMode.entries.firstOrNull { it.name == saved.playOrderMode }
+        ?: PlayOrderMode.SEQUENTIAL
+    val repeatMode = RepeatMode.entries.firstOrNull { it.name == saved.repeatMode }
+        ?: RepeatMode.OFF
+    val resolvedIndex = if (saved.currentIndex in restoredQueue.indices &&
+        restoredQueue[saved.currentIndex].fileId == saved.currentFileId
+    ) {
+        saved.currentIndex
+    } else {
+        restoredQueue.indexOfFirst { it.fileId == saved.currentFileId }
+            .takeIf { it >= 0 }
+            ?: 0
+    }
+    return SavedQueueLoadResult.Restored(
+        RestoredPlaybackQueue(
+            queue = restoredQueue,
+            currentIndex = resolvedIndex,
+            orderMode = orderMode,
+            repeatMode = repeatMode,
+            currentTrack = restoredQueue[resolvedIndex],
+            originalQueue = originalQueue
+        )
+    )
+}
+
 /**
  * Serializes playback queue persistence off the main thread and coalesces redundant writes
  * by comparing the latest state against the last successfully queued snapshot.
@@ -98,50 +149,19 @@ internal class PlaybackQueuePersistence(
     }
 
     suspend fun loadSavedQueue(canRestore: () -> Boolean): RestoredPlaybackQueue? {
-        val saved = withContext(Dispatchers.IO) {
-            localDeviceStateStore.getLastPlaybackQueue()
-        } ?: return null
         if (!canRestore()) return null
-        val (restoredQueue, originalQueue) = withContext(Dispatchers.IO) {
-            val uniqueIds = (saved.fileIds + saved.originalFileIds).distinct()
-            val byId = trackDao.getVisibleTrackProjectionsByIds(uniqueIds)
-                .associateBy { projection -> projection.fileId }
-            val queue = saved.fileIds.mapNotNull { fileId -> byId[fileId]?.toSummary() }
-            val original = saved.originalFileIds
-                .mapNotNull { fileId -> byId[fileId]?.toSummary() }
-                .ifEmpty { queue }
-            queue to original
-        }
-        if (restoredQueue.isEmpty()) {
-            if (canRestore()) {
-                persistChannel.trySend(
-                    PersistCommand.ClearQueue(seq = null, onlyIfNoLocalInteraction = true)
-                )
+        return when (val result = loadSavedPlaybackQueue(localDeviceStateStore, trackDao)) {
+            SavedQueueLoadResult.Empty -> null
+            SavedQueueLoadResult.Stale -> {
+                if (canRestore()) {
+                    persistChannel.trySend(
+                        PersistCommand.ClearQueue(seq = null, onlyIfNoLocalInteraction = true)
+                    )
+                }
+                null
             }
-            return null
+            is SavedQueueLoadResult.Restored -> if (canRestore()) result.queue else null
         }
-        if (!canRestore()) return null
-        val orderMode = PlayOrderMode.entries.firstOrNull { it.name == saved.playOrderMode }
-            ?: PlayOrderMode.SEQUENTIAL
-        val repeatMode = RepeatMode.entries.firstOrNull { it.name == saved.repeatMode }
-            ?: RepeatMode.OFF
-        val resolvedIndex = if (saved.currentIndex in restoredQueue.indices &&
-            restoredQueue[saved.currentIndex].fileId == saved.currentFileId
-        ) {
-            saved.currentIndex
-        } else {
-            restoredQueue.indexOfFirst { it.fileId == saved.currentFileId }
-                .takeIf { it >= 0 }
-                ?: 0
-        }
-        return RestoredPlaybackQueue(
-            queue = restoredQueue,
-            currentIndex = resolvedIndex,
-            orderMode = orderMode,
-            repeatMode = repeatMode,
-            currentTrack = restoredQueue[resolvedIndex],
-            originalQueue = originalQueue
-        )
     }
 
     fun persistSnapshot(state: PlaybackState, originalQueue: List<TrackSummary>) {

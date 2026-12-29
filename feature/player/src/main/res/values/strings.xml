@@ -48,6 +48,13 @@
     </plurals>
     <string name="track_detail_bitrate">Bitrate</string>
     <string name="track_detail_bitrate_value">%1$d kbps</string>
+    <string name="track_detail_audio_output">Audio output</string>
+    <string name="track_detail_output_offload">Hardware Offload</string>
+    <string name="track_detail_output_offload_active">Hardware DSP offload active</string>
+    <string name="track_detail_output_offload_sleeping">DSP offload sleep active</string>
+    <string name="track_detail_output_mono">Mono</string>
+    <string name="track_detail_output_stereo">Stereo</string>
+    <string name="track_detail_output_channels">%1$d ch</string>
     <string name="track_detail_file_size">File size</string>
     <string name="track_detail_path">Path</string>
     <string name="track_detail_lyrics_source">Lyrics source</string>

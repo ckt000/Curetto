@@ -60,6 +60,14 @@ data class SleepTimerState(
     val stopAfterCurrentTrack: Boolean = false
 )
 
+data class AudioOutputInfo(
+    val encoding: String,
+    val sampleRateHz: Int,
+    val channelCount: Int,
+    val isOffload: Boolean,
+    val isSleepingForOffload: Boolean = false
+)
+
 data class PlaybackState(
     val currentTrack: TrackSummary? = null,
     val queue: List<TrackSummary> = emptyList(),

@@ -43,7 +43,6 @@ import androidx.window.core.layout.WindowSizeClass
 import app.curetto.player.core.designsystem.image.CurettoArtwork
 import app.curetto.player.core.model.LrcLine
 import app.curetto.player.core.model.PlaybackState
-import app.curetto.player.core.model.TrackDetail
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 
@@ -100,9 +99,7 @@ fun NowPlayingScreen(
         externalIsLyricsExpanded = isLyricsExpanded,
         onLyricsExpandedChange = onLyricsExpandedChange,
         onCollapse = onCollapse,
-        trackDetail = trackDetail,
         onOpenTrackDetail = onOpenTrackDetail,
-        onDismissTrackDetail = onDismissTrackDetail,
         onTogglePlayPause = onTogglePlayPause,
         onSeek = onSeek,
         onSkipNext = onSkipNext,
@@ -117,6 +114,15 @@ fun NowPlayingScreen(
         onCancelSleepTimer = onCancelSleepTimer,
         modifier = modifier
     )
+    val detail = trackDetail
+    if (detail != null) {
+        val audioOutput by viewModel.audioOutput.collectAsStateWithLifecycle()
+        TrackDetailBottomSheet(
+            detail = detail,
+            audioOutput = audioOutput,
+            onDismiss = onDismissTrackDetail
+        )
+    }
 }
 
 @Composable
@@ -126,10 +132,8 @@ private fun NowPlayingContent(
     isPresented: Boolean,
     externalIsLyricsExpanded: Boolean?,
     onLyricsExpandedChange: ((Boolean) -> Unit)?,
-    trackDetail: TrackDetail?,
     onCollapse: () -> Unit,
     onOpenTrackDetail: () -> Unit,
-    onDismissTrackDetail: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeek: (Long) -> Unit,
     onSkipNext: () -> Unit,
@@ -498,9 +502,5 @@ private fun NowPlayingContent(
                 onCancelSleepTimer()
             }
         )
-    }
-    val detail = trackDetail
-    if (detail != null) {
-        TrackDetailBottomSheet(detail = detail, onDismiss = onDismissTrackDetail)
     }
 }

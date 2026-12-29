@@ -16,14 +16,20 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionParameters.AudioOffloadPreferences
 import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.session.CacheBitmapLoader
+import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionResult
+import app.curetto.player.core.database.dao.TrackDao
+import app.curetto.player.core.datastore.LocalDeviceStateStore
 import app.curetto.player.core.model.PlayEndReason
 import app.curetto.player.core.model.PlayEventRecord
 import app.curetto.player.core.model.PreferencesRepository
@@ -45,6 +51,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.guava.asListenableFuture
+import kotlinx.coroutines.guava.future
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -74,6 +81,15 @@ class CurettoPlaybackService : MediaSessionService() {
 
     @Inject
     lateinit var sessionActivityIntentFactory: SessionActivityIntentFactory
+
+    @Inject
+    lateinit var localDeviceStateStore: LocalDeviceStateStore
+
+    @Inject
+    lateinit var trackDao: TrackDao
+
+    @Inject
+    lateinit var audioOutputMonitor: AudioOutputMonitor
 
     private lateinit var exoPlayer: ExoPlayer
     private lateinit var playEventTracker: PlayEventTracker
@@ -146,8 +162,13 @@ class CurettoPlaybackService : MediaSessionService() {
                     exoPlayer.pauseAtEndOfMediaItems = false
                 }
             } else if (playbackState == Player.STATE_IDLE) {
+                audioOutputMonitor.clear()
                 playEventTracker.onPlaybackStopped(PlayEndReason.STOPPED)
             }
+        }
+
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            mediaSession?.setMediaButtonPreferences(buildMediaButtonPreferences(repeatMode))
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -174,9 +195,43 @@ class CurettoPlaybackService : MediaSessionService() {
         }
     }
 
+    private val analyticsListener = object : AnalyticsListener {
+        override fun onAudioTrackInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            audioTrackConfig: AudioSink.AudioTrackConfig
+        ) {
+            audioOutputMonitor.onAudioTrackInitialized(
+                encoding = audioTrackConfig.encoding,
+                sampleRateHz = audioTrackConfig.sampleRate,
+                channelConfig = audioTrackConfig.channelConfig,
+                isOffload = audioTrackConfig.offload
+            )
+        }
+
+        override fun onAudioTrackReleased(
+            eventTime: AnalyticsListener.EventTime,
+            audioTrackConfig: AudioSink.AudioTrackConfig
+        ) {
+            audioOutputMonitor.onAudioTrackReleased(
+                encoding = audioTrackConfig.encoding,
+                sampleRateHz = audioTrackConfig.sampleRate,
+                channelConfig = audioTrackConfig.channelConfig,
+                isOffload = audioTrackConfig.offload
+            )
+        }
+    }
+
+    private val audioOffloadListener = object : ExoPlayer.AudioOffloadListener {
+        override fun onSleepingForOffloadChanged(isSleepingForOffload: Boolean) {
+            audioOutputMonitor.onSleepingForOffloadChanged(isSleepingForOffload)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
-        exoPlayer = ExoPlayer.Builder(this)
+        val renderersFactory = DefaultRenderersFactory(this)
+            .setEnableAudioFloatOutput(true)
+        exoPlayer = ExoPlayer.Builder(this, renderersFactory)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -184,6 +239,7 @@ class CurettoPlaybackService : MediaSessionService() {
                     .build(),
                 true
             )
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .setHandleAudioBecomingNoisy(true)
             .experimentalSetDynamicSchedulingEnabled(true)
             .build()
@@ -193,10 +249,13 @@ class CurettoPlaybackService : MediaSessionService() {
             onRecord = { record -> writePlayEvent(record) }
         )
         exoPlayer.addListener(playerListener)
+        exoPlayer.addAnalyticsListener(analyticsListener)
+        exoPlayer.addAudioOffloadListener(audioOffloadListener)
         applyAudioOffloadPreference(enabled = true)
         artworkBitmapLoader = ArtworkBitmapLoader(this)
         mediaSession = MediaSession.Builder(this, exoPlayer)
             .setCallback(sessionCallback)
+            .setMediaButtonPreferences(buildMediaButtonPreferences(exoPlayer.repeatMode))
             // Media3 asks for the same artwork on every notification update, so the loader is
             // wrapped in CacheBitmapLoader as recommended by MediaSession.Builder.setBitmapLoader.
             .setBitmapLoader(CacheBitmapLoader(artworkBitmapLoader))
@@ -225,6 +284,9 @@ class CurettoPlaybackService : MediaSessionService() {
         sleepTimerCoordinator.cancel()
         serviceScope.cancel()
         exoPlayer.removeListener(playerListener)
+        exoPlayer.removeAnalyticsListener(analyticsListener)
+        exoPlayer.removeAudioOffloadListener(audioOffloadListener)
+        audioOutputMonitor.clear()
         mediaSession?.release()
         mediaSession = null
         artworkBitmapLoader.release()
@@ -242,6 +304,7 @@ class CurettoPlaybackService : MediaSessionService() {
             val sessionCommandsBuilder = MediaSession.ConnectionResult
                 .DEFAULT_SESSION_COMMANDS
                 .buildUpon()
+                .add(SessionCommand(CMD_CYCLE_REPEAT_MODE, Bundle.EMPTY))
             if (isInternalController) {
                 sessionCommandsBuilder.add(SessionCommand(CMD_MARK_MANUAL_SELECTION, Bundle.EMPTY))
             }
@@ -255,12 +318,44 @@ class CurettoPlaybackService : MediaSessionService() {
             ).asListenableFuture()
         }
 
+        override fun onPlaybackResumption(
+            mediaSession: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            isForPlayback: Boolean
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> = serviceScope.future {
+            val result = loadSavedPlaybackQueue(localDeviceStateStore, trackDao)
+            if (result !is SavedQueueLoadResult.Restored) {
+                throw UnsupportedOperationException("No saved playback queue to resume")
+            }
+            val restored = result.queue
+            val mediaItems = withContext(Dispatchers.Default) {
+                restored.queue.map { track -> track.toMediaItem() }
+            }
+            exoPlayer.repeatMode = restored.repeatMode.toMedia3RepeatMode()
+            mediaSession.setMediaButtonPreferences(
+                buildMediaButtonPreferences(exoPlayer.repeatMode)
+            )
+            MediaSession.MediaItemsWithStartPosition(mediaItems, restored.currentIndex, 0L)
+        }
+
         override fun onCustomCommand(
             session: MediaSession,
             controller: MediaSession.ControllerInfo,
             customCommand: SessionCommand,
             args: Bundle
         ): ListenableFuture<SessionResult> {
+            if (customCommand.commandCode == SessionCommand.COMMAND_CODE_CUSTOM &&
+                customCommand.customAction == CMD_CYCLE_REPEAT_MODE
+            ) {
+                exoPlayer.repeatMode = when (exoPlayer.repeatMode) {
+                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                    else -> Player.REPEAT_MODE_OFF
+                }
+                return CompletableDeferred(
+                    SessionResult(SessionResult.RESULT_SUCCESS)
+                ).asListenableFuture()
+            }
             if (customCommand.commandCode == SessionCommand.COMMAND_CODE_CUSTOM &&
                 customCommand.customAction == CMD_MARK_MANUAL_SELECTION
             ) {
@@ -387,6 +482,23 @@ class CurettoPlaybackService : MediaSessionService() {
         exoPlayer.setTrackSelectionParameters(
             exoPlayer.trackSelectionParameters.buildUpon()
                 .setAudioOffloadPreferences(offloadPreferences)
+                .build()
+        )
+    }
+
+    private fun buildMediaButtonPreferences(repeatMode: Int): List<CommandButton> {
+        val (icon, labelRes) = when (repeatMode) {
+            Player.REPEAT_MODE_ALL ->
+                CommandButton.ICON_REPEAT_ALL to R.string.notification_repeat_all
+            Player.REPEAT_MODE_ONE ->
+                CommandButton.ICON_REPEAT_ONE to R.string.notification_repeat_one
+            else -> CommandButton.ICON_REPEAT_OFF to R.string.notification_repeat_off
+        }
+        return listOf(
+            CommandButton.Builder(icon)
+                .setDisplayName(getString(labelRes))
+                .setSessionCommand(SessionCommand(CMD_CYCLE_REPEAT_MODE, Bundle.EMPTY))
+                .setSlots(CommandButton.SLOT_OVERFLOW)
                 .build()
         )
     }

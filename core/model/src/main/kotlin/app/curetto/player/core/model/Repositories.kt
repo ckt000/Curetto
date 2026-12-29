@@ -157,6 +157,8 @@ interface PreferencesRepository {
 interface PlayerGateway {
     val playbackState: StateFlow<PlaybackState>
 
+    val audioOutput: StateFlow<AudioOutputInfo?>
+
     suspend fun playTracks(
         tracks: List<TrackSummary>,
         startIndex: Int = 0,
