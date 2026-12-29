@@ -743,12 +743,7 @@ private fun PosterArtistCard(artists: List<RankedArtistStat>, accent: Color) {
 }
 
 @Composable
-private fun PosterArtistRow(
-    rank: Int,
-    stat: RankedArtistStat,
-    maxPlayCount: Int,
-    accent: Color
-) {
+private fun PosterArtistRow(rank: Int, stat: RankedArtistStat, maxPlayCount: Int, accent: Color) {
     val isTopThree = rank <= 3
     val fraction = posterArtistBarFraction(stat.validPlayCount, maxPlayCount)
     val barShape = RoundedCornerShape(50)
