@@ -9,27 +9,36 @@ import org.junit.Test
 
 class JapaneseSortTextTest {
     @Test
-    fun detectsKanjiAndConvertsHiraganaToKatakana() {
+    fun detectsKanjiAndConvertsKanaScripts() {
         assertTrue(JapaneseSortText.containsKanji("夜に駆ける"))
         assertFalse(JapaneseSortText.containsKanji("あいうえお"))
         assertEquals("アイウエオ", JapaneseSortText.hiraganaToKatakana("あいうえお"))
         assertEquals("ガ", JapaneseSortText.hiraganaToKatakana("が"))
+        assertEquals("あいうえお", JapaneseSortText.katakanaToHiragana("アイウエオ"))
+        assertEquals("が", JapaneseSortText.katakanaToHiragana("ガ"))
+        assertEquals("ゔ", JapaneseSortText.katakanaToHiragana("ヴ"))
+        assertEquals("らーめん", JapaneseSortText.katakanaToHiragana("ラーメン"))
+        assertEquals("がっつ", JapaneseSortText.foldForKanaSearch("ｶﾞｯﾂ"))
+        assertTrue(JapaneseSortText.containsKanaInsensitive("プリキュア", "ぷりきゅあ"))
+        assertTrue(JapaneseSortText.containsKanaInsensitive("名探偵プリキュア", "名探偵プリキュア"))
+        assertFalse(JapaneseSortText.containsKanaInsensitive("プリキュア", ""))
         assertNull(JapaneseSortText.localSortKey("夜に駆ける"))
-        assertEquals("アイウ", JapaneseSortText.localSortKey("あいう"))
+        assertEquals("あいう", JapaneseSortText.localSortKey("あいう"))
     }
 
     @Test
-    fun preservesKatakanaDakutenHalfWidthFoldingAndPrecomposedHangul() {
-        assertEquals("ガッツ", JapaneseSortText.localSortKey("ガッツ"))
-        assertEquals("ガッツ", JapaneseSortText.localSortKey("ｶﾞｯﾂ"))
-        assertEquals("パピプペポ", JapaneseSortText.localSortKey("パピプペポ"))
+    fun preservesHiraganaDakutenHalfWidthFoldingAndPrecomposedHangul() {
+        assertEquals("がっつ", JapaneseSortText.localSortKey("ガッツ"))
+        assertEquals("がっつ", JapaneseSortText.localSortKey("ｶﾞｯﾂ"))
+        assertEquals("ぱぴぷぺぽ", JapaneseSortText.localSortKey("パピプペポ"))
         assertEquals("사랑", JapaneseSortText.localSortKey("사랑"))
-        assertEquals("cafe ガッツ", JapaneseSortText.localSortKey("Café ｶﾞｯﾂ"))
+        assertEquals("cafe がっつ", JapaneseSortText.localSortKey("Café ｶﾞｯﾂ"))
         assertTrue(JapaneseSortText.containsKatakana("ガッツ"))
         assertTrue(JapaneseSortText.containsKatakana("ｶﾞｯﾂ"))
         assertTrue(JapaneseSortText.containsHangul("사랑"))
-        assertEquals("abcガ", JapaneseSortText.normalizeReadingKey("ＡＢＣｶﾞ"))
-        assertEquals("ヨルニカケル", JapaneseSortText.normalizeReadingKey("よるにかける"))
+        assertEquals("abcが", JapaneseSortText.normalizeReadingKey("ＡＢＣｶﾞ"))
+        assertEquals("よるにかける", JapaneseSortText.normalizeReadingKey("よるにかける"))
+        assertEquals("よるにかける", JapaneseSortText.normalizeReadingKey("ヨルニカケル"))
     }
 
     @Test
@@ -37,6 +46,7 @@ class JapaneseSortTextTest {
         assertEquals("A", JapaneseSortText.sectionKey("apple"))
         assertEquals("あ", JapaneseSortText.sectionKey("アリス"))
         assertEquals("あ", JapaneseSortText.sectionKey("ヴァイオリン"))
+        assertEquals("あ", JapaneseSortText.sectionKey("ゔぁいおりん"))
         assertEquals("か", JapaneseSortText.sectionKey("ガール"))
         assertEquals("か", JapaneseSortText.sectionKey("ヵ"))
         assertEquals("か", JapaneseSortText.sectionKey("ヶ"))
@@ -89,6 +99,12 @@ class JapaneseSortTextTest {
         val e = JapaneseSortText.buildOrderKey("エ")
         assertTrue(u < vu)
         assertTrue(vu < e)
+
+        val hiraU = JapaneseSortText.buildOrderKey("う")
+        val hiraVu = JapaneseSortText.buildOrderKey("ゔ")
+        val hiraE = JapaneseSortText.buildOrderKey("え")
+        assertTrue(hiraU < hiraVu)
+        assertTrue(hiraVu < hiraE)
     }
 
     @Test

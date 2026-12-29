@@ -17,8 +17,8 @@ class SortKeyGeneratorTest {
     @Test
     fun storedTitleSortKeyWinsOverEmbeddedTag() {
         assertEquals(
-            "ナミダジャナイ",
-            SortKeyGenerator.generate("涙×", "Embedded Sort", "ナミダジャナイ")
+            "なみだじゃない",
+            SortKeyGenerator.generate("涙×", "Embedded Sort", "なみだじゃない")
         )
     }
 
@@ -30,10 +30,12 @@ class SortKeyGeneratorTest {
     }
 
     @Test
-    fun hiraganaOnlyTitleConvertsToFullWidthKatakana() {
-        assertEquals("アイウエオ", SortKeyGenerator.generate("あいうえお", null))
-        assertEquals("カタカナ", SortKeyGenerator.generate("かたかな", null))
-        assertEquals("ガ", SortKeyGenerator.generate("が", null))
+    fun kanaTitlesNormalizeToFullWidthHiragana() {
+        assertEquals("あいうえお", SortKeyGenerator.generate("アイウエオ", null))
+        assertEquals("あいうえお", SortKeyGenerator.generate("あいうえお", null))
+        assertEquals("かたかな", SortKeyGenerator.generate("カタカナ", null))
+        assertEquals("が", SortKeyGenerator.generate("ガ", null))
+        assertEquals("が", SortKeyGenerator.generate("が", null))
     }
 
     @Test
@@ -54,12 +56,12 @@ class SortKeyGeneratorTest {
             SortKeyGenerator.generateArtist("YOASOBI", "  YOASOBI  ")
         )
         assertEquals(
-            "アイミョン",
+            "あいみょん",
             SortKeyGenerator.generateArtist("あいみょん", null, null)
         )
         assertNull(SortKeyGenerator.generateArtist("米津玄師", null))
         assertEquals(
-            "ミヅキ",
+            "みづき",
             SortKeyGenerator.generateArtist("米津玄師", null, "ミヅキ")
         )
     }
@@ -127,14 +129,14 @@ class SortKeyGeneratorTest {
     }
 
     @Test
-    fun generateFoldsExplicitHiraganaSortKeyToKatakana() {
+    fun generateFoldsExplicitKatakanaSortKeyToHiragana() {
         assertEquals(
-            "ヨルニカケル",
-            SortKeyGenerator.generate("夜に駆ける", null, "よるにかける")
+            "よるにかける",
+            SortKeyGenerator.generate("夜に駆ける", null, "ヨルニカケル")
         )
         assertEquals(
-            "ヨネヅケンシ",
-            SortKeyGenerator.generateArtist("米津玄師", "よねづけんし")
+            "よねづけんし",
+            SortKeyGenerator.generateArtist("米津玄師", "ヨネヅケンシ")
         )
     }
 

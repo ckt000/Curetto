@@ -12,6 +12,7 @@ import app.curetto.player.core.model.ArtistSortField
 import app.curetto.player.core.model.ArtistSummary
 import app.curetto.player.core.model.FolderSummary
 import app.curetto.player.core.model.GenreSummary
+import app.curetto.player.core.model.JapaneseSortText
 import app.curetto.player.core.model.LibraryRepository
 import app.curetto.player.core.model.PagedTrackItem
 import app.curetto.player.core.model.PlayerGateway
@@ -100,9 +101,10 @@ class LibraryViewModel @Inject constructor(
         if (search.isEmpty()) {
             albums
         } else {
+            val folded = JapaneseSortText.foldForKanaSearch(search)
             albums.filter { album ->
-                album.albumName.contains(search, ignoreCase = true) ||
-                    album.displayArtist.contains(search, ignoreCase = true)
+                JapaneseSortText.containsKanaInsensitive(album.albumName, search, folded) ||
+                    JapaneseSortText.containsKanaInsensitive(album.displayArtist, search, folded)
             }
         }
     }
@@ -116,7 +118,11 @@ class LibraryViewModel @Inject constructor(
         if (search.isEmpty()) {
             artists
         } else {
-            artists.filter { artist -> artist.name.contains(search, ignoreCase = true) }
+            val folded = JapaneseSortText.foldForKanaSearch(search)
+            artists.filter { artist ->
+                JapaneseSortText.containsKanaInsensitive(artist.name, search, folded) ||
+                    JapaneseSortText.containsKanaInsensitive(artist.sortKey, search, folded)
+            }
         }
     }
         .flowOn(Dispatchers.Default)
@@ -129,9 +135,10 @@ class LibraryViewModel @Inject constructor(
         if (search.isEmpty()) {
             folders
         } else {
+            val folded = JapaneseSortText.foldForKanaSearch(search)
             folders.filter { folder ->
-                folder.folderName.contains(search, ignoreCase = true) ||
-                    folder.relativePath.contains(search, ignoreCase = true)
+                JapaneseSortText.containsKanaInsensitive(folder.folderName, search, folded) ||
+                    JapaneseSortText.containsKanaInsensitive(folder.relativePath, search, folded)
             }
         }
     }
@@ -149,7 +156,10 @@ class LibraryViewModel @Inject constructor(
         if (search.isEmpty()) {
             playlists
         } else {
-            playlists.filter { playlist -> playlist.name.contains(search, ignoreCase = true) }
+            val folded = JapaneseSortText.foldForKanaSearch(search)
+            playlists.filter { playlist ->
+                JapaneseSortText.containsKanaInsensitive(playlist.name, search, folded)
+            }
         }
     }
         .flowOn(Dispatchers.Default)
@@ -205,7 +215,11 @@ class LibraryViewModel @Inject constructor(
         if (search.isEmpty()) {
             artists
         } else {
-            artists.filter { artist -> artist.name.contains(search, ignoreCase = true) }
+            val folded = JapaneseSortText.foldForKanaSearch(search)
+            artists.filter { artist ->
+                JapaneseSortText.containsKanaInsensitive(artist.name, search, folded) ||
+                    JapaneseSortText.containsKanaInsensitive(artist.sortKey, search, folded)
+            }
         }
     }
         .flowOn(Dispatchers.Default)
@@ -218,7 +232,10 @@ class LibraryViewModel @Inject constructor(
         if (search.isEmpty()) {
             genres
         } else {
-            genres.filter { genre -> genre.name.contains(search, ignoreCase = true) }
+            val folded = JapaneseSortText.foldForKanaSearch(search)
+            genres.filter { genre ->
+                JapaneseSortText.containsKanaInsensitive(genre.name, search, folded)
+            }
         }
     }
         .flowOn(Dispatchers.Default)

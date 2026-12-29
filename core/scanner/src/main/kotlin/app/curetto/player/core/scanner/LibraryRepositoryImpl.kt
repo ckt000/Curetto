@@ -24,6 +24,7 @@ import app.curetto.player.core.model.ArtistSortField
 import app.curetto.player.core.model.ArtistSummary
 import app.curetto.player.core.model.FolderSummary
 import app.curetto.player.core.model.GenreSummary
+import app.curetto.player.core.model.JapaneseSortText
 import app.curetto.player.core.model.LibraryRepository
 import app.curetto.player.core.model.LrcLine
 import app.curetto.player.core.model.PagedTrackItem
@@ -756,9 +757,14 @@ private data class PlaylistSortPreference(
 internal fun TrackSummary.matchesSearchQuery(query: String): Boolean {
     val needle = query.trim()
     if (needle.isEmpty()) return false
-    return title.contains(needle, ignoreCase = true) ||
-        albumName.contains(needle, ignoreCase = true) ||
-        fileName.contains(needle, ignoreCase = true) ||
-        artists.any { it.contains(needle, ignoreCase = true) } ||
-        albumArtists.any { it.contains(needle, ignoreCase = true) }
+    val folded = JapaneseSortText.foldForKanaSearch(needle)
+    return JapaneseSortText.containsKanaInsensitive(title, needle, folded) ||
+        JapaneseSortText.containsKanaInsensitive(albumName, needle, folded) ||
+        JapaneseSortText.containsKanaInsensitive(fileName, needle, folded) ||
+        artists.any { JapaneseSortText.containsKanaInsensitive(it, needle, folded) } ||
+        albumArtists.any { JapaneseSortText.containsKanaInsensitive(it, needle, folded) } ||
+        sortKey?.let { JapaneseSortText.containsKanaInsensitive(it, needle, folded) } == true ||
+        artistSortKey?.let {
+            JapaneseSortText.containsKanaInsensitive(it, needle, folded)
+        } == true
 }

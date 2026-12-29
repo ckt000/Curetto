@@ -161,8 +161,8 @@ internal object McpToolSchemas {
                 trackFingerprint first, then semanticKey). Provide a
                 non-blank titleSortKey to clear missing state;
                 artistSortKey is optional. Use official full-width
-                Katakana for Japanese Kanji/ateji
-                (e.g. 「涙×」->「ナミダジャナイ」); do not transliterate
+                Hiragana for Japanese Kanji/ateji
+                (e.g. 「涙×」->「なみだじゃない」); do not transliterate
                 pure English titles.
             """.trimIndent().replace("\n", " ")
         )
@@ -262,7 +262,7 @@ internal object McpToolSchemas {
             put(
                 "titleSortKey",
                 stringProperty(
-                    "Title sort key (e.g. full-width Katakana reading); non-blank " +
+                    "Title sort key (e.g. full-width Hiragana reading); non-blank " +
                         "clears missing state"
                 )
             )

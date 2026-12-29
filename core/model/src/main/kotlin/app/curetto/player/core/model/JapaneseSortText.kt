@@ -13,9 +13,10 @@ data class CanonicalSortKey(val category: Int, val orderKey: String, val section
  * Pure-Kotlin Japanese sort-key helpers shared by the scanner, database, and UI layers.
  *
  * Kanji titles cannot be read without a dictionary or an external AI reading, so they return a
- * null local sort key and fall into the fallback section. Hiragana-only titles are converted to
- * full-width katakana with a direct code-point offset (no transliteration or pinyin guessing).
- * Katakana dakuten/handakuten and precomposed Hangul syllables are preserved in local keys.
+ * null local sort key and fall into the fallback section. Katakana titles (full-width and
+ * half-width via NFKC) are converted to full-width hiragana with a direct code-point offset (no
+ * transliteration or pinyin guessing). Hiragana dakuten/handakuten and precomposed Hangul
+ * syllables are preserved in local keys.
  */
 object JapaneseSortText {
     private val WHITESPACE = Regex("\\s+")
@@ -73,12 +74,36 @@ object JapaneseSortText {
         }
     }
 
+    fun katakanaToHiragana(text: String): String = buildString(text.length) {
+        for (char in text) {
+            append(if (char in '\u30A1'..'\u30F6') (char.code - 0x60).toChar() else char)
+        }
+    }
+
+    /** NFKC-folds [text] and maps full-width katakana to hiragana for kana-insensitive search. */
+    fun foldForKanaSearch(text: String): String {
+        if (text.isEmpty()) return ""
+        val nfkc = Normalizer.normalize(text, Normalizer.Form.NFKC)
+        return if (containsKatakana(nfkc)) katakanaToHiragana(nfkc) else nfkc
+    }
+
+    /** Returns true if [text] matches [rawQuery] directly or after kana/NFKC folding. */
+    fun containsKanaInsensitive(
+        text: String,
+        rawQuery: String,
+        foldedQuery: String = foldForKanaSearch(rawQuery)
+    ): Boolean {
+        if (rawQuery.isEmpty()) return false
+        return text.contains(rawQuery, ignoreCase = true) ||
+            foldForKanaSearch(text).contains(foldedQuery, ignoreCase = true)
+    }
+
     /** Returns null when the title contains kanji and therefore needs an external reading. */
     fun localSortKey(title: String): String? {
         if (title.isEmpty()) return ""
         if (containsKanji(title)) return null
         val nfkc = Normalizer.normalize(title, Normalizer.Form.NFKC)
-        val kanaFolded = if (containsHiragana(nfkc)) hiraganaToKatakana(nfkc) else nfkc
+        val kanaFolded = if (containsKatakana(nfkc)) katakanaToHiragana(nfkc) else nfkc
         val normalized = stripLatinCombiningMarks(kanaFolded)
         return normalizeKey(normalized).orEmpty()
     }
@@ -92,14 +117,15 @@ object JapaneseSortText {
 
     /**
      * Normalizes an explicit AI/manual reading key: NFKC-folds full-width ASCII letters/digits
-     * and half-width katakana, folds hiragana readings to full-width katakana, collapses
-     * whitespace, and lowercases Latin letters.
+     * and half-width katakana, folds full-width/half-width katakana readings to full-width
+     * hiragana (preserving dakuten/handakuten and precomposed Hangul), collapses whitespace, and
+     * lowercases Latin letters.
      */
     fun normalizeReadingKey(value: String?): String? {
         val trimmed = value?.trim().orEmpty()
         if (trimmed.isEmpty()) return null
         val nfkc = Normalizer.normalize(trimmed, Normalizer.Form.NFKC)
-        val kanaFolded = if (containsHiragana(nfkc)) hiraganaToKatakana(nfkc) else nfkc
+        val kanaFolded = if (containsKatakana(nfkc)) katakanaToHiragana(nfkc) else nfkc
         return WHITESPACE.replace(kanaFolded, " ").lowercase(Locale.ROOT).trim().ifEmpty { null }
     }
 

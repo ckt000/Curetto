@@ -66,8 +66,8 @@ internal fun buildMcpClientConfig(port: Int, token: String): String = buildJsonO
 internal const val SORT_KEY_INSTRUCTIONS: String =
     "Use get_missing_sort_keys to page through tracks missing a title sort key; upsert each " +
         "with trackFingerprint and a non-blank titleSortKey (artistSortKey is optional and does " +
-        "not clear missing state). Provide accurate official full-width Katakana readings for " +
-        "Japanese Kanji/ateji (e.g. 「涙×」->「ナミダジャナイ」); skip pure English or " +
+        "not clear missing state). Provide accurate official full-width Hiragana readings for " +
+        "Japanese Kanji/ateji (e.g. 「涙×」->「なみだじゃない」); skip pure English or " +
         "already-kana titles. Query playback statistics for a time range with get_playback_stats."
 
 internal fun buildSortKeyPrompt(): String =

@@ -32,6 +32,20 @@ class LibrarySearchMatchTest {
     }
 
     @Test
+    fun matchesKanaInsensitiveTitleAndSortKeys() {
+        val kanjiTrack = track(
+            title = "涙×",
+            sortKey = "なみだじゃない",
+            artistSortKey = "よねづけんし"
+        )
+        assertTrue(kanjiTrack.matchesSearchQuery("なみだ"))
+        assertTrue(kanjiTrack.matchesSearchQuery("よねづ"))
+
+        val katakanaTrack = track(title = "リキッド・アイス")
+        assertTrue(katakanaTrack.matchesSearchQuery("りきっど"))
+    }
+
+    @Test
     fun blankAndUnmatchedQueriesReturnFalse() {
         val track = track(title = "Midnight Sun")
 
@@ -45,7 +59,9 @@ class LibrarySearchMatchTest {
         albumName: String = "Album",
         fileName: String = "song.flac",
         artists: List<String> = listOf("Artist"),
-        albumArtists: List<String> = listOf("Album Artist")
+        albumArtists: List<String> = listOf("Album Artist"),
+        sortKey: String? = "title",
+        artistSortKey: String? = null
     ): TrackSummary = TrackSummary(
         fileId = 1L,
         trackFingerprint = "fp",
@@ -54,8 +70,8 @@ class LibrarySearchMatchTest {
         relativePath = "Music/sync/",
         fileName = fileName,
         title = title,
-        sortKey = "title",
-        artistSortKey = null,
+        sortKey = sortKey,
+        artistSortKey = artistSortKey,
         albumKey = "album",
         albumName = albumName,
         albumArtists = albumArtists,

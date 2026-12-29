@@ -215,7 +215,7 @@ class McpDispatcherTest {
         assertFalse(discoverResult.containsKey("serverInfo"))
         val instructions = discoverResult["instructions"]!!.jsonPrimitive.content
         assertTrue(instructions.startsWith("Use get_missing_sort_keys"))
-        assertTrue(instructions.contains("Provide accurate official full-width Katakana"))
+        assertTrue(instructions.contains("Provide accurate official full-width Hiragana"))
         assertTrue(instructions.contains("get_playback_stats"))
 
         val toolsList = request(

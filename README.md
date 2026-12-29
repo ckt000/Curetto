@@ -116,8 +116,8 @@ factory.
   `TITLESORT`/`ARTISTSORT` (`TSOT`/`TSOP`) tags, then local character normalization.
   Kanji titles without a reading stay `sortKey = null` with `needsSortKey = true` for
   the MCP Bridge add-on to resolve. In-memory track comparisons use the Japanese ICU
-  collator at PRIMARY strength (hiragana local sort keys are converted to full-width
-  katakana by code-point offset), while section labels come from
+  collator at PRIMARY strength (katakana sort keys are converted to full-width
+  hiragana by code-point offset), while section labels come from
   `JapaneseSortText.sectionKey` (`A-Z`, base-hiragana kana rows, Hangul, or fixed
   kanji/other buckets). `TrackDao` paged SQL queries instead order by first-code-point
   script category buckets (`CASE`) plus `COLLATE NOCASE` text comparison. Pinyin
