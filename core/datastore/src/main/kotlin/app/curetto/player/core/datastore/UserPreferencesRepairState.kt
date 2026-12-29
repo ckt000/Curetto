@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.map
 
 /**
  * Reports whether the `user_preferences.json` file was unreadable and has been replaced by its
- * corruption handler (or migrated from a corrupt legacy `.preferences_pb` file).
+ * corruption handler.
  *
  * The scan whitelist lives in that file, so a repair leaves the stored folder list unknown: the
  * repository then reports the documented default (`Music/sync/`) even though the user's real

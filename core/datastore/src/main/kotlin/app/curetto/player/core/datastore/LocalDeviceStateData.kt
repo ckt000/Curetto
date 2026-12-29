@@ -22,9 +22,8 @@ data class SavedPlaybackQueueData(
  * Typed JSON schema persisted in `local_device_state.json`.
  *
  * This file is deliberately excluded from cloud backup and device transfer.
- * [repairedFromCorruption] is written only by the store's `ReplaceFileCorruptionHandler` (or when
- * migrating a corrupt legacy `.preferences_pb` file) so `DeviceIdentityManager` never mistakes a
- * repaired file for a restored foreign database.
+ * [repairedFromCorruption] is written only by the store's `ReplaceFileCorruptionHandler` so
+ * `DeviceIdentityManager` never mistakes a repaired file for a restored foreign database.
  */
 @Serializable
 data class LocalDeviceStateData(

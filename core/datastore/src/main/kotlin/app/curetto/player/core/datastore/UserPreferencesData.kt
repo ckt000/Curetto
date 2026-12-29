@@ -31,9 +31,9 @@ import kotlinx.serialization.json.Json
  * fail deserialization. Sort directions remain nullable strings so an unknown or absent direction
  * resolves to the associated sort field's `defaultDirection` in [toUserPreferences].
  *
- * [repairedFromCorruption] is written only by the store's `ReplaceFileCorruptionHandler` (or when
- * migrating a corrupt legacy `.preferences_pb` file) so a repaired file stays distinguishable from
- * a fresh install until a non-empty whitelist is explicitly persisted.
+ * [repairedFromCorruption] is written only by the store's `ReplaceFileCorruptionHandler` so a
+ * repaired file stays distinguishable from a fresh install until a non-empty whitelist is
+ * explicitly persisted.
  */
 @Serializable
 data class UserPreferencesData(
