@@ -361,10 +361,12 @@ class SettingsViewModel @Inject constructor(
                         !newUriPersisted &&
                         rollbackPaths != null
                     ) {
-                        runCatching {
+                        try {
                             preferencesRepository.updateWhitelistPaths(forcePersist = true) {
                                 rollbackPaths
                             }
+                        } catch (_: Exception) {
+                            // Best-effort rollback; original failure is still surfaced to the user.
                         }
                     }
                     if (treeUriToSave != null && !newUriPersisted) {

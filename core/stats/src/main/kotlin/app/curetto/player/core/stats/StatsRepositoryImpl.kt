@@ -127,7 +127,11 @@ class StatsRepositoryImpl @Inject constructor(
         context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         trySend(Unit)
         awaitClose {
-            runCatching { context.unregisterReceiver(receiver) }
+            try {
+                context.unregisterReceiver(receiver)
+            } catch (_: IllegalArgumentException) {
+                // Receiver may already be unregistered.
+            }
         }
     }
 

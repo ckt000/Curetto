@@ -299,11 +299,13 @@ private fun launchPickerSafely(viewModel: SettingsViewModel, launch: () -> Unit)
 
 private fun releasePersistableGrants(context: Context, uriStrings: List<String>) {
     uriStrings.forEach { uriString ->
-        runCatching {
+        try {
             context.contentResolver.releasePersistableUriPermission(
                 uriString.toUri(),
                 Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
+        } catch (_: Exception) {
+            // Best-effort release; grant may already have been revoked.
         }
     }
 }
