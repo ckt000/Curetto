@@ -90,6 +90,110 @@ class MediaStoreScannerTest {
     }
 
     @Test
+    fun extractsSafTreePrefixAndRejectsInvalidUris() {
+        val docUri =
+            "content://com.android.externalstorage.documents/tree/primary%3AMusic/document/a.lrc"
+        val mixedCaseUri =
+            "CONTENT://Com.Example.Docs/TREE/Primary%3AMusic/document/b.ttml?mode=r#top"
+        val rootTreeUri = "content://com.example.docs/tree/root%3Aaudio"
+        val rootWithQuery = "content://com.example.docs/tree/root%3Aaudio?foo=1"
+        val rootWithFragment = "content://com.example.docs/tree/root%3Aaudio#bar"
+
+        assertEquals(
+            "content://com.android.externalstorage.documents/tree/primary%3amusic",
+            safTreePrefix(docUri)
+        )
+        assertEquals(
+            "content://com.example.docs/tree/primary%3amusic",
+            safTreePrefix(mixedCaseUri)
+        )
+        assertEquals(
+            "content://com.example.docs/tree/root%3aaudio",
+            safTreePrefix(rootTreeUri)
+        )
+        assertEquals(
+            "content://com.example.docs/tree/root%3aaudio",
+            safTreePrefix(rootWithQuery)
+        )
+        assertEquals(
+            "content://com.example.docs/tree/root%3aaudio",
+            safTreePrefix(rootWithFragment)
+        )
+        assertNull(safTreePrefix("content://com.example.docs/tree/"))
+        assertNull(safTreePrefix("content://com.example.docs/tree//document/a.lrc"))
+        assertNull(safTreePrefix("content://com.example.docs/tree/?foo=1"))
+        assertNull(safTreePrefix("content://com.example.docs/tree/#bar"))
+        assertNull(safTreePrefix("content:///tree/root"))
+        assertNull(safTreePrefix("content://auth?x=/tree/root"))
+        assertNull(safTreePrefix("content://media/external/file/42"))
+        assertNull(safTreePrefix("https://example.com/tree/a.lrc"))
+        assertNull(safTreePrefix("file:///storage/emulated/0/tree/a.lrc"))
+    }
+
+    @Test
+    fun resolvesPerTreeSafCompletenessAndAllIncompleteFlag() {
+        val key = "music/|song"
+        val treeAPrefix = "content://com.android.externalstorage.documents/tree/primary%3aa"
+        val treeBPrefix = "content://com.android.externalstorage.documents/tree/primary%3ab"
+        val treeAUri = "$treeAPrefix/document/a.lrc"
+        val treeBUri = "$treeBPrefix/document/b.lrc"
+        val mediaUri = "content://media/external/file/10"
+
+        val onlyTreeBIncomplete = ExternalLyricsScanResult(
+            files = emptyMap(),
+            mediaStoreComplete = true,
+            safAllIncomplete = false,
+            incompleteSafTreePrefixes = setOf(treeBPrefix)
+        )
+        assertNull(onlyTreeBIncomplete.resolveUri(key, treeAUri))
+        assertEquals(treeBUri, onlyTreeBIncomplete.resolveUri(key, treeBUri))
+        assertNull(onlyTreeBIncomplete.resolveUri(key, mediaUri))
+
+        val allSafIncomplete = ExternalLyricsScanResult(
+            files = emptyMap(),
+            mediaStoreComplete = true,
+            safAllIncomplete = true
+        )
+        assertEquals(treeAUri, allSafIncomplete.resolveUri(key, treeAUri))
+        assertEquals(treeBUri, allSafIncomplete.resolveUri(key, treeBUri))
+        assertNull(allSafIncomplete.resolveUri(key, mediaUri))
+    }
+
+    @Test
+    fun preservesHigherPriorityLyricsWhenExistingSourceIsIncomplete() {
+        val key = "music/|song"
+        val treeBPrefix = "content://com.android.externalstorage.documents/tree/primary%3ab"
+        val oldTtmlUri = "$treeBPrefix/document/song.ttml"
+        val oldLrcUri = "$treeBPrefix/document/song.lrc"
+        val freshLrcUri = "content://media/external/file/20.lrc"
+        val freshTtmlUri = "content://media/external/file/21.ttml"
+
+        val incompleteWithFreshLrc = ExternalLyricsScanResult(
+            files = mapOf(key to freshLrcUri),
+            mediaStoreComplete = true,
+            incompleteSafTreePrefixes = setOf(treeBPrefix),
+            priorities = mapOf(key to externalLyricsPriority(isTtml = false, isPending = false))
+        )
+        assertEquals(oldTtmlUri, incompleteWithFreshLrc.resolveUri(key, oldTtmlUri))
+
+        val incompleteWithFreshTtml = ExternalLyricsScanResult(
+            files = mapOf(key to freshTtmlUri),
+            mediaStoreComplete = true,
+            incompleteSafTreePrefixes = setOf(treeBPrefix),
+            priorities = mapOf(key to externalLyricsPriority(isTtml = true, isPending = false))
+        )
+        assertEquals(freshTtmlUri, incompleteWithFreshTtml.resolveUri(key, oldLrcUri))
+
+        val completeWithFreshLrc = ExternalLyricsScanResult(
+            files = mapOf(key to freshLrcUri),
+            mediaStoreComplete = true,
+            safAllIncomplete = false,
+            priorities = mapOf(key to externalLyricsPriority(isTtml = false, isPending = false))
+        )
+        assertEquals(freshLrcUri, completeWithFreshLrc.resolveUri(key, oldTtmlUri))
+    }
+
+    @Test
     fun resolveUriPreservesExistingUriOnlyForIncompleteSourceAndPrefersFreshMatch() {
         val key = "music/|song"
         val oldSafUri = "content://com.android.externalstorage.documents/tree/p/document/old.lrc"
@@ -99,7 +203,7 @@ class MediaStoreScannerTest {
         val complete = ExternalLyricsScanResult(
             files = emptyMap(),
             mediaStoreComplete = true,
-            safComplete = true
+            safAllIncomplete = false
         )
         assertNull(complete.resolveUri(key, oldSafUri))
         assertNull(complete.resolveUri(key, oldMediaUri))
@@ -108,7 +212,7 @@ class MediaStoreScannerTest {
         val safIncomplete = ExternalLyricsScanResult(
             files = emptyMap(),
             mediaStoreComplete = true,
-            safComplete = false
+            safAllIncomplete = true
         )
         assertEquals(oldSafUri, safIncomplete.resolveUri(key, oldSafUri))
         assertNull(safIncomplete.resolveUri(key, oldMediaUri))
@@ -117,7 +221,7 @@ class MediaStoreScannerTest {
         val mediaIncomplete = ExternalLyricsScanResult(
             files = emptyMap(),
             mediaStoreComplete = false,
-            safComplete = true
+            safAllIncomplete = false
         )
         assertNull(mediaIncomplete.resolveUri(key, oldSafUri))
         assertEquals(oldMediaUri, mediaIncomplete.resolveUri(key, oldMediaUri))
@@ -126,7 +230,7 @@ class MediaStoreScannerTest {
         val bothIncompleteWithFresh = ExternalLyricsScanResult(
             files = mapOf(key to freshUri),
             mediaStoreComplete = false,
-            safComplete = false
+            safAllIncomplete = true
         )
         assertEquals(freshUri, bothIncompleteWithFresh.resolveUri(key, oldSafUri))
         assertEquals(freshUri, bothIncompleteWithFresh.resolveUri(key, oldMediaUri))

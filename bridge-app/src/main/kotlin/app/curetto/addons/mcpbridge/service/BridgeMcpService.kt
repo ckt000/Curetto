@@ -241,7 +241,7 @@ class BridgeMcpService : Service() {
             // SecurityException must surface as runtime state, never as a process crash.
             val fallback = localizedContext().getString(R.string.service_error_start_failed)
             BridgeRuntime.onError(serviceGeneration, e.message ?: fallback)
-            stopSelfResult(startId)
+            stopSelf()
             return Service.START_NOT_STICKY
         }
         when {
@@ -275,10 +275,9 @@ class BridgeMcpService : Service() {
                         serviceGeneration,
                         localizedContext().getString(R.string.service_error_local_network)
                     )
-                    val stopped = stopSelfResult(currentStartId)
-                    if (!stopped && latestStartId != currentStartId) {
-                        stopSelf()
-                    }
+                    // BridgeRuntime.onError permanently closes serviceGeneration, so this
+                    // instance must exit even if a newer startId has already been queued.
+                    stopSelf()
                     return
                 }
                 val port = preferences.currentPort()
@@ -347,12 +346,9 @@ class BridgeMcpService : Service() {
                 }
                 val fallback = localizedContext().getString(R.string.service_error_start_failed)
                 BridgeRuntime.onError(serviceGeneration, e.message ?: fallback)
-                // BridgeRuntime.onError permanently closes serviceGeneration; if stopSelfResult
-                // reports a newer start raced in, stop cleanly so a fresh instance can start.
-                val stopped = stopSelfResult(currentStartId)
-                if (!stopped && latestStartId != currentStartId) {
-                    stopSelf()
-                }
+                // BridgeRuntime.onError permanently closes serviceGeneration, so this
+                // instance must exit even if a newer startId has already been queued.
+                stopSelf()
                 return
             }
         }

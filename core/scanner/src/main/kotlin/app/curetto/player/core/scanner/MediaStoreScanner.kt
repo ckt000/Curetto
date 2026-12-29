@@ -155,17 +155,20 @@ class MediaStoreScanner @Inject constructor(
             return ExternalLyricsScanResult(
                 files = emptyMap(),
                 mediaStoreComplete = true,
-                safComplete = true
+                safAllIncomplete = false,
+                incompleteSafTreePrefixes = emptySet()
             )
         }
         val result = HashMap<String, String>()
         val priorities = HashMap<String, Int>()
         val mediaStoreFailed = queryMediaStoreLrcFiles(prefixes, result, priorities)
-        val safComplete = querySafLrcFiles(prefixes, result, priorities)
+        val safStatus = querySafLrcFiles(prefixes, result, priorities)
         return ExternalLyricsScanResult(
             files = result,
             mediaStoreComplete = !mediaStoreFailed,
-            safComplete = safComplete
+            safAllIncomplete = safStatus.allIncomplete,
+            incompleteSafTreePrefixes = safStatus.incompleteTreePrefixes,
+            priorities = priorities
         )
     }
 
@@ -233,17 +236,26 @@ class MediaStoreScanner @Inject constructor(
         prefixes: List<String>,
         result: MutableMap<String, String>,
         priorities: MutableMap<String, Int>
-    ): Boolean {
+    ): SafLyricsScanStatus {
         val safTrees = try {
             localDeviceStateStore.getSafTreeUris()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            return false
+            return SafLyricsScanStatus(
+                allIncomplete = true,
+                incompleteTreePrefixes = emptySet()
+            )
         }
-        if (safTrees.isEmpty()) return true
+        if (safTrees.isEmpty()) {
+            return SafLyricsScanStatus(
+                allIncomplete = false,
+                incompleteTreePrefixes = emptySet()
+            )
+        }
         val visitedDocs = HashSet<String>()
-        val state = SafTraversalState()
+        val budget = SafTraversalBudget()
+        val incompleteTreePrefixes = HashSet<String>()
         for ((rawRoot, rawTreeUri) in safTrees) {
             currentCoroutineContext().ensureActive()
             val rootPrefix = LibraryPathMatcher.normalizeDirectoryPrefix(rawRoot) ?: continue
@@ -253,22 +265,30 @@ class MediaStoreScanner @Inject constructor(
                     prefix.startsWith(rootPrefix, ignoreCase = true)
             }
             if (!overlapsWhitelist) continue
-            if (state.remainingVisitedBudget <= 0 || state.remainingLyricsBudget <= 0) {
-                state.incomplete = true
-                break
+            val treePrefix = safTreePrefix(rawTreeUri)
+            if (budget.remainingVisited <= 0 || budget.remainingLyrics <= 0) {
+                if (treePrefix != null) {
+                    incompleteTreePrefixes.add(treePrefix)
+                }
+                continue
             }
             val treeUri = try {
                 rawTreeUri.toUri()
             } catch (_: RuntimeException) {
-                state.incomplete = true
+                if (treePrefix != null) {
+                    incompleteTreePrefixes.add(treePrefix)
+                }
                 continue
             }
             val rootDocId = try {
                 DocumentsContract.getTreeDocumentId(treeUri)
             } catch (_: RuntimeException) {
-                state.incomplete = true
+                if (treePrefix != null) {
+                    incompleteTreePrefixes.add(treePrefix)
+                }
                 continue
             }
+            val treeState = SafTreeState()
             traverseSafTree(
                 treeUri = treeUri,
                 parentDocId = rootDocId,
@@ -276,12 +296,22 @@ class MediaStoreScanner @Inject constructor(
                 depth = 0,
                 prefixes = prefixes,
                 visitedDocs = visitedDocs,
-                state = state,
+                budget = budget,
+                treeState = treeState,
                 result = result,
                 priorities = priorities
             )
+            if (treeState.incomplete) {
+                val effectivePrefix = treePrefix ?: safTreePrefix(treeUri.toString())
+                if (effectivePrefix != null) {
+                    incompleteTreePrefixes.add(effectivePrefix)
+                }
+            }
         }
-        return !state.incomplete
+        return SafLyricsScanStatus(
+            allIncomplete = false,
+            incompleteTreePrefixes = incompleteTreePrefixes
+        )
     }
 
     private suspend fun traverseSafTree(
@@ -291,23 +321,24 @@ class MediaStoreScanner @Inject constructor(
         depth: Int,
         prefixes: List<String>,
         visitedDocs: MutableSet<String>,
-        state: SafTraversalState,
+        budget: SafTraversalBudget,
+        treeState: SafTreeState,
         result: MutableMap<String, String>,
         priorities: MutableMap<String, Int>
     ) {
         if (depth > MAX_SAF_DEPTH) {
-            state.incomplete = true
+            treeState.incomplete = true
             return
         }
-        if (state.remainingVisitedBudget <= 0 || state.remainingLyricsBudget <= 0) {
-            state.incomplete = true
+        if (budget.remainingVisited <= 0 || budget.remainingLyrics <= 0) {
+            treeState.incomplete = true
             return
         }
         if (!visitedDocs.add("$treeUri|$parentDocId")) return
         val childrenUri = try {
             DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
         } catch (_: RuntimeException) {
-            state.incomplete = true
+            treeState.incomplete = true
             return
         }
         val projection = arrayOf(
@@ -318,15 +349,15 @@ class MediaStoreScanner @Inject constructor(
         val sortOrder = "${DocumentsContract.Document.COLUMN_DISPLAY_NAME} ASC"
         val subDirs = ArrayList<Pair<String, String>>()
         try {
-            val cursor = context.contentResolver.query(
-                childrenUri,
-                projection,
-                null,
-                null,
-                sortOrder
-            )
+            val cursor = try {
+                context.contentResolver.query(childrenUri, projection, null, null, sortOrder)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: RuntimeException) {
+                null
+            } ?: context.contentResolver.query(childrenUri, projection, null, null, null)
             if (cursor == null) {
-                state.incomplete = true
+                treeState.incomplete = true
                 return
             }
             cursor.use { activeCursor ->
@@ -341,11 +372,11 @@ class MediaStoreScanner @Inject constructor(
                 )
                 while (activeCursor.moveToNext()) {
                     currentCoroutineContext().ensureActive()
-                    if (state.remainingVisitedBudget <= 0) {
-                        state.incomplete = true
+                    if (budget.remainingVisited <= 0) {
+                        treeState.incomplete = true
                         return
                     }
-                    state.remainingVisitedBudget--
+                    budget.remainingVisited--
                     val docId = activeCursor.getStringOrNull(idIndex) ?: continue
                     val name = activeCursor.getStringOrNull(nameIndex) ?: continue
                     if (name.isBlank() || name == "." || name == ".." ||
@@ -356,7 +387,7 @@ class MediaStoreScanner @Inject constructor(
                     val mime = activeCursor.getStringOrNull(mimeIndex)
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                         if (depth >= MAX_SAF_DEPTH) {
-                            state.incomplete = true
+                            treeState.incomplete = true
                         } else {
                             subDirs.add(docId to "$relativeDir$name/")
                         }
@@ -370,15 +401,15 @@ class MediaStoreScanner @Inject constructor(
                         prefix.isEmpty() || relativeDir.startsWith(prefix, ignoreCase = true)
                     }
                     if (!inWhitelist) continue
-                    if (state.remainingLyricsBudget <= 0) {
-                        state.incomplete = true
+                    if (budget.remainingLyrics <= 0) {
+                        treeState.incomplete = true
                         return
                     }
-                    state.remainingLyricsBudget--
+                    budget.remainingLyrics--
                     val docUri = try {
                         DocumentsContract.buildDocumentUriUsingTree(treeUri, docId).toString()
                     } catch (_: RuntimeException) {
-                        state.incomplete = true
+                        treeState.incomplete = true
                         continue
                     }
                     val priority = externalLyricsPriority(isTtml = isTtml, isPending = false)
@@ -394,13 +425,13 @@ class MediaStoreScanner @Inject constructor(
         } catch (e: CancellationException) {
             throw e
         } catch (_: RuntimeException) {
-            state.incomplete = true
+            treeState.incomplete = true
             return
         }
         subDirs.sortBy { it.second }
         for ((docId, childDir) in subDirs) {
-            if (state.remainingVisitedBudget <= 0 || state.remainingLyricsBudget <= 0) {
-                state.incomplete = true
+            if (budget.remainingVisited <= 0 || budget.remainingLyrics <= 0) {
+                treeState.incomplete = true
                 return
             }
             traverseSafTree(
@@ -410,7 +441,8 @@ class MediaStoreScanner @Inject constructor(
                 depth = depth + 1,
                 prefixes = prefixes,
                 visitedDocs = visitedDocs,
-                state = state,
+                budget = budget,
+                treeState = treeState,
                 result = result,
                 priorities = priorities
             )
@@ -499,11 +531,17 @@ class MediaStoreScanner @Inject constructor(
     private fun Cursor.getIntOrNull(index: Int): Int? =
         if (index < 0 || isNull(index)) null else getInt(index)
 
-    private class SafTraversalState(
-        var remainingVisitedBudget: Int = MAX_SAF_VISITED_DOCUMENTS,
-        var remainingLyricsBudget: Int = MAX_SAF_LYRICS_FILES,
-        var incomplete: Boolean = false
+    private data class SafLyricsScanStatus(
+        val allIncomplete: Boolean,
+        val incompleteTreePrefixes: Set<String>
     )
+
+    private class SafTraversalBudget(
+        var remainingVisited: Int = MAX_SAF_VISITED_DOCUMENTS,
+        var remainingLyrics: Int = MAX_SAF_LYRICS_FILES
+    )
+
+    private class SafTreeState(var incomplete: Boolean = false)
 
     companion object {
         private const val MAX_SAF_DEPTH = 8
@@ -512,19 +550,74 @@ class MediaStoreScanner @Inject constructor(
     }
 }
 
-internal fun isSafLyricsUri(uri: String): Boolean =
-    uri.startsWith("content://", ignoreCase = true) && uri.contains("/tree/", ignoreCase = true)
+internal fun safTreePrefix(uri: String): String? {
+    val lower = uri.lowercase(Locale.ROOT)
+    if (!lower.startsWith("content://")) return null
+    val schemeEnd = "content://".length
+    val pathStart = lower.indexOf('/', startIndex = schemeEnd)
+    if (pathStart <= schemeEnd) return null
+    val authority = lower.substring(schemeEnd, pathStart)
+    if (authority.contains('?') || authority.contains('#')) return null
+    val treeMarker = "/tree/"
+    if (!lower.startsWith(treeMarker, startIndex = pathStart)) return null
+    val docIdStart = pathStart + treeMarker.length
+    var docIdEnd = docIdStart
+    while (docIdEnd < lower.length) {
+        val ch = lower[docIdEnd]
+        if (ch == '/' || ch == '?' || ch == '#') break
+        docIdEnd++
+    }
+    if (docIdEnd <= docIdStart) return null
+    return lower.substring(0, docIdEnd)
+}
+
+internal fun isSafLyricsUri(uri: String): Boolean = safTreePrefix(uri) != null
+
+internal fun inferredExternalLyricsPriority(uri: String): Int? {
+    val path = uri.substringBefore('#').substringBefore('?').lowercase(Locale.ROOT)
+    return when {
+        path.endsWith(".ttml") -> 3
+        path.endsWith(".lrc") -> 2
+        else -> null
+    }
+}
 
 internal data class ExternalLyricsScanResult(
     val files: Map<String, String>,
     val mediaStoreComplete: Boolean,
-    val safComplete: Boolean
+    val safAllIncomplete: Boolean = false,
+    val incompleteSafTreePrefixes: Set<String> = emptySet(),
+    val priorities: Map<String, Int> = emptyMap()
 ) {
     fun resolveUri(key: String, existingUri: String?): String? {
-        files[key]?.let { return it }
+        val existingSourceIncomplete = existingUri != null &&
+            isSourceIncomplete(existingUri)
+        val freshUri = files[key]
+        if (freshUri != null) {
+            if (existingUri != null && existingSourceIncomplete) {
+                val existingPriority = inferredExternalLyricsPriority(existingUri)
+                val freshPriority = priorities[key]
+                    ?: inferredExternalLyricsPriority(freshUri)
+                if (existingPriority != null &&
+                    freshPriority != null &&
+                    existingPriority > freshPriority
+                ) {
+                    return existingUri
+                }
+            }
+            return freshUri
+        }
         if (existingUri == null) return null
-        val keepExisting = if (isSafLyricsUri(existingUri)) !safComplete else !mediaStoreComplete
-        return if (keepExisting) existingUri else null
+        return if (existingSourceIncomplete) existingUri else null
+    }
+
+    private fun isSourceIncomplete(uri: String): Boolean {
+        val treePrefix = safTreePrefix(uri)
+        return if (treePrefix != null) {
+            safAllIncomplete || treePrefix in incompleteSafTreePrefixes
+        } else {
+            !mediaStoreComplete
+        }
     }
 }
 
