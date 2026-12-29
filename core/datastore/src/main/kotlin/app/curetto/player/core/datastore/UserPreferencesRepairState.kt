@@ -37,5 +37,5 @@ class UserPreferencesRepairStateImpl @Inject constructor(
         dataStore.data.first().repairedFromCorruption
 
     override fun observeRepairedFromCorruption(): Flow<Boolean> =
-        dataStore.data.map(UserPreferencesData::repairedFromCorruption)
+        dataStore.data.map { data -> data.repairedFromCorruption }
 }

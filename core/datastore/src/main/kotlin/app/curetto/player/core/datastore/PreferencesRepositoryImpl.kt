@@ -40,10 +40,10 @@ class PreferencesRepositoryImpl @Inject constructor(
                 throw exception
             }
         }
-        .map(UserPreferencesData::toUserPreferences)
+        .map { data -> data.toUserPreferences() }
 
     override fun observePreferencesRepaired(): Flow<Boolean> =
-        dataStore.data.map(UserPreferencesData::repairedFromCorruption)
+        dataStore.data.map { data -> data.repairedFromCorruption }
 
     override suspend fun readPreferences(): UserPreferences =
         dataStore.data.first().toUserPreferences()

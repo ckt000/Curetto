@@ -61,10 +61,11 @@ private val Context.bridgeDataStore: DataStore<BridgePreferencesData> by dataSto
 class BridgePreferences(context: Context) {
     private val appContext = context.applicationContext
 
-    val port: Flow<Int> = appContext.bridgeDataStore.data.map(BridgePreferencesData::port)
+    val port: Flow<Int> = appContext.bridgeDataStore.data.map { data -> data.port }
 
-    val bearerToken: Flow<String> =
-        appContext.bridgeDataStore.data.map(BridgePreferencesData::bearerToken)
+    val bearerToken: Flow<String> = appContext.bridgeDataStore.data.map { data ->
+        data.bearerToken
+    }
 
     val idleTimeoutMinutes: Flow<Int> = appContext.bridgeDataStore.data.map { data ->
         sanitizeIdleTimeoutMinutes(data.idleTimeoutMinutes)
