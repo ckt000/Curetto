@@ -1,0 +1,254 @@
+package app.curetto.player.core.playback
+
+import android.util.Log
+import app.curetto.player.core.database.dao.TrackDao
+import app.curetto.player.core.database.toSummary
+import app.curetto.player.core.datastore.LocalDeviceStateStore
+import app.curetto.player.core.datastore.SavedPlaybackQueue
+import app.curetto.player.core.model.PlayOrderMode
+import app.curetto.player.core.model.PlaybackState
+import app.curetto.player.core.model.RepeatMode
+import app.curetto.player.core.model.TrackSummary
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+internal data class RestoredPlaybackQueue(
+    val queue: List<TrackSummary>,
+    val currentIndex: Int,
+    val orderMode: PlayOrderMode,
+    val repeatMode: RepeatMode,
+    val currentTrack: TrackSummary
+)
+
+/**
+ * Serializes playback queue persistence off the main thread and coalesces redundant writes
+ * by comparing the latest state against the last successfully queued snapshot.
+ */
+internal class PlaybackQueuePersistence(
+    private val scope: CoroutineScope,
+    private val localDeviceStateStore: LocalDeviceStateStore,
+    private val trackDao: TrackDao,
+    private val canClearQueue: () -> Boolean
+) {
+    private val persistChannel = Channel<PersistCommand>(Channel.UNLIMITED)
+    private var latestPersistSeq: Long = 0L
+    private var lastPersistedQueueIds: List<Long> = emptyList()
+    private var lastPersistedCurrentFileId: Long? = null
+    private var lastPersistedCurrentIndex: Int = -1
+    private var lastPersistedOrderMode: PlayOrderMode? = null
+    private var lastPersistedRepeatMode: RepeatMode? = null
+    private var lastPersistedQueue: List<TrackSummary>? = null
+
+    fun start() {
+        scope.launch(Dispatchers.IO) {
+            for (command in persistChannel) {
+                try {
+                    executePersistCommand(command)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (error: Exception) {
+                    Log.w(TAG, "Unable to persist playback queue state", error)
+                    if (command.seq != null) {
+                        withContext(Dispatchers.Main.immediate) {
+                            if (command.seq == latestPersistSeq) {
+                                resetSnapshot()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun resetSnapshot() {
+        lastPersistedQueue = null
+        lastPersistedQueueIds = emptyList()
+        lastPersistedCurrentFileId = null
+        lastPersistedCurrentIndex = -1
+        lastPersistedOrderMode = null
+        lastPersistedRepeatMode = null
+    }
+
+    fun markRestored(restored: RestoredPlaybackQueue) {
+        lastPersistedQueueIds = restored.queue.map { it.fileId }
+        lastPersistedCurrentFileId = restored.currentTrack.fileId
+        lastPersistedCurrentIndex = restored.currentIndex
+        lastPersistedOrderMode = restored.orderMode
+        lastPersistedRepeatMode = restored.repeatMode
+        lastPersistedQueue = restored.queue
+    }
+
+    suspend fun loadSavedQueue(canRestore: () -> Boolean): RestoredPlaybackQueue? {
+        val saved = withContext(Dispatchers.IO) {
+            localDeviceStateStore.getLastPlaybackQueue()
+        } ?: return null
+        if (!canRestore()) return null
+        val restoredQueue = withContext(Dispatchers.IO) {
+            val uniqueIds = saved.fileIds.distinct()
+            val byId = trackDao.getVisibleTrackProjectionsByIds(uniqueIds)
+                .associateBy { projection -> projection.fileId }
+            saved.fileIds.mapNotNull { fileId -> byId[fileId]?.toSummary() }
+        }
+        if (restoredQueue.isEmpty()) {
+            if (canRestore()) {
+                persistChannel.trySend(
+                    PersistCommand.ClearQueue(seq = null, onlyIfNoLocalInteraction = true)
+                )
+            }
+            return null
+        }
+        if (!canRestore()) return null
+        val orderMode = PlayOrderMode.entries.firstOrNull { it.name == saved.playOrderMode }
+            ?: PlayOrderMode.SEQUENTIAL
+        val repeatMode = RepeatMode.entries.firstOrNull { it.name == saved.repeatMode }
+            ?: RepeatMode.OFF
+        val resolvedIndex = if (saved.currentIndex in restoredQueue.indices &&
+            restoredQueue[saved.currentIndex].fileId == saved.currentFileId
+        ) {
+            saved.currentIndex
+        } else {
+            restoredQueue.indexOfFirst { it.fileId == saved.currentFileId }
+                .takeIf { it >= 0 }
+                ?: 0
+        }
+        return RestoredPlaybackQueue(
+            queue = restoredQueue,
+            currentIndex = resolvedIndex,
+            orderMode = orderMode,
+            repeatMode = repeatMode,
+            currentTrack = restoredQueue[resolvedIndex]
+        )
+    }
+
+    fun persistSnapshot(state: PlaybackState) {
+        val currentId = state.currentTrack?.fileId
+        val currentIndex = state.currentIndex
+        val orderMode = state.playOrderMode
+        val repeatMode = state.repeatMode
+        if (state.queue === lastPersistedQueue) {
+            if (lastPersistedQueueIds.isNotEmpty()) {
+                persistCurrentAndModes(currentId, currentIndex, orderMode, repeatMode)
+            }
+            return
+        }
+        val ids = state.queue.map { track -> track.fileId }
+        if (ids.isEmpty()) {
+            lastPersistedQueue = state.queue
+            if (lastPersistedQueueIds.isNotEmpty()) {
+                val seq = ++latestPersistSeq
+                lastPersistedQueueIds = emptyList()
+                lastPersistedCurrentFileId = null
+                lastPersistedCurrentIndex = -1
+                lastPersistedOrderMode = null
+                lastPersistedRepeatMode = null
+                persistChannel.trySend(
+                    PersistCommand.ClearQueue(seq = seq, onlyIfNoLocalInteraction = false)
+                )
+            }
+            return
+        }
+        if (ids != lastPersistedQueueIds) {
+            val seq = ++latestPersistSeq
+            val resolvedCurrentId = currentId ?: ids.first()
+            lastPersistedQueue = state.queue
+            lastPersistedQueueIds = ids
+            lastPersistedCurrentFileId = resolvedCurrentId
+            lastPersistedCurrentIndex = currentIndex
+            lastPersistedOrderMode = orderMode
+            lastPersistedRepeatMode = repeatMode
+            val savedQueue = SavedPlaybackQueue(
+                fileIds = ids,
+                currentFileId = resolvedCurrentId,
+                playOrderMode = orderMode.name,
+                repeatMode = repeatMode.name,
+                currentIndex = currentIndex
+            )
+            persistChannel.trySend(
+                PersistCommand.SaveQueue(seq = seq, queue = savedQueue)
+            )
+            return
+        }
+        lastPersistedQueue = state.queue
+        persistCurrentAndModes(currentId, currentIndex, orderMode, repeatMode)
+    }
+
+    private suspend fun executePersistCommand(command: PersistCommand) {
+        when (command) {
+            is PersistCommand.SaveQueue -> {
+                localDeviceStateStore.saveLastPlaybackQueue(command.queue)
+            }
+            is PersistCommand.UpdateState -> {
+                localDeviceStateStore.updateLastQueueState(
+                    currentFileId = command.currentFileId,
+                    currentIndex = command.currentIndex,
+                    playOrderMode = command.orderMode,
+                    repeatMode = command.repeatMode
+                )
+            }
+            is PersistCommand.ClearQueue -> {
+                val shouldClear = if (command.onlyIfNoLocalInteraction) {
+                    withContext(Dispatchers.Main.immediate) { canClearQueue() }
+                } else {
+                    true
+                }
+                if (shouldClear) {
+                    localDeviceStateStore.saveLastPlaybackQueue(null)
+                }
+            }
+        }
+    }
+
+    private fun persistCurrentAndModes(
+        currentId: Long?,
+        currentIndex: Int,
+        orderMode: PlayOrderMode,
+        repeatMode: RepeatMode
+    ) {
+        val resolvedCurrentId = currentId ?: return
+        if (resolvedCurrentId != lastPersistedCurrentFileId ||
+            currentIndex != lastPersistedCurrentIndex ||
+            orderMode != lastPersistedOrderMode ||
+            repeatMode != lastPersistedRepeatMode
+        ) {
+            val seq = ++latestPersistSeq
+            lastPersistedCurrentFileId = resolvedCurrentId
+            lastPersistedCurrentIndex = currentIndex
+            lastPersistedOrderMode = orderMode
+            lastPersistedRepeatMode = repeatMode
+            persistChannel.trySend(
+                PersistCommand.UpdateState(
+                    seq = seq,
+                    currentFileId = resolvedCurrentId,
+                    currentIndex = currentIndex,
+                    orderMode = orderMode,
+                    repeatMode = repeatMode
+                )
+            )
+        }
+    }
+
+    private sealed interface PersistCommand {
+        val seq: Long?
+
+        data class SaveQueue(override val seq: Long, val queue: SavedPlaybackQueue) : PersistCommand
+
+        data class UpdateState(
+            override val seq: Long,
+            val currentFileId: Long,
+            val currentIndex: Int,
+            val orderMode: PlayOrderMode,
+            val repeatMode: RepeatMode
+        ) : PersistCommand
+
+        data class ClearQueue(override val seq: Long?, val onlyIfNoLocalInteraction: Boolean) :
+            PersistCommand
+    }
+
+    private companion object {
+        const val TAG = "PlayerGateway"
+    }
+}

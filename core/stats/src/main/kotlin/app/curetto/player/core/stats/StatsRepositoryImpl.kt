@@ -50,7 +50,7 @@ class StatsRepositoryImpl @Inject constructor(
     private val playEventDao: PlayEventDao,
     private val trackDao: TrackDao
 ) : StatsRepository {
-    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+    @OptIn(ExperimentalCoroutinesApi::class)
     override fun observeRecapReport(period: StatsPeriod): Flow<RecapReport> {
         val tracks = trackDao.observeAllTrackProjections()
             .map { projections -> projections.map { projection -> projection.toSummary() } }
