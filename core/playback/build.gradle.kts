@@ -17,8 +17,6 @@ dependencies {
     api(libs.androidx.media3.session)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.guava)
-    // ArtworkBitmapLoader builds Media3's ListenableFuture with MoreExecutors.
-    implementation(libs.guava)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

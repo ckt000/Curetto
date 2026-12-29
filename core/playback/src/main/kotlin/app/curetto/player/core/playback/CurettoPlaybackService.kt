@@ -27,11 +27,11 @@ import app.curetto.player.core.model.PlayEndReason
 import app.curetto.player.core.model.PlayEventRecord
 import app.curetto.player.core.model.PreferencesRepository
 import app.curetto.player.core.model.StatsRepository
-import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.guava.asListenableFuture
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -242,14 +243,14 @@ class CurettoPlaybackService : MediaSessionService() {
             if (isInternalController) {
                 sessionCommandsBuilder.add(SessionCommand(CMD_MARK_MANUAL_SELECTION, Bundle.EMPTY))
             }
-            return Futures.immediateFuture(
+            return CompletableDeferred(
                 MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
                     .setAvailableSessionCommands(sessionCommandsBuilder.build())
                     .setAvailablePlayerCommands(
                         MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
                     )
                     .build()
-            )
+            ).asListenableFuture()
         }
 
         override fun onCustomCommand(
@@ -263,9 +264,9 @@ class CurettoPlaybackService : MediaSessionService() {
             ) {
                 if (controller.uid != Process.myUid()) {
                     Log.w(TAG, "Denied $CMD_MARK_MANUAL_SELECTION from uid=${controller.uid}")
-                    return Futures.immediateFuture(
+                    return CompletableDeferred(
                         SessionResult(SessionError.ERROR_PERMISSION_DENIED)
-                    )
+                    ).asListenableFuture()
                 }
                 val expectedMediaId = args.getString(ARG_EXPECTED_MEDIA_ID)
                     ?.takeIf { it.isNotBlank() }
@@ -281,7 +282,9 @@ class CurettoPlaybackService : MediaSessionService() {
                     pendingManualMediaId = expectedMediaId
                     pendingManualSelectionAtMs = SystemClock.elapsedRealtime()
                 }
-                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                return CompletableDeferred(
+                    SessionResult(SessionResult.RESULT_SUCCESS)
+                ).asListenableFuture()
             }
             return super.onCustomCommand(session, controller, customCommand, args)
         }

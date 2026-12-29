@@ -11,38 +11,41 @@ import androidx.annotation.OptIn
 import androidx.core.graphics.scale
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
-import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.SettableFuture
 import java.io.IOException
 import java.nio.ByteBuffer
-import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
-import java.util.concurrent.RejectedExecutionException
-import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.guava.asListenableFuture
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * Asynchronous [BitmapLoader] for media notifications. It decodes embedded artwork from the
  * audio file first, falls back to decoding the URI as a plain image, and always returns a
  * bitmap whose longest edge is at most [MAX_ARTWORK_SIZE] pixels.
  *
- * Decoding executes on a dedicated background thread so Media3 notification updates never
- * block the main thread. Superseded requests cancel cleanly, and a small LRU cache speeds up
- * repeated lookups.
+ * Decoding executes on a single-parallelism background coroutine dispatcher so Media3
+ * notification updates never block the main thread. Superseded requests cancel cleanly, and a
+ * small LRU cache speeds up repeated lookups.
  */
 @OptIn(UnstableApi::class)
 internal class ArtworkBitmapLoader(context: Context) : BitmapLoader {
     private val appContext: Context = context.applicationContext
     private val resolver: ContentResolver = appContext.contentResolver
-    private val requestGeneration = AtomicLong(0L)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val activeJob = AtomicReference<Job?>(null)
+    private val released = AtomicBoolean(false)
     private val bitmapCache = LruCache<String, Bitmap>(MAX_CACHE_ENTRIES)
-    private val executor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "curetto-notification-artwork").apply {
-            isDaemon = true
-            priority = Thread.NORM_PRIORITY - 1
-        }
-    }
 
     override fun supportsMimeType(mimeType: String): Boolean = mimeType.startsWith("image/")
 
@@ -65,8 +68,9 @@ internal class ArtworkBitmapLoader(context: Context) : BitmapLoader {
     }
 
     fun release() {
-        requestGeneration.incrementAndGet()
-        executor.shutdownNow()
+        released.set(true)
+        activeJob.getAndSet(null)?.cancel()
+        scope.cancel()
         synchronized(bitmapCache) {
             bitmapCache.evictAll()
         }
@@ -76,41 +80,55 @@ internal class ArtworkBitmapLoader(context: Context) : BitmapLoader {
         if (cacheKey != null) {
             val cached = synchronized(bitmapCache) { bitmapCache.get(cacheKey) }
             if (cached != null && !cached.isRecycled) {
-                return Futures.immediateFuture(cached)
+                return CompletableDeferred(cached).asListenableFuture()
             }
         }
-        if (executor.isShutdown) {
-            return Futures.immediateCancelledFuture()
+        if (released.get() || !scope.isActive) {
+            return cancelledFuture()
         }
-        val generation = requestGeneration.incrementAndGet()
-        val resultFuture = SettableFuture.create<Bitmap>()
-        try {
-            executor.execute {
-                if (generation != requestGeneration.get() || resultFuture.isCancelled) {
-                    resultFuture.cancel(false)
-                    return@execute
-                }
-                try {
-                    val bitmap = loader()
-                    if (cacheKey != null && !bitmap.isRecycled) {
-                        synchronized(bitmapCache) {
+        val result = CompletableDeferred<Bitmap>()
+        val job = scope.launch {
+            try {
+                ensureActive()
+                val bitmap = loader()
+                ensureActive()
+                if (cacheKey != null && !bitmap.isRecycled) {
+                    synchronized(bitmapCache) {
+                        if (!released.get()) {
                             bitmapCache.put(cacheKey, bitmap)
                         }
                     }
-                    if (generation != requestGeneration.get()) {
-                        resultFuture.cancel(false)
-                    } else {
-                        resultFuture.set(bitmap)
-                    }
-                } catch (error: Throwable) {
-                    resultFuture.setException(error)
                 }
+                result.complete(bitmap)
+            } catch (cancellation: CancellationException) {
+                result.cancel(cancellation)
+                throw cancellation
+            } catch (error: Throwable) {
+                result.completeExceptionally(error)
             }
-        } catch (_: RejectedExecutionException) {
-            resultFuture.cancel(false)
         }
-        return resultFuture
+        result.invokeOnCompletion { cause ->
+            if (cause is CancellationException) {
+                job.cancel(cause)
+            }
+        }
+        job.invokeOnCompletion { cause ->
+            activeJob.compareAndSet(job, null)
+            if (cause is CancellationException && result.isActive) {
+                result.cancel(cause)
+            }
+        }
+        activeJob.getAndSet(job)?.cancel()
+        if (released.get()) {
+            activeJob.compareAndSet(job, null)
+            job.cancel()
+            result.cancel()
+        }
+        return result.asListenableFuture()
     }
+
+    private fun cancelledFuture(): ListenableFuture<Bitmap> =
+        CompletableDeferred<Bitmap>().apply { cancel() }.asListenableFuture()
 
     private fun decodeEmbeddedArtwork(uri: Uri): Bitmap? {
         val scheme = uri.scheme
