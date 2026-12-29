@@ -6,6 +6,7 @@ import app.curetto.player.core.designsystem.R
 import app.curetto.player.core.model.TrackSummary
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** Formats a duration as `m:ss` or `h:mm:ss`. Negative values keep their magnitude. */
 fun formatDurationMs(durationMs: Long): String {
@@ -55,6 +56,27 @@ fun formatArtists(track: TrackSummary, fallbackArtist: String): String {
         track.albumArtists.map(String::trim).filter(String::isNotEmpty)
     }
     return names.joinToString(separator = " / ").ifEmpty { fallbackArtist }
+}
+
+/** Formats a byte count using decimal (1000-based) units matching Android Storage. */
+fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 B"
+    return when {
+        bytes < 1_000L -> String.format(Locale.ROOT, "%d B", bytes)
+        bytes < 1_000_000L -> String.format(Locale.ROOT, "%.1f KB", bytes / 1_000.0)
+        bytes < 1_000_000_000L -> String.format(Locale.ROOT, "%.1f MB", bytes / 1_000_000.0)
+        bytes < 1_000_000_000_000L ->
+            String.format(Locale.ROOT, "%.1f GB", bytes / 1_000_000_000.0)
+        else -> String.format(Locale.ROOT, "%.2f TB", bytes / 1_000_000_000_000.0)
+    }
+}
+
+/** Formats a share fraction in `[0, 1]` as a compact integer percentage label. */
+fun formatSharePercent(share: Float): String = when {
+    share.isNaN() || share <= 0f -> "0%"
+    share < 0.01f -> "<1%"
+    share >= 1f -> "100%"
+    else -> "${(share * 100f).roundToInt().coerceIn(1, 99)}%"
 }
 
 /** [formatArtists] with the localized unknown-artist fallback, for use in Compose UI. */

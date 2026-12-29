@@ -94,6 +94,8 @@ interface FilterRepository {
 interface StatsRepository {
     fun observeRecapReport(period: StatsPeriod): Flow<RecapReport>
 
+    fun observeLibraryStorageReport(): Flow<LibraryStorageReport>
+
     suspend fun recordPlayEvent(event: PlayEventRecord)
 }
 

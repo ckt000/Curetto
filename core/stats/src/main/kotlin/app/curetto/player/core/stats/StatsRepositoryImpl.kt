@@ -9,6 +9,7 @@ import app.curetto.player.core.database.dao.TrackDao
 import app.curetto.player.core.database.toEntity
 import app.curetto.player.core.database.toRecord
 import app.curetto.player.core.database.toSummary
+import app.curetto.player.core.model.LibraryStorageReport
 import app.curetto.player.core.model.PlayEventRecord
 import app.curetto.player.core.model.RecapReport
 import app.curetto.player.core.model.StatsPeriod
@@ -101,6 +102,12 @@ class StatsRepositoryImpl @Inject constructor(
             }
             .flowOn(Dispatchers.Default)
     }
+
+    override fun observeLibraryStorageReport(): Flow<LibraryStorageReport> =
+        trackDao.observeStorageRows()
+            .map { rows -> LibraryStorageStatsCalculator.calculate(rows) }
+            .distinctUntilChanged()
+            .flowOn(Dispatchers.Default)
 
     override suspend fun recordPlayEvent(event: PlayEventRecord) {
         playEventDao.insert(event.toEntity())

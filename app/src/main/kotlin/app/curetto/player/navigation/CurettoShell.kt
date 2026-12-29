@@ -299,7 +299,11 @@ internal fun CurettoShell(
                                 key = StatsHomeKey,
                                 contentKey = STATS_ROOT_CONTENT_KEY
                             ) {
-                                StatsScreen()
+                                StatsScreen(
+                                    onOpenSettings = {
+                                        activeDestination = RootDestination.SETTINGS
+                                    }
+                                )
                             }
                             entry(
                                 key = SettingsHomeKey,

@@ -64,4 +64,33 @@
     <string name="export_save_failed">保存海报失败</string>
     <string name="export_share_cache_failed">无法创建分享缓存目录</string>
     <string name="share_chooser_title">分享 Recap</string>
+    <string name="stats_library_subtitle">查看媒体库格式与音质存储分布</string>
+    <string name="stats_tab_listening">聆听</string>
+    <string name="stats_tab_library">媒体库</string>
+    <string name="storage_include_subfolders">包含子目录</string>
+    <string name="storage_manage_folders_cd">管理扫描目录</string>
+    <string name="stats_library_tracks_label">曲目</string>
+    <string name="stats_library_size_label">占用空间</string>
+    <string name="stats_library_duration_label">总时长</string>
+    <plurals name="storage_excluded_tracks_count">
+        <item quantity="other">已排除 %1$d 首</item>
+    </plurals>
+    <string name="stats_library_empty_title">暂无已索引曲目</string>
+    <string name="stats_library_empty_body">前往设置添加扫描目录后，即可查看格式与音质分布统计。</string>
+    <string name="stats_library_open_settings">前往设置</string>
+    <string name="storage_format_stats_title">格式分布</string>
+    <string name="storage_format_chart_cd">音频格式分布环形图</string>
+    <string name="storage_quality_stats_title">音质分布</string>
+    <string name="storage_quality_chart_cd">音频音质分布环形图</string>
+    <string name="quality_tier_hi_res">Hi-Res</string>
+    <string name="quality_tier_lossless">无损 (SQ)</string>
+    <string name="quality_tier_hq">高品质 (HQ)</string>
+    <string name="quality_tier_standard">标准</string>
+    <string name="quality_tier_unknown">未知</string>
+    <string name="storage_metric_count">数量</string>
+    <string name="storage_metric_size">大小</string>
+    <plurals name="storage_tracks_short">
+        <item quantity="other">%1$d 首</item>
+    </plurals>
+    <string name="storage_table_all">全部</string>
 </resources>

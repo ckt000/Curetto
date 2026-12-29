@@ -20,6 +20,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,6 +39,7 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -48,19 +52,25 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
- * Listening statistics destination: period switcher, recap metric cards, Top 10
- * tracks/artists/albums and a 9:21 share poster preview with gallery export and system sharing.
+ * Listening and library storage statistics destination: period switcher, recap metric cards,
+ * Top 10 tracks/artists/albums, share poster export, and library format/quality breakdowns.
  */
 @Composable
-fun StatsScreen(modifier: Modifier = Modifier) {
+fun StatsScreen(
+    modifier: Modifier = Modifier,
+    onOpenSettings: () -> Unit = {}
+) {
     val viewModel: StatsViewModel = hiltViewModel()
     val selectedPeriod by viewModel.selectedPeriod.collectAsStateWithLifecycle()
     val report by viewModel.report.collectAsStateWithLifecycle()
+    val storageReport by viewModel.storageReport.collectAsStateWithLifecycle()
+    val whitelistPaths by viewModel.whitelistPaths.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val posterLayer = rememberGraphicsLayer()
 
+    var selectedTab by rememberSaveable { mutableStateOf(StatsTab.LISTENING) }
     var exportInProgress by remember { mutableStateOf(false) }
     var showCustomRangeDialog by rememberSaveable { mutableStateOf(false) }
     var customStartUtcMillis by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -153,66 +163,145 @@ fun StatsScreen(modifier: Modifier = Modifier) {
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = stringResource(R.string.stats_subtitle),
+                            text = stringResource(
+                                when (selectedTab) {
+                                    StatsTab.LISTENING -> R.string.stats_subtitle
+                                    StatsTab.LIBRARY -> R.string.stats_library_subtitle
+                                }
+                            ),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                item(key = "period") {
-                    PeriodSelector(
-                        selectedPeriod = selectedPeriod,
-                        onSelectPeriod = viewModel::selectPeriod,
-                        onCustomClick = { showCustomRangeDialog = true }
-                    )
+                item(key = "tabs") {
+                    SingleChoiceSegmentedButtonRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                    ) {
+                        StatsTab.entries.forEachIndexed { index, tab ->
+                            SegmentedButton(
+                                selected = selectedTab == tab,
+                                onClick = { selectedTab = tab },
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = index,
+                                    count = StatsTab.entries.size
+                                ),
+                                label = {
+                                    Text(
+                                        text = stringResource(
+                                            when (tab) {
+                                                StatsTab.LISTENING -> R.string.stats_tab_listening
+                                                StatsTab.LIBRARY -> R.string.stats_tab_library
+                                            }
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            )
+                        }
+                    }
                 }
-                val currentReport = report
-                when {
-                    currentReport == null -> {
-                        item(key = "loading") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(48.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                CircularProgressIndicator()
+                if (selectedTab == StatsTab.LISTENING) {
+                    item(key = "period") {
+                        PeriodSelector(
+                            selectedPeriod = selectedPeriod,
+                            onSelectPeriod = viewModel::selectPeriod,
+                            onCustomClick = { showCustomRangeDialog = true }
+                        )
+                    }
+                    val currentReport = report
+                    when {
+                        currentReport == null -> {
+                            item(key = "loading") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(48.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator()
+                                }
+                            }
+                        }
+                        !currentReport.hasListeningData() -> {
+                            item(key = "empty") {
+                                EmptyStatsCard()
+                            }
+                        }
+                        else -> {
+                            item(key = "summary") {
+                                SummarySection(report = currentReport)
+                            }
+                            item(key = "tracks") {
+                                TopTracksSection(tracks = currentReport.topTracks)
+                            }
+                            item(key = "artists") {
+                                TopArtistsSection(artists = currentReport.topArtists)
+                            }
+                            item(key = "albums") {
+                                TopAlbumsSection(albums = currentReport.topAlbums)
+                            }
+                            item(key = "poster") {
+                                PosterSection(
+                                    report = currentReport,
+                                    periodLabel = periodLabel(currentReport.period),
+                                    layer = posterLayer,
+                                    exporting = exportInProgress,
+                                    onSave = { startPosterExport(share = false) },
+                                    onShare = { startPosterExport(share = true) }
+                                )
                             }
                         }
                     }
-                    !currentReport.hasListeningData() -> {
-                        item(key = "empty") {
-                            EmptyStatsCard()
+                } else {
+                    val currentStorage = storageReport
+                    when {
+                        currentStorage == null -> {
+                            item(key = "storage_loading") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(48.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    CircularProgressIndicator()
+                                }
+                            }
                         }
-                    }
-                    else -> {
-                        item(key = "summary") {
-                            SummarySection(report = currentReport)
-                        }
-                        item(key = "tracks") {
-                            TopTracksSection(tracks = currentReport.topTracks)
-                        }
-                        item(key = "artists") {
-                            TopArtistsSection(artists = currentReport.topArtists)
-                        }
-                        item(key = "albums") {
-                            TopAlbumsSection(albums = currentReport.topAlbums)
-                        }
-                        item(key = "poster") {
-                            PosterSection(
-                                report = currentReport,
-                                periodLabel = periodLabel(currentReport.period),
-                                layer = posterLayer,
-                                exporting = exportInProgress,
-                                onSave = { startPosterExport(share = false) },
-                                onShare = { startPosterExport(share = true) }
-                            )
+                        else -> {
+                            item(key = "storage_overview") {
+                                LibraryStorageOverviewCard(
+                                    whitelistPaths = whitelistPaths,
+                                    report = currentStorage,
+                                    onOpenSettings = onOpenSettings
+                                )
+                            }
+                            if (currentStorage.totalTrackCount == 0) {
+                                item(key = "storage_empty") {
+                                    EmptyLibraryStorageCard(onOpenSettings = onOpenSettings)
+                                }
+                            } else {
+                                item(key = "storage_formats") {
+                                    AudioFormatStatisticsCard(report = currentStorage)
+                                }
+                                item(key = "storage_qualities") {
+                                    AudioQualityStatisticsCard(report = currentStorage)
+                                }
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+private enum class StatsTab {
+    LISTENING,
+    LIBRARY
 }
 
 private fun RecapReport.hasListeningData(): Boolean =

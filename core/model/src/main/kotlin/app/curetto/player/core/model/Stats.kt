@@ -85,3 +85,36 @@ data class RecapReport(
     val topArtists: List<RankedArtistStat>,
     val topAlbums: List<RankedAlbumStat>
 )
+
+enum class AudioQualityTier {
+    HI_RES,
+    LOSSLESS,
+    HIGH_QUALITY,
+    STANDARD,
+    UNKNOWN
+}
+
+data class FormatStatBucket(
+    val format: String,
+    val trackCount: Int,
+    val totalSizeBytes: Long,
+    val countShare: Float,
+    val sizeShare: Float
+)
+
+data class QualityStatBucket(
+    val tier: AudioQualityTier,
+    val trackCount: Int,
+    val totalSizeBytes: Long,
+    val countShare: Float,
+    val sizeShare: Float
+)
+
+data class LibraryStorageReport(
+    val totalTrackCount: Int,
+    val excludedTrackCount: Int,
+    val totalSizeBytes: Long,
+    val totalDurationMs: Long,
+    val formatBuckets: List<FormatStatBucket>,
+    val qualityBuckets: List<QualityStatBucket>
+)

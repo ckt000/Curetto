@@ -80,6 +80,37 @@ class AudioFormattingTest {
         assertEquals("Album Artist", formatArtists(onlyBlankArtists, "Unknown"))
     }
 
+    @Test
+    fun formatFileSizeHandlesZeroNegativeAndDecimalUnitBoundaries() {
+        assertEquals("0 B", formatFileSize(-1L))
+        assertEquals("0 B", formatFileSize(0L))
+        assertEquals("999 B", formatFileSize(999L))
+        assertEquals("1.0 KB", formatFileSize(1_000L))
+        assertEquals("1000.0 KB", formatFileSize(999_999L))
+        assertEquals("1.0 MB", formatFileSize(1_000_000L))
+        assertEquals("1.5 MB", formatFileSize(1_500_000L))
+        assertEquals("1000.0 MB", formatFileSize(999_999_999L))
+        assertEquals("1.0 GB", formatFileSize(1_000_000_000L))
+        assertEquals("1000.0 GB", formatFileSize(999_999_999_999L))
+        assertEquals("1.00 TB", formatFileSize(1_000_000_000_000L))
+        assertEquals("2.35 TB", formatFileSize(2_350_000_000_000L))
+    }
+
+    @Test
+    fun formatSharePercentHandlesEdgeCasesAndRounding() {
+        assertEquals("0%", formatSharePercent(Float.NaN))
+        assertEquals("0%", formatSharePercent(-0.2f))
+        assertEquals("0%", formatSharePercent(0f))
+        assertEquals("<1%", formatSharePercent(0.0001f))
+        assertEquals("<1%", formatSharePercent(0.0099f))
+        assertEquals("1%", formatSharePercent(0.01f))
+        assertEquals("42%", formatSharePercent(0.424f))
+        assertEquals("43%", formatSharePercent(0.426f))
+        assertEquals("99%", formatSharePercent(0.999f))
+        assertEquals("100%", formatSharePercent(1f))
+        assertEquals("100%", formatSharePercent(1.2f))
+    }
+
     private fun track(
         format: String = "FLAC",
         sampleRate: Int = 44_100,

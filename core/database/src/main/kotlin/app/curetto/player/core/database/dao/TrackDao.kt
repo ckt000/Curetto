@@ -215,6 +215,19 @@ data class TrackSortKeyBridgeRow(
     val isExcluded: Boolean
 )
 
+/** Minimal row for library storage, format, and quality statistics. */
+data class TrackStorageRow(
+    val format: String,
+    val sampleRate: Int,
+    val bitRate: Int,
+    val bitDepth: Int,
+    val isHiRes: Boolean,
+    val sizeBytes: Long,
+    val durationMs: Long,
+    val isExcluded: Boolean,
+    val isForceIncluded: Boolean
+)
+
 @Dao
 @DaoReturnTypeConverters(PagingSourceDaoReturnTypeConverter::class)
 interface TrackDao {
@@ -483,6 +496,12 @@ interface TrackDao {
 
     @Query("SELECT genres FROM tracks WHERE " + VISIBLE_TRACK_FILTER)
     fun observeVisibleGenres(): Flow<List<TrackGenresRow>>
+
+    @Query(
+        "SELECT format, sampleRate, bitRate, bitDepth, isHiRes, sizeBytes, durationMs, " +
+            "isExcluded, isForceIncluded FROM tracks"
+    )
+    fun observeStorageRows(): Flow<List<TrackStorageRow>>
 
     @Query("SELECT " + TRACK_SUMMARY_COLUMNS + " FROM tracks" + DEFAULT_TITLE_ORDER_BY)
     suspend fun getAllTrackProjections(): List<TrackSummaryProjection>
