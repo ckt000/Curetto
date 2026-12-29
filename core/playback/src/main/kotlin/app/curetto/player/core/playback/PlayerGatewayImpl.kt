@@ -108,7 +108,7 @@ class PlayerGatewayImpl @Inject constructor(
             )
         )
 
-    private val playerListener = object : Player.Listener {
+    private val playerListener: Player.Listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             val controller = connector.currentController ?: return
             if (player !== controller) return
@@ -159,7 +159,7 @@ class PlayerGatewayImpl @Inject constructor(
         }
     }
 
-    private val connector = MediaControllerConnector(
+    private val connector: MediaControllerConnector = MediaControllerConnector(
         context = context,
         playerListener = playerListener,
         getRestoredState = { mutablePlayerState.value },
