@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.PowerManager
-import androidx.core.content.ContextCompat
 import app.curetto.addons.R
 import app.curetto.addons.mcpbridge.data.CurettoIpcClient
 import app.curetto.addons.mcpbridge.data.IpcPing
@@ -82,8 +81,7 @@ internal fun isIgnoringBatteryOptimizations(context: Context): Boolean {
 }
 
 internal fun hasNotificationPermission(context: Context): Boolean =
-    ContextCompat.checkSelfPermission(
-        context,
+    context.checkSelfPermission(
         Manifest.permission.POST_NOTIFICATIONS
     ) == PackageManager.PERMISSION_GRANTED
 
@@ -92,8 +90,7 @@ internal fun hasNotificationPermission(context: Context): Boolean =
  * `ACCESS_LOCAL_NETWORK` runtime permission.
  */
 internal fun hasLocalNetworkPermission(context: Context): Boolean =
-    ContextCompat.checkSelfPermission(
-        context,
+    context.checkSelfPermission(
         Manifest.permission.ACCESS_LOCAL_NETWORK
     ) == PackageManager.PERMISSION_GRANTED
 

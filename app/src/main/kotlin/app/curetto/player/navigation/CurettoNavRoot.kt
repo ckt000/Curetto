@@ -2,6 +2,7 @@ package app.curetto.player.navigation
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.view.WindowInsetsController
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -59,9 +60,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toDrawable
-import androidx.core.view.WindowCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -297,10 +296,12 @@ private fun WindowAppearanceSync(darkTheme: Boolean) {
     SideEffect {
         val window = activity?.window ?: return@SideEffect
         window.setBackgroundDrawable(windowBackground)
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !darkTheme
-            isAppearanceLightNavigationBars = !darkTheme
-        }
+        val appearanceMask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        window.insetsController?.setSystemBarsAppearance(
+            if (darkTheme) 0 else appearanceMask,
+            appearanceMask
+        )
     }
 }
 
@@ -389,8 +390,7 @@ private fun CurettoShell(
     LaunchedEffect(isPlaying) {
         if (isPlaying && !notificationPrompted) {
             notificationPrompted = true
-            val granted = ContextCompat.checkSelfPermission(
-                context,
+            val granted = context.checkSelfPermission(
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {

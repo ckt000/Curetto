@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import androidx.core.content.ContextCompat
 import app.curetto.player.core.database.dao.PlayEventDao
 import app.curetto.player.core.database.dao.TrackDao
 import app.curetto.player.core.database.toEntity
@@ -118,12 +117,7 @@ class StatsRepositoryImpl @Inject constructor(
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_DATE_CHANGED)
         }
-        ContextCompat.registerReceiver(
-            context,
-            receiver,
-            filter,
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
+        context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
         trySend(Unit)
         awaitClose {
             runCatching { context.unregisterReceiver(receiver) }

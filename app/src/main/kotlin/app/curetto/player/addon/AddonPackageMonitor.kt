@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import androidx.core.content.ContextCompat
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -39,12 +38,7 @@ class AddonPackageMonitor @Inject constructor(@ApplicationContext private val co
                 addAction(Intent.ACTION_PACKAGE_RESTARTED)
                 addDataScheme("package")
             }
-            ContextCompat.registerReceiver(
-                context,
-                receiver,
-                filter,
-                ContextCompat.RECEIVER_NOT_EXPORTED
-            )
+            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
             registered = true
         }
     }

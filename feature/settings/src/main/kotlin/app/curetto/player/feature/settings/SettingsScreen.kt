@@ -44,7 +44,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -285,8 +284,7 @@ fun SettingsScreen(
 }
 
 private fun hasReadMediaImagesPermission(context: Context): Boolean =
-    ContextCompat.checkSelfPermission(
-        context,
+    context.checkSelfPermission(
         Manifest.permission.READ_MEDIA_IMAGES
     ) == PackageManager.PERMISSION_GRANTED
 

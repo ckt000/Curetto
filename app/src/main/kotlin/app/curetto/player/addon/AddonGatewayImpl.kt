@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Bundle
-import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import app.curetto.addon.api.AddonActionResponse
 import app.curetto.addon.api.AddonCodec
@@ -173,7 +172,7 @@ class AddonGatewayImpl @Inject constructor(
             .setComponent(ComponentName(packageName, serviceClassName))
             .putExtra(AddonContract.EXTRA_LOCALE_TAG, resolveLocaleTag(localeTag))
         return try {
-            ContextCompat.startForegroundService(context, intent)
+            context.startForegroundService(intent)
             AddonStartResult.Started
         } catch (error: RuntimeException) {
             mapStartFailure(error)

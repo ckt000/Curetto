@@ -11,8 +11,6 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.SystemClock
 import android.provider.Settings
-import androidx.core.app.NotificationCompat
-import androidx.core.app.ServiceCompat
 import androidx.core.net.toUri
 import app.curetto.addon.api.AddonContract
 import app.curetto.addons.R
@@ -230,8 +228,7 @@ class BridgeMcpService : Service() {
             }
         }
         try {
-            ServiceCompat.startForeground(
-                this,
+            startForeground(
                 NOTIFICATION_ID,
                 buildNotification(activePort, activeLocaleTag),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
@@ -423,7 +420,7 @@ class BridgeMcpService : Service() {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle(localized.getString(R.string.notification_title))
             .setContentText(
@@ -434,13 +431,14 @@ class BridgeMcpService : Service() {
             )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setCategory(Notification.CATEGORY_SERVICE)
             .setContentIntent(openPendingIntent)
             .addAction(
-                0,
-                localized.getString(R.string.notification_stop),
-                stopPendingIntent
+                Notification.Action.Builder(
+                    null,
+                    localized.getString(R.string.notification_stop),
+                    stopPendingIntent
+                ).build()
             )
             .build()
     }

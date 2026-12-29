@@ -503,13 +503,16 @@ class SortKeyBridgeProvider : ContentProvider() {
         putString(RESULT_KEY, json)
     }
 
-    @Suppress("DEPRECATION")
     private fun Bundle.requireLongExtra(key: String): Long {
-        val value = get(key)
-        if (value !is Long) {
+        if (!containsKey(key)) {
             throw IllegalArgumentException("$key must be a Long epoch millisecond value")
         }
-        return value
+        val first = getLong(key, 0L)
+        val second = getLong(key, 1L)
+        if (first != second) {
+            throw IllegalArgumentException("$key must be a Long epoch millisecond value")
+        }
+        return first
     }
 
     private fun JsonObject.optionalString(key: String, maxLength: Int): String? {

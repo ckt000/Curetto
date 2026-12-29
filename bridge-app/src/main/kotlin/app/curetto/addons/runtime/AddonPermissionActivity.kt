@@ -9,7 +9,6 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import app.curetto.addon.api.AddonContract
 import app.curetto.addons.R
@@ -219,10 +218,7 @@ class AddonPermissionActivity : ComponentActivity() {
         if (!shouldStart) return
         serviceStartHandled = true
         try {
-            ContextCompat.startForegroundService(
-                this,
-                Intent(this, BridgeMcpService::class.java)
-            )
+            startForegroundService(Intent(this, BridgeMcpService::class.java))
         } catch (error: RuntimeException) {
             // ForegroundServiceStartNotAllowedException (IllegalStateException) or
             // SecurityException must never crash this transparent activity when the system
