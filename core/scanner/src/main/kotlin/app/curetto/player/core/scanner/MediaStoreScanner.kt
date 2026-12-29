@@ -147,7 +147,7 @@ class MediaStoreScanner @Inject constructor(
      * priority entry wins: published `.ttml`, published `.lrc`, pending `.ttml`, then pending
      * `.lrc`.
      */
-    suspend fun queryLrcFiles(whitelistPaths: List<String>): ExternalLyricsScanResult {
+    internal suspend fun queryLrcFiles(whitelistPaths: List<String>): ExternalLyricsScanResult {
         val prefixes = whitelistPaths
             .mapNotNull { LibraryPathMatcher.normalizeDirectoryPrefix(it) }
             .distinct()
