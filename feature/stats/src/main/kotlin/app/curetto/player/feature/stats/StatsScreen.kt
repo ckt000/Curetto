@@ -56,10 +56,7 @@ import kotlinx.coroutines.launch
  * Top 10 tracks/artists/albums, share poster export, and library format/quality breakdowns.
  */
 @Composable
-fun StatsScreen(
-    modifier: Modifier = Modifier,
-    onOpenSettings: () -> Unit = {}
-) {
+fun StatsScreen(modifier: Modifier = Modifier, onOpenSettings: () -> Unit = {}) {
     val viewModel: StatsViewModel = hiltViewModel()
     val selectedPeriod by viewModel.selectedPeriod.collectAsStateWithLifecycle()
     val report by viewModel.report.collectAsStateWithLifecycle()

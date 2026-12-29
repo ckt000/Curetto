@@ -94,8 +94,10 @@ object LibraryStorageStatsCalculator {
         row.isHiRes || normalizedFormat == "DSF" -> AudioQualityTier.HI_RES
         normalizedFormat in LOSSLESS_FORMATS -> AudioQualityTier.LOSSLESS
         normalizedFormat == "M4A" &&
-            (row.bitDepth >= M4A_LOSSLESS_MIN_BIT_DEPTH ||
-                row.bitRate >= M4A_LOSSLESS_MIN_BIT_RATE) -> AudioQualityTier.LOSSLESS
+            (
+                row.bitDepth >= M4A_LOSSLESS_MIN_BIT_DEPTH ||
+                    row.bitRate >= M4A_LOSSLESS_MIN_BIT_RATE
+                ) -> AudioQualityTier.LOSSLESS
         (normalizedFormat == "OPUS" && row.bitRate >= OPUS_HIGH_QUALITY_MIN_BIT_RATE) ||
             row.bitRate >= HIGH_QUALITY_MIN_BIT_RATE -> AudioQualityTier.HIGH_QUALITY
         row.bitRate > 0 -> AudioQualityTier.STANDARD
@@ -113,8 +115,5 @@ object LibraryStorageStatsCalculator {
         return if (b > 0L && sum < a) Long.MAX_VALUE else sum
     }
 
-    private class BucketAccumulator(
-        var trackCount: Int = 0,
-        var totalSizeBytes: Long = 0L
-    )
+    private class BucketAccumulator(var trackCount: Int = 0, var totalSizeBytes: Long = 0L)
 }
