@@ -34,19 +34,29 @@ private const val CANONICAL_SORT_COLUMNS =
 
 private const val VISIBLE_TRACK_FILTER = "(isExcluded = 0 OR isForceIncluded = 1)"
 
+private const val ARTISTS_SEARCH_TEXT_SQL =
+    "(CASE WHEN artists LIKE '[\"%\"]' THEN " +
+        "replace(replace(replace(" +
+        "substr(artists, 3, length(artists) - 4), '\",\"', char(31)), " +
+        "'\\\"', '\"'), '\\\\', '\\') " +
+        "ELSE '' END)"
+
+private const val ALBUM_ARTISTS_SEARCH_TEXT_SQL =
+    "(CASE WHEN albumArtists LIKE '[\"%\"]' THEN " +
+        "replace(replace(replace(" +
+        "substr(albumArtists, 3, length(albumArtists) - 4), '\",\"', char(31)), " +
+        "'\\\"', '\"'), '\\\\', '\\') " +
+        "ELSE '' END)"
+
 private const val TRACK_SEARCH_FILTER =
     "(:escapedQuery = '' " +
         "OR title COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
         "OR albumName COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
         "OR fileName COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
-        "OR (json_valid(artists) AND EXISTS (" +
-        "SELECT 1 FROM json_each(artists) " +
-        "WHERE value COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\'" +
-        ")) " +
-        "OR (json_valid(albumArtists) AND EXISTS (" +
-        "SELECT 1 FROM json_each(albumArtists) " +
-        "WHERE value COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\'" +
-        ")))"
+        "OR " + ARTISTS_SEARCH_TEXT_SQL +
+        " COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
+        "OR " + ALBUM_ARTISTS_SEARCH_TEXT_SQL +
+        " COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\')"
 
 private const val DEFAULT_TITLE_ORDER_BY =
     " ORDER BY titleSortCategory ASC, titleOrderKey ASC, fileId ASC"
