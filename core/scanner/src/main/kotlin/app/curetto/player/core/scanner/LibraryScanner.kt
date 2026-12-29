@@ -734,6 +734,8 @@ internal class StoredSortKeyIndex(entries: List<TrackSortKeyEntity>) {
 
     private fun isNewer(candidate: TrackSortKeyEntity, current: TrackSortKeyEntity): Boolean =
         candidate.updatedAtMs > current.updatedAtMs ||
-            (candidate.updatedAtMs == current.updatedAtMs &&
-                candidate.trackFingerprint > current.trackFingerprint)
+            (
+                candidate.updatedAtMs == current.updatedAtMs &&
+                    candidate.trackFingerprint > current.trackFingerprint
+                )
 }
