@@ -14,6 +14,7 @@ import app.curetto.player.core.database.dao.TrackDao
 import app.curetto.player.core.database.entity.PlaylistEntity
 import app.curetto.player.core.database.entity.PlaylistTrackEntity
 import app.curetto.player.core.database.model.TrackSummaryProjection
+import app.curetto.player.core.database.parseTrackSearchQuery
 import app.curetto.player.core.database.toDetail
 import app.curetto.player.core.database.toPagedTrackItem
 import app.curetto.player.core.database.toSummary

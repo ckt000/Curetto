@@ -215,7 +215,18 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
                 "query exceeds maximum length of $MAX_QUERY_LENGTH characters"
             )
         }
-        return ipcClient.searchTracks(query).fold(
+        val limit = arguments["limit"]?.let { elem ->
+            elem.strictInt()
+                ?: return ToolCallOutcome.ProtocolError(-32602, "limit must be an integer")
+        }?.coerceIn(1, McpToolSchemas.MAX_SEARCH_LIMIT) ?: McpToolSchemas.DEFAULT_SEARCH_LIMIT
+        val includeExcluded = arguments["includeExcluded"]?.let { elem ->
+            elem.strictBoolean()
+                ?: return ToolCallOutcome.ProtocolError(
+                    -32602,
+                    "includeExcluded must be a boolean"
+                )
+        } ?: false
+        return ipcClient.searchTracks(query, limit, includeExcluded).fold(
             onSuccess = { jsonText ->
                 val element = parseProviderJson(jsonText)
                 val errorMessage = providerErrorMessage(element)

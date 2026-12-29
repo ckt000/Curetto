@@ -48,16 +48,6 @@ private const val ALBUM_ARTISTS_SEARCH_TEXT_SQL =
         "'\\\"', '\"'), '\\\\', '\\') " +
         "ELSE '' END)"
 
-private const val TRACK_LIKE_SEARCH_FILTER =
-    "(:escapedQuery = '' " +
-        "OR title COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
-        "OR albumName COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
-        "OR fileName COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
-        "OR " + ARTISTS_SEARCH_TEXT_SQL +
-        " COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\' " +
-        "OR " + ALBUM_ARTISTS_SEARCH_TEXT_SQL +
-        " COLLATE NOCASE LIKE '%' || :escapedQuery || '%' ESCAPE '\\')"
-
 private const val SHORT_LIKE_FILTER_1 =
     "(:shortQuery1 = '' " +
         "OR title COLLATE NOCASE LIKE '%' || :shortQuery1 || '%' ESCAPE '\\' " +
@@ -344,11 +334,18 @@ interface TrackDao {
     suspend fun getVisibleTracksPaged(limit: Int, offset: Int): List<TrackSortKeyBridgeRow>
 
     @Query(
-        "SELECT " + TRACK_BRIDGE_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
-            " AND " + TRACK_LIKE_SEARCH_FILTER +
+        "SELECT " + TRACK_BRIDGE_COLUMNS + " FROM tracks WHERE " +
+            "(:includeExcluded = 1 OR " + VISIBLE_TRACK_FILTER + ")" +
+            " AND " + TRACK_SEARCH_FILTER +
             " ORDER BY title COLLATE NOCASE, fileId ASC LIMIT :limit"
     )
-    suspend fun searchTracks(escapedQuery: String, limit: Int): List<TrackSortKeyBridgeRow>
+    suspend fun searchTracks(
+        ftsQuery: String,
+        shortQuery1: String,
+        shortQuery2: String,
+        includeExcluded: Int,
+        limit: Int
+    ): List<TrackSortKeyBridgeRow>
 
     @Upsert
     suspend fun upsert(entity: TrackEntity)

@@ -18,7 +18,11 @@ interface SortKeyIpcGateway {
         includeExcluded: Boolean = false
     ): Result<String>
 
-    fun searchTracks(query: String): Result<String>
+    fun searchTracks(
+        query: String,
+        limit: Int = 30,
+        includeExcluded: Boolean = false
+    ): Result<String>
 
     fun upsertSortKeys(itemsJson: String): Result<String>
 
@@ -67,10 +71,15 @@ class CurettoIpcClient(context: Context, private val localeTag: String? = null) 
         callJson(METHOD_GET_MISSING_SORT_KEYS, null, extras)
     }
 
-    override fun searchTracks(query: String): Result<String> = runCatching {
-        val extras = Bundle().apply { putString(EXTRA_QUERY, query) }
-        callJson(METHOD_SEARCH_TRACKS, null, extras)
-    }
+    override fun searchTracks(query: String, limit: Int, includeExcluded: Boolean): Result<String> =
+        runCatching {
+            val extras = Bundle().apply {
+                putString(EXTRA_QUERY, query)
+                putInt(EXTRA_LIMIT, limit)
+                putBoolean(EXTRA_INCLUDE_EXCLUDED, includeExcluded)
+            }
+            callJson(METHOD_SEARCH_TRACKS, null, extras)
+        }
 
     override fun upsertSortKeys(itemsJson: String): Result<String> = runCatching {
         callJson(METHOD_UPSERT_SORT_KEYS, itemsJson, null)

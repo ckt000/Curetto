@@ -10,6 +10,8 @@ import kotlinx.serialization.json.put
 
 /** Static MCP discovery metadata and JSON Schema definitions for Bridge tools. */
 internal object McpToolSchemas {
+    const val DEFAULT_SEARCH_LIMIT = 30
+    const val MAX_SEARCH_LIMIT = 200
     const val DEFAULT_TOP_LIMIT = 10
     const val MAX_TOP_LIMIT = 50
     const val MAX_UPSERT_ITEMS = 200
@@ -114,8 +116,12 @@ internal object McpToolSchemas {
         put(
             "description",
             """
-                Search visible tracks by title, album, fileName, or artist;
-                returns up to 30 matches with their current sort keys.
+                Search tracks using hybrid FTS5 (trigram) and short-token
+                matching across title, album, fileName, artists,
+                albumArtists, and sort keys. Space-separated tokens act as
+                AND. Returns up to limit matches (default 30, max 200) with
+                their current sort keys; set includeExcluded=true to include
+                hidden/excluded tracks.
             """.trimIndent().replace("\n", " ")
         )
         put(
@@ -123,6 +129,23 @@ internal object McpToolSchemas {
             objectSchema(
                 properties = buildJsonObject {
                     put("query", stringProperty("Search keyword", maxLength = MAX_QUERY_LENGTH))
+                    put(
+                        "limit",
+                        integerProperty(
+                            description = "Max results to return, default 30, max 200",
+                            defaultValue = DEFAULT_SEARCH_LIMIT,
+                            minimum = 1,
+                            maximum = MAX_SEARCH_LIMIT
+                        )
+                    )
+                    put(
+                        "includeExcluded",
+                        booleanProperty(
+                            description = "When true, include hidden/excluded tracks " +
+                                "(default only visible tracks)",
+                            defaultValue = false
+                        )
+                    )
                 },
                 required = listOf("query")
             )

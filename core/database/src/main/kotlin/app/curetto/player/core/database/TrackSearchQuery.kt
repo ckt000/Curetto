@@ -1,16 +1,16 @@
-package app.curetto.player.core.scanner
+package app.curetto.player.core.database
 
 import java.util.Locale
 
 private val SEARCH_WHITESPACE_REGEX = Regex("\\s+")
 
-internal data class ParsedTrackSearchQuery(
+data class ParsedTrackSearchQuery(
     val ftsMatchQuery: String,
     val shortLike1: String,
     val shortLike2: String
 )
 
-internal fun parseTrackSearchQuery(rawQuery: String): ParsedTrackSearchQuery {
+fun parseTrackSearchQuery(rawQuery: String): ParsedTrackSearchQuery {
     val trimmed = rawQuery.trim()
     if (trimmed.isEmpty()) return ParsedTrackSearchQuery("", "", "")
     val seen = HashSet<String>()
@@ -32,7 +32,7 @@ internal fun parseTrackSearchQuery(rawQuery: String): ParsedTrackSearchQuery {
     )
 }
 
-internal fun escapeLikeQuery(query: String): String = buildString(query.length) {
+fun escapeLikeQuery(query: String): String = buildString(query.length) {
     for (char in query) {
         when (char) {
             '\\', '%', '_' -> {

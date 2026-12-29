@@ -645,6 +645,92 @@ class McpDispatcherTest {
     }
 
     @Test
+    fun toolsListIncludesSearchTracksSchema() {
+        val toolsList = request(
+            id = 1,
+            method = McpDispatcher.METHOD_TOOLS_LIST,
+            params = paramsWithMeta()
+        )
+        assertEquals(200, toolsList.statusCode)
+        val tools = bodyOf(toolsList)["result"]!!.jsonObject["tools"]!!.jsonArray
+        val tool = tools.first { element ->
+            element.jsonObject["name"]!!.jsonPrimitive.content == "search_tracks"
+        }.jsonObject
+        val schema = tool["inputSchema"]!!.jsonObject
+        assertEquals("object", schema["type"]!!.jsonPrimitive.content)
+        assertFalse(schema["additionalProperties"]!!.jsonPrimitive.content.toBoolean())
+        assertEquals(
+            listOf("query"),
+            schema["required"]!!.jsonArray.map { it.jsonPrimitive.content }
+        )
+        val properties = schema["properties"]!!.jsonObject
+        assertEquals(setOf("query", "limit", "includeExcluded"), properties.keys)
+        val querySchema = properties["query"]!!.jsonObject
+        assertEquals("string", querySchema["type"]!!.jsonPrimitive.content)
+        assertEquals(200, querySchema["maxLength"]!!.jsonPrimitive.int)
+        val limitSchema = properties["limit"]!!.jsonObject
+        assertEquals("integer", limitSchema["type"]!!.jsonPrimitive.content)
+        assertEquals(30, limitSchema["default"]!!.jsonPrimitive.int)
+        assertEquals(1, limitSchema["minimum"]!!.jsonPrimitive.int)
+        assertEquals(200, limitSchema["maximum"]!!.jsonPrimitive.int)
+        val includeExcludedSchema = properties["includeExcluded"]!!.jsonObject
+        assertEquals("boolean", includeExcludedSchema["type"]!!.jsonPrimitive.content)
+        assertFalse(includeExcludedSchema["default"]!!.jsonPrimitive.content.toBoolean())
+    }
+
+    @Test
+    fun searchTracksForwardsDefaultsClampsLimitAndValidatesTypes() {
+        val defaultResponse = callTool(
+            id = 1,
+            name = "search_tracks",
+            arguments = """{"query":"needle"}"""
+        )
+        assertEquals(200, defaultResponse.statusCode)
+        assertFalse(isToolError(defaultResponse))
+        assertEquals("needle", gateway.lastSearchQuery)
+        assertEquals(30, gateway.lastSearchLimit)
+        assertFalse(gateway.lastSearchIncludeExcluded)
+
+        val maxResponse = callTool(
+            id = 2,
+            name = "search_tracks",
+            arguments = """{"query":"starlight TV","limit":500,"includeExcluded":true}"""
+        )
+        assertEquals(200, maxResponse.statusCode)
+        assertFalse(isToolError(maxResponse))
+        assertEquals("starlight TV", gateway.lastSearchQuery)
+        assertEquals(200, gateway.lastSearchLimit)
+        assertTrue(gateway.lastSearchIncludeExcluded)
+
+        val minResponse = callTool(
+            id = 3,
+            name = "search_tracks",
+            arguments = """{"query":"x","limit":0}"""
+        )
+        assertEquals(200, minResponse.statusCode)
+        assertFalse(isToolError(minResponse))
+        assertEquals("x", gateway.lastSearchQuery)
+        assertEquals(1, gateway.lastSearchLimit)
+        assertFalse(gateway.lastSearchIncludeExcluded)
+
+        val invalidArgs = listOf(
+            """{"query":"x","limit":"30"}""",
+            """{"query":"x","limit":12.5}""",
+            """{"query":"x","includeExcluded":"true"}""",
+            """{"query":"x","includeExcluded":1}"""
+        )
+        invalidArgs.forEachIndexed { index, args ->
+            val response = callTool(
+                id = index + 4,
+                name = "search_tracks",
+                arguments = args
+            )
+            assertEquals(200, response.statusCode)
+            assertEquals(-32602, errorCode(response))
+        }
+    }
+
+    @Test
     fun upsertSortKeysValidatesItemsAndBatchLimit() {
         val emptyItems = callTool(
             id = 1,
@@ -954,6 +1040,9 @@ class McpDispatcherTest {
         var lastOffset: Int = -1
         var lastIncludeAlreadySorted: Boolean = false
         var lastIncludeExcluded: Boolean = false
+        var lastSearchQuery: String? = null
+        var lastSearchLimit: Int = -1
+        var lastSearchIncludeExcluded: Boolean = false
         var lastStartDate: String? = null
         var lastEndDate: String? = null
         var lastStartMs: Long? = null
@@ -975,7 +1064,16 @@ class McpDispatcherTest {
             return missingResult
         }
 
-        override fun searchTracks(query: String): Result<String> = searchResult
+        override fun searchTracks(
+            query: String,
+            limit: Int,
+            includeExcluded: Boolean
+        ): Result<String> {
+            lastSearchQuery = query
+            lastSearchLimit = limit
+            lastSearchIncludeExcluded = includeExcluded
+            return searchResult
+        }
 
         override fun upsertSortKeys(itemsJson: String): Result<String> {
             upsertPayloads += itemsJson

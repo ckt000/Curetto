@@ -15,6 +15,7 @@ import app.curetto.player.core.database.dao.TrackDao
 import app.curetto.player.core.database.dao.TrackSortKeyBridgeRow
 import app.curetto.player.core.database.dao.TrackSortKeyDao
 import app.curetto.player.core.database.entity.TrackSortKeyEntity
+import app.curetto.player.core.database.parseTrackSearchQuery
 import app.curetto.player.core.database.toRecord
 import app.curetto.player.core.database.toSummary
 import app.curetto.player.core.model.JapaneseSortText
@@ -228,8 +229,17 @@ class SortKeyBridgeProvider : ContentProvider() {
         if (rawQuery.length > MAX_QUERY_LENGTH) {
             errorJson("Query exceeds maximum length of $MAX_QUERY_LENGTH characters")
         } else {
-            val query = escapeLikeQuery(rawQuery)
-            val tracks = entryPoint.trackDao().searchTracks(query, SEARCH_LIMIT)
+            val requestedLimit = extras?.getInt(EXTRA_LIMIT, SEARCH_LIMIT) ?: SEARCH_LIMIT
+            val limit = requestedLimit.coerceIn(1, MAX_LIMIT)
+            val includeExcluded = extras?.getBoolean(EXTRA_INCLUDE_EXCLUDED, false) ?: false
+            val parsed = parseTrackSearchQuery(rawQuery)
+            val tracks = entryPoint.trackDao().searchTracks(
+                ftsQuery = parsed.ftsMatchQuery,
+                shortQuery1 = parsed.shortLike1,
+                shortQuery2 = parsed.shortLike2,
+                includeExcluded = if (includeExcluded) 1 else 0,
+                limit = limit
+            )
             JsonArray(tracks.map { trackItemJson(it) }).toString()
         }
     } catch (cancelled: CancellationException) {
@@ -237,11 +247,6 @@ class SortKeyBridgeProvider : ContentProvider() {
     } catch (e: Exception) {
         errorJson(e.message ?: "Failed to search tracks")
     }
-
-    private fun escapeLikeQuery(query: String): String = query
-        .replace("\\", "\\\\")
-        .replace("%", "\\%")
-        .replace("_", "\\_")
 
     private suspend fun upsertSortKeys(entryPoint: BridgeEntryPoint, arg: String?): String {
         if (arg != null && arg.length > MAX_UPSERT_PAYLOAD_CHARS) {

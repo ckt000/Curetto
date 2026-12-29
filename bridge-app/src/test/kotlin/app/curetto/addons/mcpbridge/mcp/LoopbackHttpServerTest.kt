@@ -344,7 +344,11 @@ class LoopbackHttpServerTest {
                 includeExcluded
             )
 
-            override fun searchTracks(query: String): Result<String> {
+            override fun searchTracks(
+                query: String,
+                limit: Int,
+                includeExcluded: Boolean
+            ): Result<String> {
                 startedAtSearch.set(startedCount.get())
                 return Result.success("[]")
             }
@@ -765,7 +769,11 @@ class LoopbackHttpServerTest {
             includeExcluded: Boolean
         ): Result<String> = Result.success("""{"items":[],"totalMissing":0,"hasMore":false}""")
 
-        override fun searchTracks(query: String): Result<String> = Result.success("[]")
+        override fun searchTracks(
+            query: String,
+            limit: Int,
+            includeExcluded: Boolean
+        ): Result<String> = Result.success("[]")
 
         override fun upsertSortKeys(itemsJson: String): Result<String> =
             Result.success("""{"updatedCount":0,"notFoundCount":0}""")
