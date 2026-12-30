@@ -69,7 +69,8 @@ internal fun WhitelistSection(
     onRemovePath: (String) -> Unit,
     onReset: () -> Unit,
     onTriggerScan: () -> Unit,
-    onTriggerFullScan: () -> Unit
+    onTriggerFullScan: () -> Unit,
+    whitelistMutationsEnabled: Boolean = true
 ) {
     Column {
         SectionHeader(
@@ -126,7 +127,10 @@ internal fun WhitelistSection(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            IconButton(onClick = { onRemovePath(path) }) {
+                            IconButton(
+                                onClick = { onRemovePath(path) },
+                                enabled = whitelistMutationsEnabled
+                            ) {
                                 Icon(
                                     painter = painterResource(DesignR.drawable.ic_delete),
                                     contentDescription = stringResource(
@@ -144,6 +148,7 @@ internal fun WhitelistSection(
                 ) {
                     Button(
                         onClick = onAddDirectory,
+                        enabled = whitelistMutationsEnabled,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("settings_add_whitelist_button")
@@ -158,7 +163,8 @@ internal fun WhitelistSection(
                     }
                     OutlinedButton(
                         onClick = onReset,
-                        enabled = paths != listOf(DEFAULT_WHITELIST_PATH) || preferencesRepaired,
+                        enabled = whitelistMutationsEnabled &&
+                            (paths != listOf(DEFAULT_WHITELIST_PATH) || preferencesRepaired),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("settings_reset_whitelist_button")

@@ -135,7 +135,9 @@ fun SettingsScreen(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            viewModel.importBackup(uri.toString())
+            viewModel.importBackup(uri.toString()) { uris ->
+                releasePersistableGrants(context, uris)
+            }
         }
     }
 
@@ -204,7 +206,9 @@ fun SettingsScreen(
                             }
                         },
                         onTriggerScan = { viewModel.triggerScan(forceFull = false) },
-                        onTriggerFullScan = { viewModel.triggerScan(forceFull = true) }
+                        onTriggerFullScan = { viewModel.triggerScan(forceFull = true) },
+                        whitelistMutationsEnabled =
+                            operationStatus != BackupOperationStatus.IMPORTING
                     )
                 }
                 item {

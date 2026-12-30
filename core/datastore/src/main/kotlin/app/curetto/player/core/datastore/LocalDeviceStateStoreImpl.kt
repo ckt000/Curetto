@@ -135,7 +135,10 @@ class LocalDeviceStateStoreImpl @Inject constructor(
         }
     }
 
-    override suspend fun getSafTreeUris(): Map<String, String> = safeData.first().safTreeUris
+    // Deliberately not routed through safeData: a transient IOException must propagate rather
+    // than masquerading as an empty SAF mapping (which would make scans clear SAF lyrics
+    // bindings and whitelist cleanup revoke still-referenced grants).
+    override suspend fun getSafTreeUris(): Map<String, String> = dataStore.data.first().safTreeUris
 
     override suspend fun putSafTreeUri(whitelistPath: String, treeUri: String) {
         val normalized = WhitelistPathPolicy.normalize(whitelistPath) ?: return

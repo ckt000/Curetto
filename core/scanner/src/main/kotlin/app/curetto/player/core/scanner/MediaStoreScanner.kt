@@ -168,7 +168,8 @@ class MediaStoreScanner @Inject constructor(
             mediaStoreComplete = !mediaStoreFailed,
             safAllIncomplete = safStatus.allIncomplete,
             incompleteSafTreePrefixes = safStatus.incompleteTreePrefixes,
-            priorities = priorities
+            priorities = priorities,
+            existingPriorityLookup = ::lookupMediaStoreLyricsPriority
         )
     }
 
@@ -463,6 +464,48 @@ class MediaStoreScanner @Inject constructor(
         }
     }
 
+    private fun lookupMediaStoreLyricsPriority(uri: String): Int? {
+        val fileId = parseMediaStoreFileId(uri) ?: return null
+        return try {
+            val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+            val projection = arrayOf(
+                "_display_name",
+                MediaStore.MediaColumns.IS_PENDING,
+                MediaStore.MediaColumns.DATE_EXPIRES
+            )
+            val cursor = queryLrcCursor(
+                collection = collection,
+                projection = projection,
+                selection = "_id = ?",
+                args = arrayOf(fileId.toString())
+            ) ?: return null
+            cursor.use { activeCursor ->
+                if (!activeCursor.moveToFirst()) return null
+                val nameIndex = activeCursor.getColumnIndex("_display_name")
+                val pendingIndex = activeCursor.getColumnIndex(MediaStore.MediaColumns.IS_PENDING)
+                val expiresIndex = activeCursor.getColumnIndex(MediaStore.MediaColumns.DATE_EXPIRES)
+                val name = activeCursor.getStringOrNull(nameIndex) ?: return null
+                val isPending = (activeCursor.getIntOrNull(pendingIndex) ?: 0) != 0
+                val expiresSec = activeCursor.getLongOrNull(expiresIndex)
+                if (shouldSkipPendingLrc(isPending, expiresSec)) return null
+                val lower = name.lowercase(Locale.ROOT)
+                when {
+                    lower.endsWith(".ttml") -> externalLyricsPriority(
+                        isTtml = true,
+                        isPending = isPending
+                    )
+                    lower.endsWith(".lrc") -> externalLyricsPriority(
+                        isTtml = false,
+                        isPending = isPending
+                    )
+                    else -> null
+                }
+            }
+        } catch (_: RuntimeException) {
+            null
+        }
+    }
+
     private fun queryLrcCursor(
         collection: Uri,
         projection: Array<String>,
@@ -573,6 +616,18 @@ internal fun safTreePrefix(uri: String): String? {
 
 internal fun isSafLyricsUri(uri: String): Boolean = safTreePrefix(uri) != null
 
+private const val MAX_EXTERNAL_LYRICS_PRIORITY = 3
+
+internal fun parseMediaStoreFileId(uri: String): Long? {
+    val normalized = uri.substringBefore('#').substringBefore('?')
+    val prefix = "content://media/"
+    if (!normalized.lowercase(Locale.ROOT).startsWith(prefix)) return null
+    val segments = normalized.substring(prefix.length).split('/')
+    if (segments.size != 3) return null
+    if (segments[0].isBlank() || !segments[1].equals("file", ignoreCase = true)) return null
+    return segments[2].toLongOrNull()?.takeIf { it > 0L }
+}
+
 internal fun inferredExternalLyricsPriority(uri: String): Int? {
     val path = uri.substringBefore('#').substringBefore('?').lowercase(Locale.ROOT)
     return when {
@@ -587,28 +642,42 @@ internal data class ExternalLyricsScanResult(
     val mediaStoreComplete: Boolean,
     val safAllIncomplete: Boolean = false,
     val incompleteSafTreePrefixes: Set<String> = emptySet(),
-    val priorities: Map<String, Int> = emptyMap()
+    val priorities: Map<String, Int> = emptyMap(),
+    private val existingPriorityLookup: (String) -> Int? = { null }
 ) {
+    private val cachedExistingPriorities = HashMap<String, Int?>()
+
     fun resolveUri(key: String, existingUri: String?): String? {
         val existingSourceIncomplete = existingUri != null &&
             isSourceIncomplete(existingUri)
         val freshUri = files[key]
         if (freshUri != null) {
             if (existingUri != null && existingSourceIncomplete) {
-                val existingPriority = inferredExternalLyricsPriority(existingUri)
                 val freshPriority = priorities[key]
                     ?: inferredExternalLyricsPriority(freshUri)
-                if (existingPriority != null &&
-                    freshPriority != null &&
-                    existingPriority > freshPriority
-                ) {
-                    return existingUri
+                if (freshPriority != null && freshPriority < MAX_EXTERNAL_LYRICS_PRIORITY) {
+                    val existingPriority = resolveExistingPriority(existingUri)
+                    if (existingPriority != null && existingPriority > freshPriority) {
+                        return existingUri
+                    }
                 }
             }
             return freshUri
         }
         if (existingUri == null) return null
         return if (existingSourceIncomplete) existingUri else null
+    }
+
+    private fun resolveExistingPriority(existingUri: String): Int? {
+        val inferred = inferredExternalLyricsPriority(existingUri)
+        if (inferred != null) return inferred
+        if (isSafLyricsUri(existingUri)) return null
+        if (cachedExistingPriorities.containsKey(existingUri)) {
+            return cachedExistingPriorities[existingUri]
+        }
+        val lookedUp = existingPriorityLookup(existingUri)
+        cachedExistingPriorities[existingUri] = lookedUp
+        return lookedUp
     }
 
     private fun isSourceIncomplete(uri: String): Boolean {

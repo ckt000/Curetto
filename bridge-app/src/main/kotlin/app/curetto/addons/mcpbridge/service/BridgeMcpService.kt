@@ -66,6 +66,10 @@ object BridgeRuntime {
 
     internal fun currentGeneration(): Long = synchronized(lock) { activeGeneration }
 
+    internal fun isGenerationClosed(generation: Long): Boolean = synchronized(lock) {
+        generation <= closedGeneration
+    }
+
     internal fun remainingMsAt(nowElapsedMs: Long): Long = synchronized(lock) {
         val current = _state.value
         if (!current.isRunning) return@synchronized 0L
@@ -161,7 +165,9 @@ object BridgeRuntime {
  */
 class BridgeMcpService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val serviceGeneration = BridgeRuntime.acquireGeneration()
+
+    @Volatile
+    private var serviceGeneration = BridgeRuntime.acquireGeneration()
     private lateinit var preferences: BridgePreferences
     private lateinit var ipcClient: CurettoIpcClient
 
@@ -221,6 +227,10 @@ class BridgeMcpService : Service() {
             stopSelf()
             return Service.START_NOT_STICKY
         }
+        val reopenedGeneration = BridgeRuntime.isGenerationClosed(serviceGeneration)
+        if (reopenedGeneration) {
+            serviceGeneration = BridgeRuntime.acquireGeneration()
+        }
         val localeTag = intent?.getStringExtra(AddonContract.EXTRA_LOCALE_TAG)
             ?.takeIf { it.isNotBlank() }
         if (localeTag != null) {
@@ -241,7 +251,7 @@ class BridgeMcpService : Service() {
             // SecurityException must surface as runtime state, never as a process crash.
             val fallback = localizedContext().getString(R.string.service_error_start_failed)
             BridgeRuntime.onError(serviceGeneration, e.message ?: fallback)
-            stopSelf()
+            stopSelfResult(startId)
             return Service.START_NOT_STICKY
         }
         when {
@@ -249,7 +259,19 @@ class BridgeMcpService : Service() {
                 // Startup is already in progress; latestStartId tracks this newer start.
             }
             server != null -> {
-                markActivity()
+                if (reopenedGeneration) {
+                    val now = SystemClock.elapsedRealtime()
+                    idleDeadlineElapsedMs = now + idleTimeoutMs
+                    BridgeRuntime.onStarted(
+                        generation = serviceGeneration,
+                        port = activePort,
+                        remainingMs = idleTimeoutMs,
+                        idleTimeoutMinutes = activeIdleTimeoutMinutes,
+                        nowElapsedMs = now
+                    )
+                } else {
+                    markActivity()
+                }
             }
             else -> {
                 startJob = serviceScope.launch { startServer(startId) }
@@ -275,9 +297,9 @@ class BridgeMcpService : Service() {
                         serviceGeneration,
                         localizedContext().getString(R.string.service_error_local_network)
                     )
-                    // BridgeRuntime.onError permanently closes serviceGeneration, so this
-                    // instance must exit even if a newer startId has already been queued.
-                    stopSelf()
+                    // stopSelfResult avoids discarding a newer queued startId; onStartCommand
+                    // reopens a fresh generation if this service instance stays alive.
+                    stopSelfResult(currentStartId)
                     return
                 }
                 val port = preferences.currentPort()
@@ -346,9 +368,9 @@ class BridgeMcpService : Service() {
                 }
                 val fallback = localizedContext().getString(R.string.service_error_start_failed)
                 BridgeRuntime.onError(serviceGeneration, e.message ?: fallback)
-                // BridgeRuntime.onError permanently closes serviceGeneration, so this
-                // instance must exit even if a newer startId has already been queued.
-                stopSelf()
+                // stopSelfResult avoids discarding a newer queued startId; onStartCommand
+                // reopens a fresh generation if this service instance stays alive.
+                stopSelfResult(currentStartId)
                 return
             }
         }

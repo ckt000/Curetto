@@ -263,24 +263,64 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    fun importBackup(inputUriString: String) {
+    fun importBackup(inputUriString: String, onReleaseUris: (List<String>) -> Unit = {}) {
         if (_operationStatus.value != BackupOperationStatus.IDLE) return
         _operationStatus.value = BackupOperationStatus.IMPORTING
         viewModelScope.launch {
             try {
-                val result = runSuspendCatching {
-                    backupRepository.importBackupFromUri(inputUriString)
-                }.getOrElse { error -> Result.failure(error) }
-                result
-                    .onSuccess { imported ->
-                        _importResult.value = imported
-                        if (imported.whitelistChanged) {
-                            launchIncrementalScan()
+                whitelistMutex.withLock {
+                    val previousUris = try {
+                        safTreeUriStore.getSafTreeUris()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
+                    var importResult: Result<ImportResult>? = null
+                    try {
+                        val result = runSuspendCatching {
+                            backupRepository.importBackupFromUri(inputUriString)
+                        }.getOrElse { error -> Result.failure(error) }
+                        importResult = result
+                        result
+                            .onSuccess { imported ->
+                                _importResult.value = imported
+                                if (imported.whitelistChanged) {
+                                    launchIncrementalScan()
+                                }
+                            }
+                            .onFailure { error ->
+                                _errorMessage.value = failureMessage(
+                                    R.string.import_failed,
+                                    error
+                                )
+                            }
+                    } finally {
+                        if (importResult?.isFailure != true) {
+                            withContext(NonCancellable) {
+                                try {
+                                    val finalPaths = preferencesRepository
+                                        .readPreferences()
+                                        .whitelistPaths
+                                        .toSet()
+                                    safTreeUriStore.pruneSafTreeUris(finalPaths)
+                                    if (!previousUris.isNullOrEmpty()) {
+                                        val finalUris = safTreeUriStore.getSafTreeUris()
+                                        val keptUris = finalUris.values.toSet()
+                                        val releasedUris = previousUris.values
+                                            .filterNot { uri -> uri in keptUris }
+                                            .distinct()
+                                        if (releasedUris.isNotEmpty()) {
+                                            onReleaseUris(releasedUris)
+                                        }
+                                    }
+                                } catch (_: Exception) {
+                                    // Best-effort cleanup; keep grants if state cannot be read.
+                                }
+                            }
                         }
                     }
-                    .onFailure { error ->
-                        _errorMessage.value = failureMessage(R.string.import_failed, error)
-                    }
+                }
             } finally {
                 _operationStatus.value = BackupOperationStatus.IDLE
             }

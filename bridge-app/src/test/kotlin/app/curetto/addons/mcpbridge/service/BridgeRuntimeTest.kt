@@ -119,4 +119,25 @@ class BridgeRuntimeTest {
         BridgeRuntime.onStarted(gen, port = 43000, remainingMs = 60_000L)
         assertFalse(BridgeRuntime.state.value.isRunning)
     }
+
+    @Test
+    fun isGenerationClosedTracksErrorAndStopAndAllowsFreshGeneration() {
+        val errorGen = BridgeRuntime.acquireGeneration()
+        assertFalse(BridgeRuntime.isGenerationClosed(errorGen))
+        BridgeRuntime.onError(errorGen, message = "failed")
+        assertTrue(BridgeRuntime.isGenerationClosed(errorGen))
+
+        val stopGen = BridgeRuntime.acquireGeneration()
+        assertFalse(BridgeRuntime.isGenerationClosed(stopGen))
+        BridgeRuntime.onStopped(stopGen)
+        assertTrue(BridgeRuntime.isGenerationClosed(stopGen))
+
+        val reopenedGen = BridgeRuntime.acquireGeneration()
+        assertFalse(BridgeRuntime.isGenerationClosed(reopenedGen))
+        BridgeRuntime.onStarted(reopenedGen, port = 44000, remainingMs = 30_000L)
+        assertTrue(BridgeRuntime.state.value.isRunning)
+        assertNull(BridgeRuntime.state.value.error)
+        assertEquals(44000, BridgeRuntime.state.value.port)
+        BridgeRuntime.onStopped(reopenedGen)
+    }
 }
