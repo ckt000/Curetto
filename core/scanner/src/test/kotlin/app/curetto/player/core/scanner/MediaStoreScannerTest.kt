@@ -1,5 +1,8 @@
 package app.curetto.player.core.scanner
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -260,52 +263,48 @@ class MediaStoreScannerTest {
     }
 
     @Test
-    fun resolvesExtensionlessMediaStorePriorityWithPerScanCache() {
+    fun resolvesExtensionlessMediaStorePriorityFromPrefetchedMap() {
         val key = "music/|song"
         val oldMediaUri = "content://media/external/file/42"
         val safTree = "content://com.android.externalstorage.documents/tree/primary%3AMusic"
         val freshSafLrc = "$safTree/document/song.lrc"
         val freshSafTtml = "$safTree/document/song.ttml"
 
-        var lookupCount = 0
         val preservesTtml = ExternalLyricsScanResult(
             files = mapOf(key to freshSafLrc),
             mediaStoreComplete = false,
             priorities = mapOf(key to externalLyricsPriority(isTtml = false, isPending = false)),
-            existingPriorityLookup = {
-                lookupCount++
-                externalLyricsPriority(isTtml = true, isPending = false)
-            }
+            existingMediaStorePriorities = mapOf(
+                42L to externalLyricsPriority(isTtml = true, isPending = false)
+            )
         )
         assertEquals(oldMediaUri, preservesTtml.resolveUri(key, oldMediaUri))
-        assertEquals(oldMediaUri, preservesTtml.resolveUri(key, oldMediaUri))
-        assertEquals(1, lookupCount)
 
         val acceptsWhenExistingIsLrc = ExternalLyricsScanResult(
             files = mapOf(key to freshSafLrc),
             mediaStoreComplete = false,
             priorities = mapOf(key to externalLyricsPriority(isTtml = false, isPending = false)),
-            existingPriorityLookup = { externalLyricsPriority(isTtml = false, isPending = false) }
+            existingMediaStorePriorities = mapOf(
+                42L to externalLyricsPriority(isTtml = false, isPending = false)
+            )
         )
         assertEquals(freshSafLrc, acceptsWhenExistingIsLrc.resolveUri(key, oldMediaUri))
 
-        val acceptsWhenLookupReturnsNull = ExternalLyricsScanResult(
+        val acceptsWhenMissing = ExternalLyricsScanResult(
             files = mapOf(key to freshSafLrc),
             mediaStoreComplete = false,
             priorities = mapOf(key to externalLyricsPriority(isTtml = false, isPending = false)),
-            existingPriorityLookup = { null }
+            existingMediaStorePriorities = emptyMap()
         )
-        assertEquals(freshSafLrc, acceptsWhenLookupReturnsNull.resolveUri(key, oldMediaUri))
+        assertEquals(freshSafLrc, acceptsWhenMissing.resolveUri(key, oldMediaUri))
 
-        var skippedLookupCount = 0
         val freshTtmlResult = ExternalLyricsScanResult(
             files = mapOf(key to freshSafTtml),
             mediaStoreComplete = false,
             priorities = mapOf(key to externalLyricsPriority(isTtml = true, isPending = false)),
-            existingPriorityLookup = {
-                skippedLookupCount++
-                externalLyricsPriority(isTtml = true, isPending = false)
-            }
+            existingMediaStorePriorities = mapOf(
+                42L to externalLyricsPriority(isTtml = true, isPending = false)
+            )
         )
         assertEquals(freshSafTtml, freshTtmlResult.resolveUri(key, oldMediaUri))
 
@@ -313,12 +312,168 @@ class MediaStoreScannerTest {
             files = mapOf(key to freshSafLrc),
             mediaStoreComplete = true,
             priorities = mapOf(key to externalLyricsPriority(isTtml = false, isPending = false)),
-            existingPriorityLookup = {
-                skippedLookupCount++
-                externalLyricsPriority(isTtml = true, isPending = false)
-            }
+            existingMediaStorePriorities = mapOf(
+                42L to externalLyricsPriority(isTtml = true, isPending = false)
+            )
         )
         assertEquals(freshSafLrc, completeMediaStoreResult.resolveUri(key, oldMediaUri))
-        assertEquals(0, skippedLookupCount)
+    }
+
+    @Test
+    fun filtersMediaStoreFileIdsNeedingPriorityLookup() {
+        val key = "music/|song"
+        val oldMediaUri = "content://media/external/file/42"
+        val oldExtensionedUri = "content://media/external/file/42.lrc"
+        val safTree = "content://com.android.externalstorage.documents/tree/primary%3AMusic"
+        val oldSafUri = "$safTree/document/old.lrc"
+        val invalidUri = "file:///storage/emulated/0/Music/song.lrc"
+        val freshLrcUri = "$safTree/document/song.lrc"
+        val freshTtmlUri = "$safTree/document/song.ttml"
+
+        val incompleteWithFreshLrc = ExternalLyricsScanResult(
+            files = mapOf(key to freshLrcUri),
+            mediaStoreComplete = false,
+            priorities = mapOf(key to externalLyricsPriority(isTtml = false, isPending = false))
+        )
+        assertEquals(
+            42L,
+            incompleteWithFreshLrc.mediaStoreFileIdNeedingPriorityLookup(key, oldMediaUri)
+        )
+        assertNull(incompleteWithFreshLrc.mediaStoreFileIdNeedingPriorityLookup(key, null))
+        assertNull(
+            incompleteWithFreshLrc.mediaStoreFileIdNeedingPriorityLookup(key, oldSafUri)
+        )
+        assertNull(
+            incompleteWithFreshLrc.mediaStoreFileIdNeedingPriorityLookup(key, oldExtensionedUri)
+        )
+        assertNull(
+            incompleteWithFreshLrc.mediaStoreFileIdNeedingPriorityLookup(key, invalidUri)
+        )
+        assertNull(
+            incompleteWithFreshLrc.mediaStoreFileIdNeedingPriorityLookup(
+                "music/|missing",
+                oldMediaUri
+            )
+        )
+
+        val incompleteWithFreshTtml = ExternalLyricsScanResult(
+            files = mapOf(key to freshTtmlUri),
+            mediaStoreComplete = false,
+            priorities = mapOf(key to externalLyricsPriority(isTtml = true, isPending = false))
+        )
+        assertNull(
+            incompleteWithFreshTtml.mediaStoreFileIdNeedingPriorityLookup(key, oldMediaUri)
+        )
+
+        val completeWithFreshLrc = ExternalLyricsScanResult(
+            files = mapOf(key to freshLrcUri),
+            mediaStoreComplete = true,
+            priorities = mapOf(key to externalLyricsPriority(isTtml = false, isPending = false))
+        )
+        assertNull(
+            completeWithFreshLrc.mediaStoreFileIdNeedingPriorityLookup(key, oldMediaUri)
+        )
+    }
+
+    @Test
+    fun batchesAndDeduplicatesPriorityLookups() = runTest {
+        val queried = ArrayList<List<Long>>()
+        val result = lookupMediaStoreLyricsPrioritiesBatched(
+            fileIds = listOf(1L, 2L, 2L, 3L, 4L, 1L, 5L),
+            batchSize = 2
+        ) { chunk ->
+            queried.add(chunk)
+            chunk.associateWith { if (it % 2L == 0L) 3 else 2 }
+        }
+
+        assertEquals(listOf(listOf(1L, 2L), listOf(3L, 4L), listOf(5L)), queried)
+        assertEquals(
+            mapOf(1L to 2, 2L to 3, 3L to 2, 4L to 3, 5L to 2),
+            result
+        )
+    }
+
+    @Test
+    fun failsFastOnNullBatchResultAndKeepsEarlierResults() = runTest {
+        val queried = ArrayList<List<Long>>()
+        val result = lookupMediaStoreLyricsPrioritiesBatched(
+            fileIds = listOf(1L, 2L, 3L, 4L, 5L),
+            batchSize = 2
+        ) { chunk ->
+            queried.add(chunk)
+            when (chunk.first()) {
+                1L -> mapOf(1L to 3, 2L to 2)
+                else -> null
+            }
+        }
+
+        assertEquals(listOf(listOf(1L, 2L), listOf(3L, 4L)), queried)
+        assertEquals(mapOf(1L to 3, 2L to 2), result)
+    }
+
+    @Test
+    fun failsFastOnRuntimeExceptionAndKeepsEarlierResults() = runTest {
+        val queried = ArrayList<List<Long>>()
+        val result = lookupMediaStoreLyricsPrioritiesBatched(
+            fileIds = listOf(1L, 2L, 3L, 4L, 5L),
+            batchSize = 2
+        ) { chunk ->
+            queried.add(chunk)
+            if (chunk.first() == 3L) {
+                throw IllegalStateException("provider failed")
+            }
+            chunk.associateWith { 3 }
+        }
+
+        assertEquals(listOf(listOf(1L, 2L), listOf(3L, 4L)), queried)
+        assertEquals(mapOf(1L to 3, 2L to 3), result)
+    }
+
+    @Test
+    fun stopsOnTimeoutAndPreservesEarlierBatchResults() = runTest {
+        val queried = ArrayList<List<Long>>()
+        val result = lookupMediaStoreLyricsPrioritiesBatched(
+            fileIds = listOf(1L, 2L, 3L, 4L, 5L),
+            batchSize = 2,
+            timeoutMs = 100L
+        ) { chunk ->
+            queried.add(chunk)
+            when (chunk.first()) {
+                1L -> {
+                    delay(40L)
+                    mapOf(1L to 3, 2L to 2)
+                }
+                else -> {
+                    delay(80L)
+                    chunk.associateWith { 3 }
+                }
+            }
+        }
+
+        assertEquals(listOf(listOf(1L, 2L), listOf(3L, 4L)), queried)
+        assertEquals(mapOf(1L to 3, 2L to 2), result)
+    }
+
+    @Test
+    fun propagatesCancellationExceptionWithoutQueryingRemainingChunks() = runTest {
+        val queried = ArrayList<List<Long>>()
+        var cancelled = false
+        try {
+            lookupMediaStoreLyricsPrioritiesBatched(
+                fileIds = listOf(1L, 2L, 3L, 4L),
+                batchSize = 2
+            ) { chunk ->
+                queried.add(chunk)
+                if (chunk.first() == 1L) {
+                    throw CancellationException("cancelled")
+                }
+                chunk.associateWith { 3 }
+            }
+        } catch (_: CancellationException) {
+            cancelled = true
+        }
+
+        assertTrue(cancelled)
+        assertEquals(listOf(listOf(1L, 2L)), queried)
     }
 }

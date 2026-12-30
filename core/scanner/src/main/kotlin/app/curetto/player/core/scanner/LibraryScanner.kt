@@ -23,6 +23,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -124,14 +126,41 @@ class LibraryScanner @Inject constructor(
                         .associate { it.trackFingerprint to it.isForceIncluded }
                     val existingRows = trackDao.getScanRows().associateBy { it.fileId }
                     val storedSortKeys = StoredSortKeyIndex(trackSortKeyDao.getAll())
-                    val lrcScan = withContext(Dispatchers.IO) {
+                    val initialLrcScan = withContext(Dispatchers.IO) {
                         mediaStoreScanner.queryLrcFiles(whitelist)
+                    }
+                    val lrcScan = if (
+                        !initialLrcScan.mediaStoreComplete &&
+                        initialLrcScan.files.isNotEmpty()
+                    ) {
+                        val fileIdsToLookup = LinkedHashSet<Long>()
+                        for (row in rows) {
+                            currentCoroutineContext().ensureActive()
+                            val fileId = initialLrcScan.mediaStoreFileIdNeedingPriorityLookup(
+                                key = mediaStoreScanner.lrcKey(row.relativePath, row.displayName),
+                                existingUri = existingRows[row.fileId]?.externalLrcUri
+                            )
+                            if (fileId != null) {
+                                fileIdsToLookup.add(fileId)
+                            }
+                        }
+                        if (fileIdsToLookup.isNotEmpty()) {
+                            val existingPriorities = withContext(Dispatchers.IO) {
+                                mediaStoreScanner.lookupMediaStoreLyricsPriorities(fileIdsToLookup)
+                            }
+                            initialLrcScan.copy(existingMediaStorePriorities = existingPriorities)
+                        } else {
+                            initialLrcScan
+                        }
+                    } else {
+                        initialLrcScan
                     }
                     val currentIds = HashSet<Long>()
                     val pendingUpserts = ArrayList<TrackEntity>()
                     val pendingUnchangedUpdates = ArrayList<PendingUnchangedUpdate>()
                     var scannedCount = 0
                     for (row in rows) {
+                        currentCoroutineContext().ensureActive()
                         currentIds.add(row.fileId)
                         val existing = existingRows[row.fileId]
                         val lrcUri = lrcScan.resolveUri(
