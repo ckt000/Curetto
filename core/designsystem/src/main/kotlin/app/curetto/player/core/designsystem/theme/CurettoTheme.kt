@@ -81,6 +81,9 @@ private val seedColorCache = object : LruCache<String, Int>(MAX_SEED_CACHE_ENTRI
  * @param artworkColorMode VIBRANT_FIRST derives colors from [artwork]; SYSTEM_DYNAMIC uses the
  * system's dynamic wallpaper colors.
  * @param seedColor optional explicit seed that overrides cover extraction in VIBRANT_FIRST mode.
+ *
+ * Global scheme switching is immediate to avoid per-frame `staticCompositionLocalOf`
+ * recomposition across the entire Compose tree during track changes.
  */
 @Composable
 fun CurettoTheme(
@@ -109,10 +112,9 @@ fun CurettoTheme(
             }
         }
     }
-    val colorScheme = animateColorScheme(target)
     CompositionLocalProvider(LocalTargetColorScheme provides target) {
         MaterialExpressiveTheme(
-            colorScheme = colorScheme,
+            colorScheme = target,
             motionScheme = CurettoMotionScheme,
             content = content
         )

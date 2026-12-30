@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -83,7 +84,7 @@ internal fun rememberSmoothPlaybackFraction(
     fraction: Float,
     isPlaying: Boolean,
     allowAnimation: Boolean = true
-): Float {
+): State<Float> {
     val target = fraction.coerceIn(0f, 1f)
     val lastTrackId = remember { mutableStateOf(trackFileId) }
     val lastTarget = remember { mutableFloatStateOf(target) }
@@ -99,12 +100,11 @@ internal fun rememberSmoothPlaybackFraction(
         tween<Float>(durationMillis = POSITION_INTERPOLATION_MS, easing = LinearEasing)
     }
     val holdSpec = remember { snap<Float>() }
-    val drawn by animateFloatAsState(
+    return animateFloatAsState(
         targetValue = target,
         animationSpec = if (shouldAnimate) interpolationSpec else holdSpec,
         label = "playbackFraction"
     )
-    return drawn
 }
 
 @Composable
@@ -186,7 +186,7 @@ private fun PlaybackScrubber(
     DisposableEffect(Unit) {
         onDispose { currentOnDragUpdate(null) }
     }
-    val drawnFraction = rememberSmoothPlaybackFraction(
+    val drawnFractionState = rememberSmoothPlaybackFraction(
         trackFileId = trackFileId,
         fraction = shownFraction,
         isPlaying = isPlaying,
@@ -281,7 +281,7 @@ private fun PlaybackScrubber(
         contentAlignment = Alignment.Center
     ) {
         LinearWavyProgressIndicator(
-            progress = { drawnFraction },
+            progress = { drawnFractionState.value },
             modifier = Modifier.fillMaxWidth(),
             color = scheme.primary,
             trackColor = scheme.surfaceVariant,

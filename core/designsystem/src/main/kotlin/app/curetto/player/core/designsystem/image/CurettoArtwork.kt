@@ -6,15 +6,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -71,35 +73,64 @@ fun CurettoArtwork(
     error: Painter? = null,
     clipToBounds: Boolean = true
 ) {
-    var isLoaded by remember(model) { mutableStateOf(false) }
-    Box(
-        modifier = modifier
-            .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceVariant),
-        contentAlignment = Alignment.Center
-    ) {
-        if (!model.isUsable || !isLoaded) {
+    val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
+    val notePainter = painterResource(R.drawable.ic_music_note)
+    val iconTint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    if (!model.isUsable) {
+        Box(
+            modifier = modifier
+                .clip(shape)
+                .background(surfaceVariant),
+            contentAlignment = Alignment.Center
+        ) {
             Icon(
-                painter = painterResource(R.drawable.ic_music_note),
-                contentDescription = if (model.isUsable) null else contentDescription,
+                painter = notePainter,
+                contentDescription = contentDescription,
                 modifier = Modifier.fillMaxSize(0.35f),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                tint = iconTint
             )
         }
-        if (model.isUsable) {
-            AsyncImage(
-                model = model,
-                contentDescription = contentDescription,
-                modifier = Modifier.fillMaxSize(),
-                placeholder = placeholder,
-                error = error,
-                onLoading = { isLoaded = false },
-                onSuccess = { isLoaded = true },
-                onError = { isLoaded = false },
-                alignment = alignment,
-                contentScale = contentScale,
-                clipToBounds = clipToBounds
-            )
+        return
+    }
+    val fallbackPainter = if (placeholder == null || error == null) {
+        remember(notePainter, iconTint) {
+            CenteredTintedIconPainter(delegate = notePainter, tint = iconTint)
+        }
+    } else {
+        null
+    }
+    AsyncImage(
+        model = model,
+        contentDescription = contentDescription,
+        modifier = modifier
+            .clip(shape)
+            .background(surfaceVariant),
+        placeholder = placeholder ?: fallbackPainter,
+        error = error ?: fallbackPainter,
+        alignment = alignment,
+        contentScale = contentScale,
+        clipToBounds = clipToBounds
+    )
+}
+
+private class CenteredTintedIconPainter(
+    private val delegate: Painter,
+    private val tint: Color,
+    private val sizeFraction: Float = 0.35f
+) : Painter() {
+    override val intrinsicSize: Size = Size.Unspecified
+
+    private val colorFilter = ColorFilter.tint(tint)
+
+    override fun DrawScope.onDraw() {
+        val side = minOf(size.width, size.height) * sizeFraction
+        if (side <= 0f) return
+        val left = (size.width - side) / 2f
+        val top = (size.height - side) / 2f
+        translate(left = left, top = top) {
+            with(delegate) {
+                draw(size = Size(side, side), colorFilter = colorFilter)
+            }
         }
     }
 }

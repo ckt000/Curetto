@@ -1,6 +1,7 @@
 package app.curetto.player.feature.stats
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,20 +12,26 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -262,6 +269,16 @@ private data class DonutBounds(
     val outerRadius: Float
 )
 
+private data class CachedCallout(
+    val sliceIndex: Int,
+    val sliceColor: Color,
+    val anchor: Offset,
+    val elbow: Offset,
+    val tickEnd: Offset,
+    val textTopLeft: Offset,
+    val measured: TextLayoutResult
+)
+
 private fun computeDonutBounds(
     widthPx: Float,
     heightPx: Float,
@@ -316,6 +333,28 @@ internal fun InteractiveDonutChart(
 
     val validSelectedIndex = selectedIndex?.takeIf { it in slices.indices }
     val selectedSlice = validSelectedIndex?.let { slices[it] }
+    var visualSelectedIndex by remember { mutableStateOf(validSelectedIndex) }
+    val selectionProgress = remember {
+        Animatable(if (validSelectedIndex != null) 1f else 0f)
+    }
+    LaunchedEffect(validSelectedIndex) {
+        if (validSelectedIndex != null) {
+            if (visualSelectedIndex != validSelectedIndex) {
+                visualSelectedIndex = validSelectedIndex
+                selectionProgress.snapTo(0f)
+            }
+            selectionProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 180)
+            )
+        } else {
+            selectionProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 160)
+            )
+            visualSelectedIndex = null
+        }
+    }
     val currentOnSelectIndex by rememberUpdatedState(onSelectIndex)
     val centerPrimary = selectedSlice?.centerPrimary ?: centerDefaultPrimary
     val centerSecondary = selectedSlice?.centerSecondary ?: centerDefaultSecondary
@@ -327,7 +366,7 @@ internal fun InteractiveDonutChart(
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center
     ) {
-        Canvas(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(arcs, validSelectedIndex) {
@@ -355,125 +394,143 @@ internal fun InteractiveDonutChart(
                         }
                     }
                 }
-        ) {
-            val bounds = computeDonutBounds(
-                widthPx = size.width,
-                heightPx = size.height,
-                minStrokePx = minStrokePx,
-                maxStrokePx = maxStrokePx
-            )
+                .drawWithCache {
+                    val bounds = computeDonutBounds(
+                        widthPx = size.width,
+                        heightPx = size.height,
+                        minStrokePx = minStrokePx,
+                        maxStrokePx = maxStrokePx
+                    )
+                    val callouts = layoutCalloutLabels(
+                        arcs = arcs,
+                        centerX = bounds.centerX,
+                        centerY = bounds.centerY,
+                        outerRadius = bounds.outerRadius + selectedExtraStrokePx / 2f,
+                        labelMinY = calloutMinYPaddingPx,
+                        labelMaxY = (size.height - calloutMinYPaddingPx)
+                            .coerceAtLeast(calloutMinYPaddingPx),
+                        minSpacing = calloutMinSpacingPx
+                    )
+                    val cachedCallouts = callouts.mapNotNull { callout ->
+                        val slice = slices.getOrNull(callout.sliceIndex) ?: return@mapNotNull null
+                        val elbowEdgeX = if (callout.isRightSide) {
+                            maxOf(
+                                callout.elbowX,
+                                bounds.centerX + bounds.outerRadius + tickLenPx
+                            )
+                        } else {
+                            minOf(
+                                callout.elbowX,
+                                bounds.centerX - bounds.outerRadius - tickLenPx
+                            )
+                        }
+                        val tickEndX = if (callout.isRightSide) {
+                            elbowEdgeX + tickLenPx
+                        } else {
+                            elbowEdgeX - tickLenPx
+                        }
+                        val availableWidth = if (callout.isRightSide) {
+                            (size.width - (tickEndX + labelGapPx) - sideMarginPx)
+                                .toInt()
+                                .coerceAtLeast(1)
+                        } else {
+                            ((tickEndX - labelGapPx) - sideMarginPx)
+                                .toInt()
+                                .coerceAtLeast(1)
+                        }
+                        val measured = textMeasurer.measure(
+                            text = "${slice.label} (${slice.shareText})",
+                            style = baseLabelStyle,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            constraints = Constraints(maxWidth = availableWidth)
+                        )
+                        val textX = if (callout.isRightSide) {
+                            tickEndX + labelGapPx
+                        } else {
+                            (tickEndX - labelGapPx - measured.size.width)
+                                .coerceAtLeast(sideMarginPx)
+                        }
+                        val textY = (callout.labelY - measured.size.height / 2f)
+                            .coerceIn(0f, (size.height - measured.size.height).coerceAtLeast(0f))
+                        CachedCallout(
+                            sliceIndex = callout.sliceIndex,
+                            sliceColor = slice.color,
+                            anchor = Offset(callout.anchorX, callout.anchorY),
+                            elbow = Offset(elbowEdgeX, callout.labelY),
+                            tickEnd = Offset(tickEndX, callout.labelY),
+                            textTopLeft = Offset(textX, textY),
+                            measured = measured
+                        )
+                    }
+                    val baseLineColor = outlineColor.copy(alpha = 0.9f)
+                    val dimmedLineColor = outlineColor.copy(alpha = 0.45f)
+                    val dimmedTextColor = onSurfaceVariant.copy(alpha = 0.5f)
+                    onDrawBehind {
+                        val activeVisualIndex = visualSelectedIndex?.takeIf { it in slices.indices }
+                        val progress = selectionProgress.value
+                        val hasSelection = activeVisualIndex != null && progress > 0f
 
-            arcs.forEach { arc ->
-                val slice = slices.getOrNull(arc.index) ?: return@forEach
-                val isSelected = validSelectedIndex == arc.index
-                val alpha = when {
-                    validSelectedIndex == null -> 1f
-                    isSelected -> 1f
-                    else -> 0.42f
-                }
-                val arcStrokeWidth = if (isSelected) {
-                    bounds.strokeWidth + selectedExtraStrokePx
-                } else {
-                    bounds.strokeWidth
-                }
-                val radius = if (isSelected) {
-                    bounds.ringRadius + selectedExtraStrokePx / 2f
-                } else {
-                    bounds.ringRadius
-                }
-                drawArc(
-                    color = slice.color.copy(alpha = alpha),
-                    startAngle = arc.startAngleDeg,
-                    sweepAngle = arc.sweepAngleDeg,
-                    useCenter = false,
-                    topLeft = Offset(bounds.centerX - radius, bounds.centerY - radius),
-                    size = Size(radius * 2f, radius * 2f),
-                    style = Stroke(width = arcStrokeWidth, cap = StrokeCap.Butt)
-                )
-            }
+                        arcs.forEach { arc ->
+                            val slice = slices.getOrNull(arc.index) ?: return@forEach
+                            val isSelected = activeVisualIndex == arc.index
+                            val alpha = when {
+                                !hasSelection -> 1f
+                                isSelected -> 1f
+                                else -> 1f - 0.58f * progress
+                            }
+                            val extraStroke = if (isSelected) {
+                                selectedExtraStrokePx * progress
+                            } else {
+                                0f
+                            }
+                            val arcStrokeWidth = bounds.strokeWidth + extraStroke
+                            val radius = bounds.ringRadius + extraStroke / 2f
+                            drawArc(
+                                color = slice.color.copy(alpha = alpha),
+                                startAngle = arc.startAngleDeg,
+                                sweepAngle = arc.sweepAngleDeg,
+                                useCenter = false,
+                                topLeft = Offset(bounds.centerX - radius, bounds.centerY - radius),
+                                size = Size(radius * 2f, radius * 2f),
+                                style = Stroke(width = arcStrokeWidth, cap = StrokeCap.Butt)
+                            )
+                        }
 
-            val callouts = layoutCalloutLabels(
-                arcs = arcs,
-                centerX = bounds.centerX,
-                centerY = bounds.centerY,
-                outerRadius = bounds.outerRadius + selectedExtraStrokePx / 2f,
-                labelMinY = calloutMinYPaddingPx,
-                labelMaxY = (size.height - calloutMinYPaddingPx)
-                    .coerceAtLeast(calloutMinYPaddingPx),
-                minSpacing = calloutMinSpacingPx
-            )
-
-            callouts.forEach { callout ->
-                val slice = slices.getOrNull(callout.sliceIndex) ?: return@forEach
-                val isSelected = validSelectedIndex == callout.sliceIndex
-                val dimmed = validSelectedIndex != null && !isSelected
-                val lineColor = if (isSelected) {
-                    slice.color
-                } else {
-                    outlineColor.copy(alpha = if (dimmed) 0.45f else 0.9f)
+                        cachedCallouts.forEach { callout ->
+                            val isSelected = activeVisualIndex == callout.sliceIndex
+                            val isDimmed = hasSelection && !isSelected
+                            val lineColor = when {
+                                isSelected -> lerp(baseLineColor, callout.sliceColor, progress)
+                                isDimmed -> lerp(baseLineColor, dimmedLineColor, progress)
+                                else -> baseLineColor
+                            }
+                            val textColor = when {
+                                isSelected -> lerp(onSurfaceVariant, onSurface, progress)
+                                isDimmed -> lerp(onSurfaceVariant, dimmedTextColor, progress)
+                                else -> onSurfaceVariant
+                            }
+                            drawLine(
+                                color = lineColor,
+                                start = callout.anchor,
+                                end = callout.elbow,
+                                strokeWidth = lineStrokePx
+                            )
+                            drawLine(
+                                color = lineColor,
+                                start = callout.elbow,
+                                end = callout.tickEnd,
+                                strokeWidth = lineStrokePx
+                            )
+                            drawText(
+                                textLayoutResult = callout.measured,
+                                color = textColor,
+                                topLeft = callout.textTopLeft
+                            )
+                        }
+                    }
                 }
-                val textColor = when {
-                    isSelected -> onSurface
-                    dimmed -> onSurfaceVariant.copy(alpha = 0.5f)
-                    else -> onSurfaceVariant
-                }
-
-                val elbowEdgeX = if (callout.isRightSide) {
-                    maxOf(callout.elbowX, bounds.centerX + bounds.outerRadius + tickLenPx)
-                } else {
-                    minOf(callout.elbowX, bounds.centerX - bounds.outerRadius - tickLenPx)
-                }
-                val tickEndX = if (callout.isRightSide) {
-                    elbowEdgeX + tickLenPx
-                } else {
-                    elbowEdgeX - tickLenPx
-                }
-
-                drawLine(
-                    color = lineColor,
-                    start = Offset(callout.anchorX, callout.anchorY),
-                    end = Offset(elbowEdgeX, callout.labelY),
-                    strokeWidth = lineStrokePx
-                )
-                drawLine(
-                    color = lineColor,
-                    start = Offset(elbowEdgeX, callout.labelY),
-                    end = Offset(tickEndX, callout.labelY),
-                    strokeWidth = lineStrokePx
-                )
-
-                val availableWidth = if (callout.isRightSide) {
-                    (size.width - (tickEndX + labelGapPx) - sideMarginPx).toInt().coerceAtLeast(1)
-                } else {
-                    ((tickEndX - labelGapPx) - sideMarginPx).toInt().coerceAtLeast(1)
-                }
-
-                val labelStyle = baseLabelStyle.copy(
-                    color = textColor,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
-                )
-                val measured = textMeasurer.measure(
-                    text = "${slice.label} (${slice.shareText})",
-                    style = labelStyle,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    constraints = Constraints(maxWidth = availableWidth)
-                )
-
-                val textX = if (callout.isRightSide) {
-                    tickEndX + labelGapPx
-                } else {
-                    (tickEndX - labelGapPx - measured.size.width).coerceAtLeast(sideMarginPx)
-                }
-                val textY = (callout.labelY - measured.size.height / 2f)
-                    .coerceIn(0f, (size.height - measured.size.height).coerceAtLeast(0f))
-
-                drawText(
-                    textLayoutResult = measured,
-                    topLeft = Offset(textX, textY)
-                )
-            }
-        }
+        )
 
         Column(
             modifier = Modifier.widthIn(max = 88.dp),

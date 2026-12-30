@@ -33,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -81,7 +83,7 @@ internal fun LibraryStorageOverviewCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -279,15 +281,36 @@ internal fun AudioQualityStatisticsCard(report: LibraryStorageReport) {
     var metric by rememberSaveable { mutableStateOf(StorageChartMetric.COUNT) }
     var selectedTierName by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val rows = report.qualityBuckets.map { bucket ->
-        BreakdownRow(
-            key = bucket.tier.name,
-            label = qualityTierLabel(bucket.tier),
-            trackCount = bucket.trackCount,
-            totalSizeBytes = bucket.totalSizeBytes,
-            countShare = bucket.countShare,
-            sizeShare = bucket.sizeShare
-        )
+    val hiResLabel = stringResource(R.string.quality_tier_hi_res)
+    val losslessLabel = stringResource(R.string.quality_tier_lossless)
+    val hqLabel = stringResource(R.string.quality_tier_hq)
+    val standardLabel = stringResource(R.string.quality_tier_standard)
+    val unknownLabel = stringResource(R.string.quality_tier_unknown)
+    val rows = remember(
+        report.qualityBuckets,
+        hiResLabel,
+        losslessLabel,
+        hqLabel,
+        standardLabel,
+        unknownLabel
+    ) {
+        report.qualityBuckets.map { bucket ->
+            val label = when (bucket.tier) {
+                AudioQualityTier.HI_RES -> hiResLabel
+                AudioQualityTier.LOSSLESS -> losslessLabel
+                AudioQualityTier.HIGH_QUALITY -> hqLabel
+                AudioQualityTier.STANDARD -> standardLabel
+                AudioQualityTier.UNKNOWN -> unknownLabel
+            }
+            BreakdownRow(
+                key = bucket.tier.name,
+                label = label,
+                trackCount = bucket.trackCount,
+                totalSizeBytes = bucket.totalSizeBytes,
+                countShare = bucket.countShare,
+                sizeShare = bucket.sizeShare
+            )
+        }
     }
 
     LibraryBreakdownCard(
@@ -304,17 +327,6 @@ internal fun AudioQualityStatisticsCard(report: LibraryStorageReport) {
 }
 
 @Composable
-private fun qualityTierLabel(tier: AudioQualityTier): String = stringResource(
-    when (tier) {
-        AudioQualityTier.HI_RES -> R.string.quality_tier_hi_res
-        AudioQualityTier.LOSSLESS -> R.string.quality_tier_lossless
-        AudioQualityTier.HIGH_QUALITY -> R.string.quality_tier_hq
-        AudioQualityTier.STANDARD -> R.string.quality_tier_standard
-        AudioQualityTier.UNKNOWN -> R.string.quality_tier_unknown
-    }
-)
-
-@Composable
 private fun LibraryBreakdownCard(
     title: String,
     chartDescription: String,
@@ -327,6 +339,8 @@ private fun LibraryBreakdownCard(
     onSelectedKeyChange: (String?) -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val resources = LocalResources.current
+    val configuration = LocalConfiguration.current
     val colors = remember(colorScheme, rows.size) {
         chartSliceColors(colorScheme, rows.size)
     }
@@ -334,32 +348,38 @@ private fun LibraryBreakdownCard(
         selectedKey?.let { key -> rows.indexOfFirst { it.key == key }.takeIf { it >= 0 } }
     }
 
-    val slices = rows.mapIndexed { index, row ->
-        val share = if (metric == StorageChartMetric.COUNT) row.countShare else row.sizeShare
-        val value = if (metric == StorageChartMetric.COUNT) {
-            row.trackCount.toFloat()
-        } else {
-            row.totalSizeBytes.toFloat()
+    val slices = remember(rows, metric, colors, colorScheme, resources, configuration) {
+        rows.mapIndexed { index, row ->
+            val share = if (metric == StorageChartMetric.COUNT) row.countShare else row.sizeShare
+            val value = if (metric == StorageChartMetric.COUNT) {
+                row.trackCount.toFloat()
+            } else {
+                row.totalSizeBytes.toFloat()
+            }
+            val primary = if (metric == StorageChartMetric.COUNT) {
+                row.trackCount.toString()
+            } else {
+                formatFileSize(row.totalSizeBytes)
+            }
+            val secondary = if (metric == StorageChartMetric.COUNT) {
+                formatFileSize(row.totalSizeBytes)
+            } else {
+                resources.getQuantityString(
+                    R.plurals.storage_tracks_short,
+                    row.trackCount,
+                    row.trackCount
+                )
+            }
+            DonutSlice(
+                key = row.key,
+                label = row.label,
+                value = value,
+                shareText = formatSharePercent(share),
+                centerPrimary = primary,
+                centerSecondary = secondary,
+                color = colors.getOrElse(index) { colorScheme.primary }
+            )
         }
-        val primary = if (metric == StorageChartMetric.COUNT) {
-            row.trackCount.toString()
-        } else {
-            formatFileSize(row.totalSizeBytes)
-        }
-        val secondary = if (metric == StorageChartMetric.COUNT) {
-            formatFileSize(row.totalSizeBytes)
-        } else {
-            pluralStringResource(R.plurals.storage_tracks_short, row.trackCount, row.trackCount)
-        }
-        DonutSlice(
-            key = row.key,
-            label = row.label,
-            value = value,
-            shareText = formatSharePercent(share),
-            centerPrimary = primary,
-            centerSecondary = secondary,
-            color = colors.getOrElse(index) { colorScheme.primary }
-        )
     }
 
     val centerDefaultPrimary = if (metric == StorageChartMetric.COUNT) {
@@ -376,7 +396,7 @@ private fun LibraryBreakdownCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(

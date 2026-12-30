@@ -38,6 +38,8 @@
     <string name="album_summary">%1$d 首曲目 · %2$d 次播放</string>
     <string name="section_poster_title">分享海报</string>
     <string name="section_poster_subtitle">聆听回顾分享海报，可保存到相册或分享</string>
+    <string name="poster_preview_button">预览并分享海报</string>
+    <string name="poster_preview_close_cd">关闭海报预览</string>
     <string name="poster_save_button">保存到相册</string>
     <string name="poster_share_button">分享</string>
     <string name="poster_generating">正在生成海报…</string>

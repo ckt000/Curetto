@@ -1,6 +1,5 @@
 package app.curetto.player.feature.stats
 
-import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,39 +16,33 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.curetto.player.core.designsystem.component.CurettoSnackbarHost
-import app.curetto.player.core.designsystem.text.UiText
-import app.curetto.player.core.designsystem.text.resolve
 import app.curetto.player.core.designsystem.theme.LocalMiniPlayerPadding
+import app.curetto.player.core.model.LibraryStorageReport
 import app.curetto.player.core.model.RecapReport
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
+import app.curetto.player.core.model.StatsPeriod
 
 /**
  * Listening and library storage statistics destination: period switcher, recap metric cards,
@@ -58,54 +51,26 @@ import kotlinx.coroutines.launch
 @Composable
 fun StatsScreen(modifier: Modifier = Modifier, onOpenSettings: () -> Unit = {}) {
     val viewModel: StatsViewModel = hiltViewModel()
-    val selectedPeriod by viewModel.selectedPeriod.collectAsStateWithLifecycle()
-    val report by viewModel.report.collectAsStateWithLifecycle()
-    val storageReport by viewModel.storageReport.collectAsStateWithLifecycle()
-    val whitelistPaths by viewModel.whitelistPaths.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val snackbarHostState = remember { SnackbarHostState() }
-    val posterLayer = rememberGraphicsLayer()
-
     var selectedTab by rememberSaveable { mutableStateOf(StatsTab.LISTENING) }
-    var exportInProgress by remember { mutableStateOf(false) }
     var showCustomRangeDialog by rememberSaveable { mutableStateOf(false) }
+    var showPosterDialog by rememberSaveable { mutableStateOf(false) }
     var customStartUtcMillis by rememberSaveable { mutableStateOf<Long?>(null) }
     var customEndUtcMillis by rememberSaveable { mutableStateOf<Long?>(null) }
 
-    fun startPosterExport(share: Boolean) {
-        if (exportInProgress) return
-        exportInProgress = true
-        scope.launch {
-            var bitmap: Bitmap? = null
-            val message: UiText = try {
-                val exported = posterLayer.toImageBitmap().asAndroidBitmap()
-                bitmap = exported
-                if (share) {
-                    shareRecapPoster(context, exported)
-                    UiText.StringResource(R.string.poster_share_ready)
-                } else {
-                    saveRecapPosterToGallery(context, exported)
-                    UiText.StringResource(R.string.poster_saved)
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                val reason = error.message
-                    ?: UiText.StringResource(R.string.unknown_error)
-                if (share) {
-                    UiText.StringResource(R.string.share_failed, reason)
-                } else {
-                    UiText.StringResource(R.string.save_failed, reason)
-                }
-            } finally {
-                if (bitmap != null && !bitmap.isRecycled) {
-                    bitmap.recycle()
-                }
-                exportInProgress = false
-            }
-            snackbarHostState.showSnackbar(message.resolve(context))
-        }
+    val selectedPeriod: StatsPeriod?
+    val currentReport: RecapReport?
+    val currentStorage: LibraryStorageReport?
+    val whitelistPaths: List<String>
+    if (selectedTab == StatsTab.LISTENING) {
+        selectedPeriod = viewModel.selectedPeriod.collectAsStateWithLifecycle().value
+        currentReport = viewModel.report.collectAsStateWithLifecycle().value
+        currentStorage = null
+        whitelistPaths = emptyList()
+    } else {
+        selectedPeriod = null
+        currentReport = null
+        currentStorage = viewModel.storageReport.collectAsStateWithLifecycle().value
+        whitelistPaths = viewModel.whitelistPaths.collectAsStateWithLifecycle().value
     }
 
     if (showCustomRangeDialog) {
@@ -124,10 +89,22 @@ fun StatsScreen(modifier: Modifier = Modifier, onOpenSettings: () -> Unit = {}) 
         )
     }
 
-    Scaffold(
-        modifier = modifier,
-        snackbarHost = { CurettoSnackbarHost(hostState = snackbarHostState) }
-    ) { innerPadding ->
+    if (selectedTab == StatsTab.LISTENING &&
+        showPosterDialog &&
+        currentReport != null &&
+        currentReport.hasListeningData()
+    ) {
+        PosterPreviewDialog(
+            report = currentReport,
+            periodLabel = periodLabel(currentReport.period),
+            onDismiss = { showPosterDialog = false }
+        )
+    }
+
+    val cacheWindow = remember { LazyLayoutCacheWindow(ahead = 400.dp, behind = 200.dp) }
+    val listState = rememberLazyListState()
+
+    Scaffold(modifier = modifier) { innerPadding ->
         val layoutDirection = LocalLayoutDirection.current
         Box(
             modifier = Modifier
@@ -138,6 +115,8 @@ fun StatsScreen(modifier: Modifier = Modifier, onOpenSettings: () -> Unit = {}) 
             contentAlignment = Alignment.TopCenter
         ) {
             LazyColumn(
+                state = listState,
+                cacheWindow = cacheWindow,
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 720.dp),
@@ -148,11 +127,16 @@ fun StatsScreen(modifier: Modifier = Modifier, onOpenSettings: () -> Unit = {}) 
                     bottom = innerPadding.calculateBottomPadding() +
                         LocalMiniPlayerPadding.current + 16.dp
                 ),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.Top
             ) {
-                item(key = "header") {
+                item(key = "header", contentType = "header") {
                     Column(
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp)
+                        modifier = Modifier.padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 12.dp,
+                            bottom = 4.dp
+                        )
                     ) {
                         Text(
                             text = stringResource(R.string.stats_title),
@@ -171,11 +155,11 @@ fun StatsScreen(modifier: Modifier = Modifier, onOpenSettings: () -> Unit = {}) 
                         )
                     }
                 }
-                item(key = "tabs") {
+                item(key = "tabs", contentType = "tabs") {
                     SingleChoiceSegmentedButtonRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .padding(horizontal = 16.dp, vertical = 6.dp)
                     ) {
                         StatsTab.entries.forEachIndexed { index, tab ->
                             SegmentedButton(
@@ -202,17 +186,16 @@ fun StatsScreen(modifier: Modifier = Modifier, onOpenSettings: () -> Unit = {}) 
                     }
                 }
                 if (selectedTab == StatsTab.LISTENING) {
-                    item(key = "period") {
+                    item(key = "period", contentType = "period_selector") {
                         PeriodSelector(
-                            selectedPeriod = selectedPeriod,
+                            selectedPeriod = selectedPeriod ?: StatsPeriod.Last7Days,
                             onSelectPeriod = viewModel::selectPeriod,
                             onCustomClick = { showCustomRangeDialog = true }
                         )
                     }
-                    val currentReport = report
                     when {
                         currentReport == null -> {
-                            item(key = "loading") {
+                            item(key = "loading", contentType = "loading") {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -224,40 +207,26 @@ fun StatsScreen(modifier: Modifier = Modifier, onOpenSettings: () -> Unit = {}) 
                             }
                         }
                         !currentReport.hasListeningData() -> {
-                            item(key = "empty") {
+                            item(key = "empty", contentType = "empty_card") {
                                 EmptyStatsCard()
                             }
                         }
                         else -> {
-                            item(key = "summary") {
+                            item(key = "summary", contentType = "summary") {
                                 SummarySection(report = currentReport)
                             }
-                            item(key = "tracks") {
-                                TopTracksSection(tracks = currentReport.topTracks)
-                            }
-                            item(key = "artists") {
-                                TopArtistsSection(artists = currentReport.topArtists)
-                            }
-                            item(key = "albums") {
-                                TopAlbumsSection(albums = currentReport.topAlbums)
-                            }
-                            item(key = "poster") {
-                                PosterSection(
-                                    report = currentReport,
-                                    periodLabel = periodLabel(currentReport.period),
-                                    layer = posterLayer,
-                                    exporting = exportInProgress,
-                                    onSave = { startPosterExport(share = false) },
-                                    onShare = { startPosterExport(share = true) }
-                                )
+                            topTracksItems(tracks = currentReport.topTracks)
+                            topArtistsItems(artists = currentReport.topArtists)
+                            topAlbumsItems(albums = currentReport.topAlbums)
+                            item(key = "poster_entry", contentType = "poster_entry") {
+                                PosterEntryCard(onPreviewClick = { showPosterDialog = true })
                             }
                         }
                     }
                 } else {
-                    val currentStorage = storageReport
                     when {
                         currentStorage == null -> {
-                            item(key = "storage_loading") {
+                            item(key = "storage_loading", contentType = "loading") {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -269,7 +238,7 @@ fun StatsScreen(modifier: Modifier = Modifier, onOpenSettings: () -> Unit = {}) 
                             }
                         }
                         else -> {
-                            item(key = "storage_overview") {
+                            item(key = "storage_overview", contentType = "storage_overview") {
                                 LibraryStorageOverviewCard(
                                     whitelistPaths = whitelistPaths,
                                     report = currentStorage,
@@ -277,14 +246,14 @@ fun StatsScreen(modifier: Modifier = Modifier, onOpenSettings: () -> Unit = {}) 
                                 )
                             }
                             if (currentStorage.totalTrackCount == 0) {
-                                item(key = "storage_empty") {
+                                item(key = "storage_empty", contentType = "empty_card") {
                                     EmptyLibraryStorageCard(onOpenSettings = onOpenSettings)
                                 }
                             } else {
-                                item(key = "storage_formats") {
+                                item(key = "storage_formats", contentType = "storage_breakdown") {
                                     AudioFormatStatisticsCard(report = currentStorage)
                                 }
-                                item(key = "storage_qualities") {
+                                item(key = "storage_qualities", contentType = "storage_breakdown") {
                                     AudioQualityStatisticsCard(report = currentStorage)
                                 }
                             }

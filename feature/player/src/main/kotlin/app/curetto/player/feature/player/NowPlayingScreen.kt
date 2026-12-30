@@ -1,11 +1,11 @@
 package app.curetto.player.feature.player
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -33,7 +33,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -167,9 +169,23 @@ private fun NowPlayingContent(
     val topTint = scheme.primaryContainer.copy(alpha = 0.45f)
     val surfaceColor = scheme.surface
     val lowestColor = scheme.surfaceContainerLowest
-    val backgroundBrush = remember(topTint, surfaceColor, lowestColor) {
-        Brush.verticalGradient(colors = listOf(topTint, surfaceColor, lowestColor))
-    }
+    val backdropSpec = remember { tween<Color>(durationMillis = 450) }
+    val animatedTopTintState = animateColorAsState(
+        targetValue = topTint,
+        animationSpec = backdropSpec,
+        label = "nowPlayingTopTint"
+    )
+    val animatedSurfaceState = animateColorAsState(
+        targetValue = surfaceColor,
+        animationSpec = backdropSpec,
+        label = "nowPlayingSurface"
+    )
+    val animatedLowestState = animateColorAsState(
+        targetValue = lowestColor,
+        animationSpec = backdropSpec,
+        label = "nowPlayingLowest"
+    )
+    val brushCache = remember { GradientBrushCache() }
     val track = state.currentTrack
     LaunchedEffect(isPresented) {
         if (!isPresented) {
@@ -287,8 +303,18 @@ private fun NowPlayingContent(
                         0f
                     }
                 }
-                .background(scheme.surface)
-                .background(backgroundBrush)
+                .drawBehind {
+                    val currentSurface = animatedSurfaceState.value
+                    drawRect(color = currentSurface)
+                    drawRect(
+                        brush = brushCache.getOrCreate(
+                            top = animatedTopTintState.value,
+                            surface = currentSurface,
+                            lowest = animatedLowestState.value,
+                            heightPx = size.height
+                        )
+                    )
+                }
                 .windowInsetsPadding(WindowInsets.safeDrawing)
         ) { showLyrics ->
             if (showLyrics && track != null) {
@@ -502,5 +528,35 @@ private fun NowPlayingContent(
                 onCancelSleepTimer()
             }
         )
+    }
+}
+
+private class GradientBrushCache {
+    private var lastTop: Color = Color.Unspecified
+    private var lastSurface: Color = Color.Unspecified
+    private var lastLowest: Color = Color.Unspecified
+    private var lastHeightPx: Float = -1f
+    private var cachedBrush: Brush? = null
+
+    fun getOrCreate(top: Color, surface: Color, lowest: Color, heightPx: Float): Brush {
+        val existing = cachedBrush
+        if (existing != null &&
+            top == lastTop &&
+            surface == lastSurface &&
+            lowest == lastLowest &&
+            heightPx == lastHeightPx
+        ) {
+            return existing
+        }
+        val created = Brush.verticalGradient(
+            colors = listOf(top, surface, lowest),
+            endY = heightPx.coerceAtLeast(1f)
+        )
+        lastTop = top
+        lastSurface = surface
+        lastLowest = lowest
+        lastHeightPx = heightPx
+        cachedBrush = created
+        return created
     }
 }

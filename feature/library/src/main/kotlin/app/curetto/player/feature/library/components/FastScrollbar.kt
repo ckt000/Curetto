@@ -21,6 +21,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -224,7 +225,7 @@ internal fun DraggableFastScrollbar(
     modifier: Modifier = Modifier,
     labelForIndex: ((Int) -> String?)? = null
 ) {
-    val metrics by remember(listState) {
+    val metricsState = remember(listState) {
         derivedStateOf {
             val info = listState.layoutInfo
             val viewportHeightPx = (
@@ -243,7 +244,7 @@ internal fun DraggableFastScrollbar(
         }
     }
     DraggableFastScrollbarCore(
-        metrics = metrics,
+        metricsState = metricsState,
         isScrollInProgress = listState.isScrollInProgress,
         scrollKey = listState,
         onScrollTo = { target ->
@@ -274,7 +275,7 @@ internal fun DraggableFastScrollbar(
     modifier: Modifier = Modifier,
     labelForIndex: ((Int) -> String?)? = null
 ) {
-    val metrics by remember(gridState) {
+    val metricsState = remember(gridState) {
         derivedStateOf {
             val info = gridState.layoutInfo
             val viewportHeightPx = (
@@ -312,7 +313,7 @@ internal fun DraggableFastScrollbar(
         }
     }
     DraggableFastScrollbarCore(
-        metrics = metrics,
+        metricsState = metricsState,
         isScrollInProgress = gridState.isScrollInProgress,
         scrollKey = gridState,
         onScrollTo = { target ->
@@ -325,7 +326,7 @@ internal fun DraggableFastScrollbar(
 
 @Composable
 internal fun DraggableFastScrollbarCore(
-    metrics: FastScrollMetrics,
+    metricsState: State<FastScrollMetrics>,
     isScrollInProgress: Boolean,
     scrollKey: Any,
     onScrollTo: suspend (FastScrollTarget) -> Unit,
@@ -344,8 +345,11 @@ internal fun DraggableFastScrollbarCore(
     var lastHapticKey by remember(scrollKey) { mutableStateOf<String?>(null) }
     var scrollJob by remember(scrollKey) { mutableStateOf<Job?>(null) }
     var showActiveState by remember(scrollKey) { mutableStateOf(false) }
+    val canScroll by remember(metricsState) {
+        derivedStateOf { metricsState.value.canScroll }
+    }
 
-    if (!metrics.canScroll && !isDragging) return
+    if (!canScroll && !isDragging) return
 
     LaunchedEffect(isScrollInProgress, isDragging) {
         if (isScrollInProgress || isDragging) {
@@ -382,27 +386,42 @@ internal fun DraggableFastScrollbarCore(
     val thumbDraggingWidthPx = with(density) { THUMB_WIDTH_DRAGGING.roundToPx() }
     val bubbleGapPx = with(density) { BUBBLE_GAP.roundToPx() }
     val defaultBubbleHalfPx = with(density) { DEFAULT_BUBBLE_HALF_HEIGHT.toPx() }
+    val thumbHeightPx by remember(metricsState, minThumbHeightPx) {
+        derivedStateOf {
+            val height = trackHeightPx.toFloat()
+            if (height <= 0f) return@derivedStateOf 0
+            val safeMin = minThumbHeightPx.coerceAtMost(height)
+            val maxThumb = (height * MAX_THUMB_FRACTION).coerceIn(safeMin, height)
+            (height * metricsState.value.viewportFraction)
+                .coerceIn(safeMin, maxThumb)
+                .roundToInt()
+        }
+    }
     val safeMinThumbHeightPx = minThumbHeightPx.coerceAtMost(trackHeightPx.toFloat())
-    val maxThumbHeightPx = (trackHeightPx * MAX_THUMB_FRACTION)
-        .coerceIn(safeMinThumbHeightPx, trackHeightPx.toFloat())
-    val thumbHeightPx = (trackHeightPx * metrics.viewportFraction)
-        .coerceIn(safeMinThumbHeightPx, maxThumbHeightPx)
-    val maxThumbTopPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(0f)
+    val maxThumbTopPx = (trackHeightPx - thumbHeightPx).coerceAtLeast(0).toFloat()
     val thumbHeightDp = with(density) { thumbHeightPx.toDp() }
-    val hitBoxHeightDp = with(density) { thumbHeightPx.coerceAtLeast(safeMinThumbHeightPx).toDp() }
+    val hitBoxHeightDp = with(density) {
+        thumbHeightPx.toFloat().coerceAtLeast(safeMinThumbHeightPx).toDp()
+    }
 
-    val restingFraction = metrics.scrollFraction.coerceIn(0f, 1f)
-    val restingThumbTopPx = (restingFraction * maxThumbTopPx).roundToInt()
-    val activeThumbTopPx = ((dragFraction ?: restingFraction) * maxThumbTopPx).roundToInt()
-    val hitBoxTopPx = if (isDragging) dragAnchorTopPx.roundToInt() else restingThumbTopPx
-
-    val currentMetrics by rememberUpdatedState(metrics)
+    val currentMetricsState by rememberUpdatedState(metricsState)
     val currentTrackHeightPx by rememberUpdatedState(trackHeightPx)
     val currentMaxThumbTopPx by rememberUpdatedState(maxThumbTopPx)
-    val currentRestingThumbTopPx by rememberUpdatedState(restingThumbTopPx)
     val currentOnScrollTo by rememberUpdatedState(onScrollTo)
     val currentLabelForIndex by rememberUpdatedState(labelForIndex)
     val scrollbarDescription = stringResource(R.string.fast_scrollbar_description)
+
+    val computeRestingThumbTopPx: () -> Int = {
+        val fraction = currentMetricsState.value.scrollFraction.coerceIn(0f, 1f)
+        (fraction * currentMaxThumbTopPx).roundToInt()
+    }
+    val computeActiveThumbTopPx: () -> Int = {
+        val fraction = (dragFraction ?: currentMetricsState.value.scrollFraction).coerceIn(0f, 1f)
+        (fraction * currentMaxThumbTopPx).roundToInt()
+    }
+    val computeHitBoxTopPx: () -> Int = {
+        if (isDragging) dragAnchorTopPx.roundToInt() else computeRestingThumbTopPx()
+    }
 
     Box(
         modifier = modifier
@@ -415,19 +434,19 @@ internal fun DraggableFastScrollbarCore(
             null
         }
         if (bubbleLabel != null && trackHeightPx > 0) {
-            val thumbCenterY = activeThumbTopPx + thumbHeightPx / 2f
-            val halfBubbleHeight = if (bubbleHeightPx > 0) {
-                bubbleHeightPx / 2f
-            } else {
-                defaultBubbleHalfPx
-            }
-            val bubbleTopPx = (thumbCenterY - halfBubbleHeight)
-                .roundToInt()
-                .coerceIn(0, (trackHeightPx - bubbleHeightPx).coerceAtLeast(0))
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .offset {
+                        val thumbCenterY = computeActiveThumbTopPx() + thumbHeightPx / 2f
+                        val halfBubbleHeight = if (bubbleHeightPx > 0) {
+                            bubbleHeightPx / 2f
+                        } else {
+                            defaultBubbleHalfPx
+                        }
+                        val bubbleTopPx = (thumbCenterY - halfBubbleHeight)
+                            .roundToInt()
+                            .coerceIn(0, (trackHeightPx - bubbleHeightPx).coerceAtLeast(0))
                         IntOffset(
                             x = -(thumbDraggingWidthPx + bubbleGapPx),
                             y = bubbleTopPx
@@ -455,7 +474,7 @@ internal fun DraggableFastScrollbarCore(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset { IntOffset(x = 0, y = activeThumbTopPx) }
+                    .offset { IntOffset(x = 0, y = computeActiveThumbTopPx()) }
                     .width(thumbWidth)
                     .height(thumbHeightDp)
                     .graphicsLayer { alpha = thumbAlpha }
@@ -464,7 +483,7 @@ internal fun DraggableFastScrollbarCore(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset { IntOffset(x = 0, y = hitBoxTopPx) }
+                    .offset { IntOffset(x = 0, y = computeHitBoxTopPx()) }
                     .width(THUMB_HIT_WIDTH)
                     .height(hitBoxHeightDp)
                     .semantics { contentDescription = scrollbarDescription }
@@ -473,9 +492,9 @@ internal fun DraggableFastScrollbarCore(
                             val down = awaitFirstDown(requireUnconsumed = false)
                             if (currentTrackHeightPx <= 0) return@awaitEachGesture
                             down.consume()
-                            val anchorTopPx = currentRestingThumbTopPx.toFloat()
+                            val anchorTopPx = computeRestingThumbTopPx().toFloat()
                             val grabOffsetY = down.position.y
-                            val initialMetrics = currentMetrics
+                            val initialMetrics = currentMetricsState.value
                             val initialFraction = initialMetrics.scrollFraction.coerceIn(0f, 1f)
                             val initialTarget = computeScrollTarget(initialFraction, initialMetrics)
                             dragAnchorTopPx = anchorTopPx
@@ -490,7 +509,7 @@ internal fun DraggableFastScrollbarCore(
                             try {
                                 drag(down.id) { change ->
                                     change.consume()
-                                    val liveMetrics = currentMetrics
+                                    val liveMetrics = currentMetricsState.value
                                     val liveMaxThumbTopPx = currentMaxThumbTopPx
                                     val fingerYInTrack = anchorTopPx + change.position.y
                                     val newThumbTop = (fingerYInTrack - grabOffsetY)

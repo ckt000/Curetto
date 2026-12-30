@@ -26,7 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -60,6 +60,13 @@ private const val POSTER_FEATURED_ALBUMS = 2
 private const val POSTER_ALBUM_GRID_COLUMNS = 4
 private val POSTER_BASE_COLOR = Color(0xFF09080E)
 private val POSTER_TABULAR_NUMS_STYLE = TextStyle(fontFeatureSettings = "tnum")
+private val POSTER_CARD_SHAPE = RoundedCornerShape(16.dp)
+private val POSTER_PILL_SHAPE = RoundedCornerShape(50)
+private val POSTER_ART_SHAPE_12 = RoundedCornerShape(12.dp)
+private val POSTER_ART_SHAPE_8 = RoundedCornerShape(8.dp)
+private val POSTER_ART_SHAPE_6 = RoundedCornerShape(6.dp)
+private val POSTER_FEATURED_ROW_SHAPE = RoundedCornerShape(12.dp)
+private val POSTER_BAR_SHAPE = RoundedCornerShape(50)
 
 /** Proportion bar width in `[0, 1]` for an artist row relative to the top artist. */
 internal fun posterArtistBarFraction(playCount: Int, maxPlayCount: Int): Float {
@@ -114,30 +121,38 @@ fun RecapPoster(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .drawBehind {
-                        drawRect(brush = Brush.verticalGradient(colors = backdropStops))
-                        if (size.width > 0f && size.height > 0f) {
-                            val orbRadius = size.width * 0.85f
-                            drawRect(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        colorScheme.tertiary.copy(alpha = 0.42f),
-                                        Color.Transparent
-                                    ),
-                                    center = Offset(size.width * 0.88f, size.height * 0.04f),
-                                    radius = orbRadius
-                                )
+                    .drawWithCache {
+                        val verticalBrush = Brush.verticalGradient(colors = backdropStops)
+                        val hasBounds = size.width > 0f && size.height > 0f
+                        val orbRadius = size.width * 0.85f
+                        val topOrbBrush = if (hasBounds) {
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    colorScheme.tertiary.copy(alpha = 0.42f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.88f, size.height * 0.04f),
+                                radius = orbRadius
                             )
-                            drawRect(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(
-                                        colorScheme.primary.copy(alpha = 0.32f),
-                                        Color.Transparent
-                                    ),
-                                    center = Offset(size.width * 0.10f, size.height * 0.94f),
-                                    radius = orbRadius
-                                )
+                        } else {
+                            null
+                        }
+                        val bottomOrbBrush = if (hasBounds) {
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    colorScheme.primary.copy(alpha = 0.32f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(size.width * 0.10f, size.height * 0.94f),
+                                radius = orbRadius
                             )
+                        } else {
+                            null
+                        }
+                        onDrawBehind {
+                            drawRect(brush = verticalBrush)
+                            if (topOrbBrush != null) drawRect(brush = topOrbBrush)
+                            if (bottomOrbBrush != null) drawRect(brush = bottomOrbBrush)
                         }
                     }
             ) {
@@ -205,13 +220,12 @@ private fun PosterGlassCard(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(16.dp)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
+            .clip(POSTER_CARD_SHAPE)
             .background(Color.White.copy(alpha = 0.065f))
-            .border(0.75.dp, Color.White.copy(alpha = 0.13f), shape)
+            .border(0.75.dp, Color.White.copy(alpha = 0.13f), POSTER_CARD_SHAPE)
             .padding(12.dp),
         content = content
     )
@@ -247,13 +261,12 @@ private fun PosterHeader(periodLabel: String, periodDateRange: String?, accent: 
         }
         Spacer(modifier = Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End) {
-            val pillShape = RoundedCornerShape(50)
             Box(
                 modifier = Modifier
                     .widthIn(max = 170.dp)
-                    .clip(pillShape)
+                    .clip(POSTER_PILL_SHAPE)
                     .background(Color.White.copy(alpha = 0.14f))
-                    .border(0.75.dp, Color.White.copy(alpha = 0.22f), pillShape)
+                    .border(0.75.dp, Color.White.copy(alpha = 0.22f), POSTER_PILL_SHAPE)
                     .padding(horizontal = 10.dp, vertical = 3.dp)
             ) {
                 Text(
@@ -313,14 +326,13 @@ private fun PosterHeroCard(report: RecapReport, seedArtwork: AudioArtwork?, acce
             }
             if (seedArtwork != null) {
                 Spacer(modifier = Modifier.width(12.dp))
-                val artShape = RoundedCornerShape(12.dp)
                 CurettoArtwork(
                     model = seedArtwork,
                     contentDescription = null,
                     modifier = Modifier
                         .size(58.dp)
-                        .border(1.dp, Color.White.copy(alpha = 0.22f), artShape),
-                    shape = artShape
+                        .border(1.dp, Color.White.copy(alpha = 0.22f), POSTER_ART_SHAPE_12),
+                    shape = POSTER_ART_SHAPE_12
                 )
             }
         }
@@ -471,7 +483,6 @@ private fun PosterAlbumCard(albums: List<RankedAlbumStat>, accent: Color) {
 @Composable
 private fun PosterFeaturedAlbumRow(rank: Int, album: RankedAlbumStat, accent: Color) {
     val isTop = rank == 1
-    val shape = RoundedCornerShape(12.dp)
     val fillColor = if (isTop) accent.copy(alpha = 0.11f) else Color.White.copy(alpha = 0.045f)
     val borderColor = if (isTop) accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.08f)
     val durationColor = if (isTop) accent else Color.White.copy(alpha = 0.82f)
@@ -483,9 +494,9 @@ private fun PosterFeaturedAlbumRow(rank: Int, album: RankedAlbumStat, accent: Co
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(shape)
+            .clip(POSTER_FEATURED_ROW_SHAPE)
             .background(fillColor)
-            .border(0.75.dp, borderColor, shape)
+            .border(0.75.dp, borderColor, POSTER_FEATURED_ROW_SHAPE)
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -496,7 +507,7 @@ private fun PosterFeaturedAlbumRow(rank: Int, album: RankedAlbumStat, accent: Co
                 albumKey = album.albumKey,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
-                shape = RoundedCornerShape(8.dp)
+                shape = POSTER_ART_SHAPE_8
             )
             PosterRankBadge(
                 rank = rank,
@@ -562,7 +573,7 @@ private fun PosterAlbumTile(rank: Int, album: RankedAlbumStat, modifier: Modifie
                 albumKey = album.albumKey,
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
-                shape = RoundedCornerShape(8.dp)
+                shape = POSTER_ART_SHAPE_8
             )
             PosterRankBadge(
                 rank = rank,
@@ -665,7 +676,7 @@ private fun PosterTrackRow(rank: Int, stat: RankedTrackStat, accent: Color) {
             albumKey = stat.resolvedTrack?.albumKey.orEmpty(),
             contentDescription = null,
             modifier = Modifier.size(26.dp),
-            shape = RoundedCornerShape(6.dp)
+            shape = POSTER_ART_SHAPE_6
         )
         Spacer(modifier = Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -746,7 +757,6 @@ private fun PosterArtistCard(artists: List<RankedArtistStat>, accent: Color) {
 private fun PosterArtistRow(rank: Int, stat: RankedArtistStat, maxPlayCount: Int, accent: Color) {
     val isTopThree = rank <= 3
     val fraction = posterArtistBarFraction(stat.validPlayCount, maxPlayCount)
-    val barShape = RoundedCornerShape(50)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -786,7 +796,7 @@ private fun PosterArtistRow(rank: Int, stat: RankedArtistStat, maxPlayCount: Int
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(3.dp)
-                    .clip(barShape)
+                    .clip(POSTER_BAR_SHAPE)
                     .background(Color.White.copy(alpha = 0.08f))
             ) {
                 if (fraction > 0f) {
@@ -794,7 +804,7 @@ private fun PosterArtistRow(rank: Int, stat: RankedArtistStat, maxPlayCount: Int
                         modifier = Modifier
                             .fillMaxWidth(fraction)
                             .height(3.dp)
-                            .clip(barShape)
+                            .clip(POSTER_BAR_SHAPE)
                             .background(if (isTopThree) accent else Color.White.copy(alpha = 0.42f))
                     )
                 }

@@ -55,7 +55,7 @@ fun MiniPlayer(
     }
     // The position is polled every 500 ms; interpolating forward steps hides them without
     // rewinding backwards on track switches, seeks, or paused updates.
-    val drawnProgress = rememberSmoothPlaybackFraction(
+    val drawnProgressState = rememberSmoothPlaybackFraction(
         trackFileId = track.fileId,
         fraction = progress,
         isPlaying = state.isPlaying
@@ -150,7 +150,7 @@ fun MiniPlayer(
                 }
             }
             LinearProgressIndicator(
-                progress = { drawnProgress },
+                progress = { drawnProgressState.value },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = if (compactHeight) 14.dp else 18.dp)

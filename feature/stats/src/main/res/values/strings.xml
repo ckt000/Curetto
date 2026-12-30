@@ -42,6 +42,8 @@
     <string name="album_summary" tools:ignore="PluralsCandidate">%1$d tracks · %2$d plays</string>
     <string name="section_poster_title">Share Poster</string>
     <string name="section_poster_subtitle">Editorial listening recap poster; save to gallery or share</string>
+    <string name="poster_preview_button">Preview &amp; Share</string>
+    <string name="poster_preview_close_cd">Close poster preview</string>
     <string name="poster_save_button">Save to Gallery</string>
     <string name="poster_share_button">Share</string>
     <string name="poster_generating">Generating poster…</string>
