@@ -47,6 +47,7 @@
     <string name="poster_save_button">Save to Gallery</string>
     <string name="poster_share_button">Share</string>
     <string name="poster_generating">Generating poster…</string>
+    <string name="poster_capture_timeout">Poster capture timed out</string>
     <string name="poster_share_ready">Share poster ready</string>
     <string name="poster_saved">Poster saved to gallery Pictures/Curetto</string>
     <string name="share_failed">Share failed: %1$s</string>

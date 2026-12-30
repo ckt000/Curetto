@@ -82,7 +82,7 @@ import java.time.ZoneOffset
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TOP_LIST_LIMIT = 10
 private const val POSTER_CAPTURE_TIMEOUT_MS = 3_000L
@@ -639,8 +639,7 @@ private fun EmptySectionCard(text: String) {
 internal fun PosterEntryCard(onPreviewClick: () -> Unit) {
     Column {
         SectionHeader(
-            title = stringResource(R.string.section_poster_title),
-            subtitle = stringResource(R.string.section_poster_subtitle)
+            title = stringResource(R.string.section_poster_title)
         )
         Card(
             modifier = Modifier
@@ -699,8 +698,11 @@ internal fun PosterPreviewDialog(report: RecapReport, periodLabel: String, onDis
         scope.launch {
             var bitmap: Bitmap? = null
             val message: UiText = try {
-                withTimeout(POSTER_CAPTURE_TIMEOUT_MS) {
+                val captured = withTimeoutOrNull(POSTER_CAPTURE_TIMEOUT_MS) {
                     capture.await()
+                }
+                checkNotNull(captured) {
+                    context.getString(R.string.poster_capture_timeout)
                 }
                 val exported = posterLayer.toImageBitmap().asAndroidBitmap()
                 bitmap = exported
@@ -738,10 +740,10 @@ internal fun PosterPreviewDialog(report: RecapReport, periodLabel: String, onDis
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth()
+                .padding(16.dp)
                 .widthIn(max = 440.dp)
-                .fillMaxHeight(0.9f)
-                .padding(16.dp),
+                .fillMaxWidth()
+                .fillMaxHeight(0.9f),
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = 6.dp
