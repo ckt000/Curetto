@@ -208,7 +208,7 @@ fun SettingsScreen(
                         onTriggerScan = { viewModel.triggerScan(forceFull = false) },
                         onTriggerFullScan = { viewModel.triggerScan(forceFull = true) },
                         whitelistMutationsEnabled =
-                            operationStatus != BackupOperationStatus.IMPORTING
+                        operationStatus != BackupOperationStatus.IMPORTING
                     )
                 }
                 item {

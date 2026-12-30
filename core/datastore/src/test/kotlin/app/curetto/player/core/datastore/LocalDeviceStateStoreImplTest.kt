@@ -41,9 +41,8 @@ class LocalDeviceStateStoreImplTest {
         }
     }
 
-    private class FakeLocalDeviceStateDataStore(
-        override val data: Flow<LocalDeviceStateData>
-    ) : DataStore<LocalDeviceStateData> {
+    private class FakeLocalDeviceStateDataStore(override val data: Flow<LocalDeviceStateData>) :
+        DataStore<LocalDeviceStateData> {
         override suspend fun updateData(
             transform: suspend (t: LocalDeviceStateData) -> LocalDeviceStateData
         ): LocalDeviceStateData = throw UnsupportedOperationException("Not used in test")
