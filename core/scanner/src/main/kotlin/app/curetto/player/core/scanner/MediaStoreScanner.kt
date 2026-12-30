@@ -15,12 +15,16 @@ import app.curetto.player.core.datastore.LocalDeviceStateStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** One audio row read from MediaStore; optional columns are null on API 29. */
@@ -533,34 +537,48 @@ class MediaStoreScanner @Inject constructor(
         selection: String,
         args: Array<String>
     ): Cursor? {
-        val job = currentCoroutineContext().job
-        job.ensureActive()
+        currentCoroutineContext().ensureActive()
         val cancellationSignal = CancellationSignal()
-        val handle = job.invokeOnCompletion { cancellationSignal.cancel() }
+        var cursor: Cursor? = null
         return try {
-            val queryArgs = Bundle().apply {
-                putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
-                if (args.isNotEmpty()) {
-                    putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
+            coroutineScope {
+                val finished = AtomicBoolean(false)
+                val cancelWatcher = launch(Dispatchers.Unconfined) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        if (!finished.get()) {
+                            cancellationSignal.cancel()
+                        }
+                    }
                 }
-                putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
-            }
-            val cursor = context.contentResolver.query(
-                collection,
-                projection,
-                queryArgs,
-                cancellationSignal
-            )
-            if (!job.isActive) {
-                cursor?.close()
-                job.ensureActive()
+                try {
+                    ensureActive()
+                    val queryArgs = Bundle().apply {
+                        putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+                        if (args.isNotEmpty()) {
+                            putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, args)
+                        }
+                        putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+                    }
+                    cursor = context.contentResolver.query(
+                        collection,
+                        projection,
+                        queryArgs,
+                        cancellationSignal
+                    )
+                } catch (e: OperationCanceledException) {
+                    ensureActive()
+                    throw e
+                } finally {
+                    finished.set(true)
+                    cancelWatcher.cancel()
+                }
             }
             cursor
-        } catch (e: OperationCanceledException) {
-            job.ensureActive()
+        } catch (e: Throwable) {
+            cursor?.close()
             throw e
-        } finally {
-            handle.dispose()
         }
     }
 
