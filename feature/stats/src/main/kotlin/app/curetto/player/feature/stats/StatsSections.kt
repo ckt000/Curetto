@@ -685,6 +685,7 @@ internal fun PosterEntryCard(onPreviewClick: () -> Unit, enabled: Boolean = true
 @Composable
 internal fun PosterPreviewDialog(report: RecapReport, periodLabel: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val timeoutMessage = stringResource(R.string.poster_capture_timeout)
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val posterLayer = rememberGraphicsLayer()
@@ -702,9 +703,7 @@ internal fun PosterPreviewDialog(report: RecapReport, periodLabel: String, onDis
                 val captured = withTimeoutOrNull(POSTER_CAPTURE_TIMEOUT_MS) {
                     capture.await()
                 }
-                checkNotNull(captured) {
-                    context.getString(R.string.poster_capture_timeout)
-                }
+                checkNotNull(captured) { timeoutMessage }
                 val exported = posterLayer.toImageBitmap().asAndroidBitmap()
                 bitmap = exported
                 if (share) {
