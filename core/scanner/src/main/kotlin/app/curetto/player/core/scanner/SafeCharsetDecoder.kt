@@ -102,11 +102,24 @@ object SafeCharsetDecoder {
         return decoder.decode(ByteBuffer.wrap(bytes, offset, length)).toString()
     }
 
+    private fun isAsciiLetter(byte: Int): Boolean = byte in 0x41..0x5A || byte in 0x61..0x7A
+
+    private fun hasIso88591C1Control(bytes: ByteArray): Boolean =
+        bytes.any { (it.toInt() and 0xFF) in 0x80..0x9F }
+
+    private fun isAdjacentToAsciiLetter(bytes: ByteArray, pairStart: Int): Boolean =
+        (pairStart > 0 && isAsciiLetter(bytes[pairStart - 1].toInt() and 0xFF)) ||
+            (
+                pairStart + 2 < bytes.size &&
+                    isAsciiLetter(bytes[pairStart + 2].toInt() and 0xFF)
+                )
+
     /**
      * Penalizes Shift_JIS level-2 pairs (0xE0..0xFC) whose trail byte is lowercase ASCII, which
      * typically represent ISO-8859-1 accented letters (e.g. "François", "Renée", "Björk").
      */
     private fun shiftJisLatinPenalty(bytes: ByteArray): Int {
+        if (hasIso88591C1Control(bytes)) return 0
         var index = 0
         var penalty = 0
         while (index < bytes.size) {
@@ -115,7 +128,12 @@ object SafeCharsetDecoder {
                 index++
             } else if (index + 1 < bytes.size) {
                 val trail = bytes[index + 1].toInt() and 0xFF
-                if (lead in 0xE0..0xFC && trail in 0x61..0x7A) penalty -= 2
+                if (lead in 0xE0..0xFC &&
+                    trail in 0x61..0x7A &&
+                    isAdjacentToAsciiLetter(bytes, index)
+                ) {
+                    penalty -= 2
+                }
                 index += 2
             } else {
                 break
@@ -130,6 +148,7 @@ object SafeCharsetDecoder {
      * from being decoded as rare GBK ideographs.
      */
     private fun gb18030LatinPenalty(bytes: ByteArray): Int {
+        if (hasIso88591C1Control(bytes)) return 0
         var index = 0
         var penalty = 0
         while (index < bytes.size) {
@@ -141,7 +160,9 @@ object SafeCharsetDecoder {
                 if (trail in 0x30..0x39 && index + 3 < bytes.size) {
                     index += 4
                 } else {
-                    if (trail in 0x61..0x7A) penalty -= 2
+                    if (trail in 0x61..0x7A && isAdjacentToAsciiLetter(bytes, index)) {
+                        penalty -= 2
+                    }
                     index += 2
                 }
             } else {

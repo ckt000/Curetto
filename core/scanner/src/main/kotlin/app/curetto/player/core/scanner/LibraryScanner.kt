@@ -148,7 +148,10 @@ class LibraryScanner @Inject constructor(
                             val existingPriorities = withContext(Dispatchers.IO) {
                                 mediaStoreScanner.lookupMediaStoreLyricsPriorities(fileIdsToLookup)
                             }
-                            initialLrcScan.copy(existingMediaStorePriorities = existingPriorities)
+                            initialLrcScan.copy(
+                                existingMediaStorePriorities = existingPriorities.priorities,
+                                unresolvedMediaStoreFileIds = existingPriorities.unresolvedFileIds
+                            )
                         } else {
                             initialLrcScan
                         }

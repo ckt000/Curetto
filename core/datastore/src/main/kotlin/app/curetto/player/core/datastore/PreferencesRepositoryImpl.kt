@@ -75,6 +75,20 @@ class PreferencesRepositoryImpl @Inject constructor(
         return result
     }
 
+    override suspend fun restoreWhitelistPaths(
+        paths: List<String>,
+        repairedFromCorruption: Boolean
+    ): List<String> {
+        val normalized = WhitelistPathPolicy.normalizeList(paths)
+        dataStore.updateData { current ->
+            current.copy(
+                whitelistPaths = normalized,
+                repairedFromCorruption = repairedFromCorruption
+            )
+        }
+        return normalized
+    }
+
     override suspend fun setWhitelistPaths(paths: List<String>) {
         val normalized = WhitelistPathPolicy.normalizeList(paths)
         dataStore.updateData { current ->

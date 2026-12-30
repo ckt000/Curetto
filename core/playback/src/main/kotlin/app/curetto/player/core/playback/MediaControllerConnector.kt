@@ -49,10 +49,24 @@ internal class MediaControllerConnector(
         hydrateRestored: Boolean = true,
         refreshOnConnect: Boolean = true
     ): MediaController? {
-        currentController?.let { return it }
+        currentController?.let { existing ->
+            if (!hydrateRestored || !pendingRestoredQueue) return existing
+            return connectMutex.withLock {
+                val current = currentController
+                if (current != null && pendingRestoredQueue) {
+                    hydrateRestoredQueue(current)
+                }
+                currentController
+            }
+        }
         return connectMutex.withLock {
             val existing = currentController
-            if (existing != null) return@withLock existing
+            if (existing != null) {
+                if (hydrateRestored && pendingRestoredQueue) {
+                    hydrateRestoredQueue(existing)
+                }
+                return@withLock existing
+            }
             val controller = connectController() ?: return@withLock null
             try {
                 if (hydrateRestored) {
@@ -62,7 +76,7 @@ internal class MediaControllerConnector(
                     release(controller)
                     return@withLock null
                 }
-                if (!hydrateRestored) {
+                if (controller.mediaItemCount > 0) {
                     pendingRestoredQueue = false
                 }
                 currentController = controller

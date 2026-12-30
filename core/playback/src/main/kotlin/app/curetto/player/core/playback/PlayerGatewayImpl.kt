@@ -117,6 +117,13 @@ class PlayerGatewayImpl @Inject constructor(
         override fun onEvents(player: Player, events: Player.Events) {
             val controller = connector.currentController ?: return
             if (player !== controller) return
+            if (controller.mediaItemCount > 0) {
+                connector.pendingRestoredQueue = false
+            } else if (connector.pendingRestoredQueue &&
+                mutablePlayerState.value.queue.isNotEmpty()
+            ) {
+                return
+            }
             val queueChanged = events.contains(Player.EVENT_TIMELINE_CHANGED)
             refreshState(
                 controller = controller,
@@ -170,6 +177,15 @@ class PlayerGatewayImpl @Inject constructor(
         playerListener = playerListener,
         getRestoredState = { mutablePlayerState.value },
         onConnected = { controller, hydrateRestored ->
+            if (!hydrateRestored &&
+                controller.mediaItemCount == 0 &&
+                mutablePlayerState.value.queue.isNotEmpty()
+            ) {
+                return@MediaControllerConnector
+            }
+            if (controller.mediaItemCount > 0) {
+                connector.pendingRestoredQueue = false
+            }
             if (controller.mediaItemCount > 0 && originalQueue.isNotEmpty()) {
                 val originalIds = originalQueue.mapTo(HashSet()) { it.fileId }
                 val hasOverlap = (0 until controller.mediaItemCount).any { idx ->
@@ -217,6 +233,22 @@ class PlayerGatewayImpl @Inject constructor(
         }
         initialRestoreJob = scope.launch {
             restoreLastQueue()
+        }
+        scope.launch {
+            combine(
+                hasPlaybackSubscribers,
+                CurettoPlaybackService.isSessionActive
+            ) { subscribed, active -> subscribed && active }
+                .distinctUntilChanged()
+                .collect { shouldAttach ->
+                    if (!shouldAttach || connector.currentController != null) return@collect
+                    ensureInitialRestoreCompleted()
+                    if (CurettoPlaybackService.isSessionActive.value &&
+                        connector.currentController == null
+                    ) {
+                        connector.connectedController(hydrateRestored = false)
+                    }
+                }
         }
     }
 

@@ -17,6 +17,7 @@ import dagger.assisted.AssistedFactory
 import dagger.assisted.AssistedInject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -105,16 +106,29 @@ class AddonDetailViewModel @AssistedInject constructor(
         if (pendingStartAfterPermission) {
             pendingStartAfterPermission = false
             pendingStartJob?.cancel()
-            pendingStartJob = viewModelScope.launch {
+            startingService.value = true
+            statusEpoch += 1L
+            val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    addonGateway.refreshAddons()
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    // Status polling below checks whether the service came up.
+                    try {
+                        addonGateway.refreshAddons()
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        // Status polling below checks whether the service came up.
+                    }
+                    awaitServiceRunning()
+                } finally {
+                    if (pendingStartJob === coroutineContext[Job]) {
+                        pendingStartJob = null
+                    }
+                    if (startServiceJob?.isActive != true && pendingStartJob == null) {
+                        startingService.value = false
+                    }
                 }
-                awaitServiceRunning()
             }
+            pendingStartJob = job
+            job.start()
         } else {
             refresh(force = true)
         }
@@ -205,7 +219,9 @@ class AddonDetailViewModel @AssistedInject constructor(
     }
 
     fun startService(serviceClassName: String) {
-        if (startServiceJob?.isActive == true) return
+        if (actionInFlight.value || startingService.value || startServiceJob?.isActive == true) {
+            return
+        }
         val currentAddon = _addon.value
         val expectedService = currentAddon?.descriptor?.serviceClassName?.takeIf { it.isNotBlank() }
         if (currentAddon == null ||
@@ -244,7 +260,9 @@ class AddonDetailViewModel @AssistedInject constructor(
                     }
                 }
             } finally {
-                startingService.value = false
+                if (pendingStartJob?.isActive != true) {
+                    startingService.value = false
+                }
             }
         }
     }

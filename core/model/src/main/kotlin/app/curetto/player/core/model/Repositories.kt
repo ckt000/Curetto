@@ -124,6 +124,11 @@ interface PreferencesRepository {
         transform: (List<String>) -> List<String>
     ): List<String>
 
+    suspend fun restoreWhitelistPaths(
+        paths: List<String>,
+        repairedFromCorruption: Boolean
+    ): List<String>
+
     /**
      * Applies every preference key in a single edit so a restore cannot leave the file half
      * written. Returns false when the incoming whitelist holds no usable entry and the stored

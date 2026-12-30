@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
@@ -290,6 +291,12 @@ internal fun LibrarySearchField(
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         onKeyboardAction = KeyboardActionHandler { focusManager.clearFocus() },
         interactionSource = interactionSource,
+        inputTransformation = InputTransformation {
+            if (length > MAX_SEARCH_QUERY_LENGTH) {
+                val truncated = truncateSearchQuery(asCharSequence().toString())
+                replace(0, length, truncated)
+            }
+        },
         lineLimits = TextFieldLineLimits.SingleLine,
         decorator = OutlinedTextFieldDefaults.decorator(
             state = searchState,

@@ -213,4 +213,22 @@ class FastScrollbarTest {
         assertEquals(FastScrollTarget(0, 0), computeScrollTarget(0.5f, empty))
         assertEquals(FastScrollTarget(0, 0), computeScrollTarget(1f, empty))
     }
+
+    @Test
+    fun inferGridColumnCountRecoversTrueColumnsOnPartialLastRow() {
+        assertEquals(2, inferGridColumnCount(listOf(Triple(4, 2, 0)), maxVisibleRowSize = 1))
+        assertEquals(3, inferGridColumnCount(listOf(Triple(9, 3, 0)), maxVisibleRowSize = 1))
+        assertEquals(
+            4,
+            inferGridColumnCount(listOf(Triple(8, 2, 0), Triple(9, 2, 1)), maxVisibleRowSize = 2)
+        )
+        assertEquals(
+            3,
+            inferGridColumnCount(
+                listOf(Triple(0, 0, 0), Triple(1, 0, 1), Triple(2, 0, 2)),
+                maxVisibleRowSize = 3
+            )
+        )
+        assertEquals(1, inferGridColumnCount(emptyList(), maxVisibleRowSize = 0))
+    }
 }

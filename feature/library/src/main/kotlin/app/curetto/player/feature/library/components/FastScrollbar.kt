@@ -254,6 +254,20 @@ internal fun DraggableFastScrollbar(
     )
 }
 
+internal fun inferGridColumnCount(
+    visibleItems: List<Triple<Int, Int, Int>>,
+    maxVisibleRowSize: Int
+): Int {
+    var inferred = maxVisibleRowSize.coerceAtLeast(1)
+    for ((index, row, column) in visibleItems) {
+        if (row > 0 && column >= 0 && index >= column) {
+            val candidate = (index - column) / row
+            if (candidate > inferred) inferred = candidate
+        }
+    }
+    return inferred
+}
+
 @Composable
 internal fun DraggableFastScrollbar(
     gridState: LazyGridState,
@@ -269,7 +283,14 @@ internal fun DraggableFastScrollbar(
             val groupedByRow = info.visibleItemsInfo
                 .filter { it.row != LazyGridItemInfo.UnknownRow }
                 .groupBy { it.row }
-            val columns = groupedByRow.maxOfOrNull { it.value.size }?.coerceAtLeast(1) ?: 1
+            val maxRowSize = groupedByRow.maxOfOrNull { it.value.size } ?: 1
+            val visiblePositions = info.visibleItemsInfo
+                .filter {
+                    it.row != LazyGridItemInfo.UnknownRow &&
+                        it.column != LazyGridItemInfo.UnknownColumn
+                }
+                .map { Triple(it.index, it.row, it.column) }
+            val columns = inferGridColumnCount(visiblePositions, maxRowSize)
             val visibleRows = groupedByRow.entries
                 .sortedBy { it.key }
                 .map { (row, items) ->

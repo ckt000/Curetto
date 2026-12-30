@@ -5,7 +5,8 @@ import app.curetto.player.core.model.LrcLine
 /**
  * Parses LRC lyrics, including enhanced LRC inline word timing tags.
  *
- * Supports `[mm:ss.xx]`, `[mm:ss.xxx]`, `[mm:ss]` and `[hh:mm:ss.xx]` timestamps, several
+ * Supports `[mm:ss.xx]`, `[mm:ss.xxx]`, `[mm:ss:xx]`, `[mm:ss]` and `[hh:mm:ss.xx]` timestamps,
+ * several
  * timestamps on one line (with optional whitespace between them), and enhanced LRC inline tags such
  * as `<00:13.54>` inside timed line content. Lines that share a timestamp are merged: the first
  * line becomes [LrcLine.primaryText], a single translated line becomes [LrcLine.secondaryText],
@@ -23,8 +24,10 @@ object LrcParser {
     /** Upper bound for `[offset:N]` magnitude (1 hour) to avoid shifting timestamps wildly. */
     private const val MAX_OFFSET_MS: Long = 3_600_000L
 
-    private val TIME_TAG =
-        Regex("\\[(?:(\\d{1,2}):)?(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?\\]")
+    private val TIME_TAG = Regex(
+        "\\[(?:(\\d{1,2}):(\\d{1,2}):(\\d{1,2})\\.(\\d{1,3})|" +
+            "(\\d{1,3}):(\\d{1,2})(?:[.:](\\d{1,3}))?)\\]"
+    )
     private val OFFSET_TAG = Regex("^\\[offset\\s*:\\s*([+-]?\\d+)\\s*]$", RegexOption.IGNORE_CASE)
     private val METADATA_TAG = Regex("^\\[[a-zA-Z#]+:[^\\]]*]$")
     private val ELRC_INLINE_TAG = Regex("<\\d{1,3}:\\d{2}(?::\\d{2})?(?:[.:]\\d{1,3})?>")
@@ -54,10 +57,21 @@ object LrcParser {
             val content = ELRC_INLINE_TAG.replace(rawContent, "").trim()
             if (content.isEmpty()) continue
             for (match in matches) {
-                val hours = match.groupValues[1].toLongOrNull() ?: 0L
-                val minutes = match.groupValues[2].toLongOrNull() ?: continue
-                val seconds = match.groupValues[3].toLongOrNull() ?: continue
-                val millis = parseMillis(match.groupValues[4])
+                val hasHours = match.groupValues[1].isNotEmpty()
+                val hours = if (hasHours) match.groupValues[1].toLongOrNull() ?: 0L else 0L
+                val minutes = if (hasHours) {
+                    match.groupValues[2].toLongOrNull() ?: continue
+                } else {
+                    match.groupValues[5].toLongOrNull() ?: continue
+                }
+                val seconds = if (hasHours) {
+                    match.groupValues[3].toLongOrNull() ?: continue
+                } else {
+                    match.groupValues[6].toLongOrNull() ?: continue
+                }
+                val millis = parseMillis(
+                    if (hasHours) match.groupValues[4] else match.groupValues[7]
+                )
                 val rawTime = hours * 3_600_000L + minutes * 60_000L + seconds * 1000L + millis
                 val startTimeMs = (rawTime - offsetMs).coerceAtLeast(0L)
                 timed.getOrPut(startTimeMs) { mutableListOf() }.add(content)

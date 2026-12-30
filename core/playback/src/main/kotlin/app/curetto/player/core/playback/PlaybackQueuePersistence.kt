@@ -96,6 +96,7 @@ internal class PlaybackQueuePersistence(
     private var lastPersistedRepeatMode: RepeatMode? = null
     private var lastPersistedQueue: List<TrackSummary>? = null
     private var lastPersistedOriginalQueue: List<TrackSummary>? = null
+    private var clearRetryPending: Boolean = false
 
     fun start() {
         scope.launch(Dispatchers.IO) {
@@ -110,6 +111,9 @@ internal class PlaybackQueuePersistence(
                         withContext(Dispatchers.Main.immediate) {
                             if (command.seq == latestPersistSeq) {
                                 resetSnapshot()
+                                if (command is PersistCommand.ClearQueue) {
+                                    clearRetryPending = true
+                                }
                             }
                         }
                     }
@@ -131,6 +135,7 @@ internal class PlaybackQueuePersistence(
 
     fun clearPersistedQueue() {
         val seq = ++latestPersistSeq
+        clearRetryPending = false
         resetSnapshot()
         persistChannel.trySend(
             PersistCommand.ClearQueue(seq = seq, onlyIfNoLocalInteraction = false)
@@ -138,6 +143,7 @@ internal class PlaybackQueuePersistence(
     }
 
     fun markRestored(restored: RestoredPlaybackQueue) {
+        clearRetryPending = false
         lastPersistedQueueIds = restored.queue.map { it.fileId }
         lastPersistedOriginalQueueIds = restored.originalQueue.map { it.fileId }
         lastPersistedCurrentFileId = restored.currentTrack.fileId
@@ -172,15 +178,22 @@ internal class PlaybackQueuePersistence(
         if (state.queue === lastPersistedQueue && originalQueue === lastPersistedOriginalQueue) {
             if (lastPersistedQueueIds.isNotEmpty()) {
                 persistCurrentAndModes(currentId, currentIndex, orderMode, repeatMode)
+                return
             }
-            return
+            if (!clearRetryPending) {
+                return
+            }
         }
         val ids = state.queue.map { track -> track.fileId }
         if (ids.isEmpty()) {
             lastPersistedQueue = state.queue
             lastPersistedOriginalQueue = originalQueue
-            if (lastPersistedQueueIds.isNotEmpty() || lastPersistedOriginalQueueIds.isNotEmpty()) {
+            if (clearRetryPending ||
+                lastPersistedQueueIds.isNotEmpty() ||
+                lastPersistedOriginalQueueIds.isNotEmpty()
+            ) {
                 val seq = ++latestPersistSeq
+                clearRetryPending = false
                 lastPersistedQueueIds = emptyList()
                 lastPersistedOriginalQueueIds = emptyList()
                 lastPersistedCurrentFileId = null
@@ -196,6 +209,7 @@ internal class PlaybackQueuePersistence(
         val originalIds = originalQueue.map { track -> track.fileId }
         if (ids != lastPersistedQueueIds || originalIds != lastPersistedOriginalQueueIds) {
             val seq = ++latestPersistSeq
+            clearRetryPending = false
             val resolvedCurrentId = currentId ?: ids.first()
             lastPersistedQueue = state.queue
             lastPersistedOriginalQueue = originalQueue

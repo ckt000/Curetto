@@ -143,19 +143,25 @@ class SortKeyBridgeProvider : ContentProvider() {
         }
         val outcome = AtomicReference<BoundedOutcome<T>?>(null)
         val finished = CountDownLatch(1)
-        val job = workScope.launch {
-            try {
-                outcome.set(BoundedOutcome(value = block()))
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Throwable) {
-                // Captured rather than rethrown: an unhandled exception would reach the scope's
-                // default handler. The caller rethrows it on the Binder thread instead.
-                outcome.set(BoundedOutcome(error = error))
-            } finally {
-                concurrencyPermits.release()
-                finished.countDown()
+        val job = try {
+            workScope.launch {
+                try {
+                    outcome.set(BoundedOutcome(value = block()))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Throwable) {
+                    // Captured rather than rethrown: an unhandled exception would reach the scope's
+                    // default handler. The caller rethrows it on the Binder thread instead.
+                    outcome.set(BoundedOutcome(error = error))
+                }
             }
+        } catch (error: Throwable) {
+            concurrencyPermits.release()
+            throw error
+        }
+        job.invokeOnCompletion {
+            concurrencyPermits.release()
+            finished.countDown()
         }
         val completed = try {
             finished.await(timeoutMs, TimeUnit.MILLISECONDS)

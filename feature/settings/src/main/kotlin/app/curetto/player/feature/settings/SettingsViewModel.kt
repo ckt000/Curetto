@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -368,6 +369,7 @@ class SettingsViewModel @Inject constructor(
             try {
                 whitelistMutex.withLock {
                     val previousPaths = preferencesRepository.readPreferences().whitelistPaths
+                    val wasRepaired = preferencesRepository.observePreferencesRepaired().first()
                     val previousUris = safTreeUriStore.getSafTreeUris()
                     var whitelistUpdated = false
                     var updated = previousPaths
@@ -406,11 +408,10 @@ class SettingsViewModel @Inject constructor(
                         withContext(NonCancellable) {
                             val rollbackSucceeded = if (whitelistUpdated) {
                                 try {
-                                    val restored = preferencesRepository.updateWhitelistPaths(
-                                        forcePersist = true
-                                    ) {
-                                        previousPaths
-                                    }
+                                    val restored = preferencesRepository.restoreWhitelistPaths(
+                                        paths = previousPaths,
+                                        repairedFromCorruption = wasRepaired
+                                    )
                                     restored == previousPaths
                                 } catch (_: Exception) {
                                     // Best-effort rollback; original failure is surfaced below.

@@ -83,6 +83,25 @@ class LrcParserTest {
     }
 
     @Test
+    fun parsesColonCentisecondTimestampsWithoutConfusingWithHours() {
+        val text = """
+            [00:12:34]First
+            [01:02:03]Second
+            [00:12:345]Third
+            [01:02:03.45]Hour line
+        """.trimIndent()
+        val lines = LrcParser.parse(text)
+        assertEquals(
+            listOf(12_340L, 12_345L, 62_030L, 3_723_450L),
+            lines.map { it.startTimeMs }
+        )
+        assertEquals(
+            listOf("First", "Third", "Second", "Hour line"),
+            lines.map { it.primaryText }
+        )
+    }
+
+    @Test
     fun plainTextFallsBackToUntimedLines() {
         val lines = LrcParser.parse("Plain one\r\n\r\nPlain two")
         assertEquals(2, lines.size)

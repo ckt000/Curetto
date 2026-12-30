@@ -474,7 +474,7 @@ class MediaStoreScanner @Inject constructor(
 
     internal suspend fun lookupMediaStoreLyricsPriorities(
         fileIds: Collection<Long>
-    ): Map<Long, Int> = lookupMediaStoreLyricsPrioritiesBatched(fileIds) { chunk ->
+    ): MediaStoreLyricsPriorityLookup = lookupMediaStoreLyricsPrioritiesBatched(fileIds) { chunk ->
         queryMediaStoreLyricsPriorityBatch(chunk)
     }
 
@@ -680,17 +680,23 @@ private const val MAX_EXTERNAL_LYRICS_PRIORITY = 3
 private const val MEDIASTORE_PRIORITY_LOOKUP_BATCH_SIZE = 500
 private const val MEDIASTORE_PRIORITY_LOOKUP_TIMEOUT_MS = 5_000L
 
+internal data class MediaStoreLyricsPriorityLookup(
+    val priorities: Map<Long, Int> = emptyMap(),
+    val unresolvedFileIds: Set<Long> = emptySet()
+)
+
 internal suspend fun lookupMediaStoreLyricsPrioritiesBatched(
     fileIds: Collection<Long>,
     batchSize: Int = MEDIASTORE_PRIORITY_LOOKUP_BATCH_SIZE,
     timeoutMs: Long = MEDIASTORE_PRIORITY_LOOKUP_TIMEOUT_MS,
     queryBatch: suspend (List<Long>) -> Map<Long, Int>?
-): Map<Long, Int> {
+): MediaStoreLyricsPriorityLookup {
     require(batchSize > 0) { "batchSize must be positive" }
     val distinctIds = fileIds.distinct()
-    if (distinctIds.isEmpty()) return emptyMap()
+    if (distinctIds.isEmpty()) return MediaStoreLyricsPriorityLookup()
     val priorities = HashMap<Long, Int>()
-    return withTimeoutOrNull(timeoutMs) {
+    val completedIds = HashSet<Long>()
+    withTimeoutOrNull(timeoutMs) {
         for (chunk in distinctIds.chunked(batchSize)) {
             currentCoroutineContext().ensureActive()
             val batchResult = try {
@@ -701,9 +707,14 @@ internal suspend fun lookupMediaStoreLyricsPrioritiesBatched(
                 null
             } ?: break
             priorities.putAll(batchResult)
+            completedIds.addAll(chunk)
         }
-        priorities
-    } ?: priorities
+    }
+    val unresolved = distinctIds.filterTo(HashSet()) { it !in completedIds }
+    return MediaStoreLyricsPriorityLookup(
+        priorities = priorities,
+        unresolvedFileIds = unresolved
+    )
 }
 
 internal fun parseMediaStoreFileId(uri: String): Long? {
@@ -731,7 +742,8 @@ internal data class ExternalLyricsScanResult(
     val safAllIncomplete: Boolean = false,
     val incompleteSafTreePrefixes: Set<String> = emptySet(),
     val priorities: Map<String, Int> = emptyMap(),
-    val existingMediaStorePriorities: Map<Long, Int> = emptyMap()
+    val existingMediaStorePriorities: Map<Long, Int> = emptyMap(),
+    val unresolvedMediaStoreFileIds: Set<Long> = emptySet()
 ) {
     fun mediaStoreFileIdNeedingPriorityLookup(key: String, existingUri: String?): Long? {
         if (mediaStoreComplete || existingUri == null || isSafLyricsUri(existingUri)) {
@@ -755,6 +767,14 @@ internal data class ExternalLyricsScanResult(
                 val freshPriority = priorities[key]
                     ?: inferredExternalLyricsPriority(freshUri)
                 if (freshPriority != null && freshPriority < MAX_EXTERNAL_LYRICS_PRIORITY) {
+                    if (inferredExternalLyricsPriority(existingUri) == null &&
+                        !isSafLyricsUri(existingUri) &&
+                        parseMediaStoreFileId(existingUri)?.let {
+                            it in unresolvedMediaStoreFileIds
+                        } == true
+                    ) {
+                        return existingUri
+                    }
                     val existingPriority = resolveExistingPriority(existingUri)
                     if (existingPriority != null && existingPriority > freshPriority) {
                         return existingUri

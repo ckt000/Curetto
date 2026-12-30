@@ -298,6 +298,15 @@ class MediaStoreScannerTest {
         )
         assertEquals(freshSafLrc, acceptsWhenMissing.resolveUri(key, oldMediaUri))
 
+        val preservesWhenUnresolved = ExternalLyricsScanResult(
+            files = mapOf(key to freshSafLrc),
+            mediaStoreComplete = false,
+            priorities = mapOf(key to externalLyricsPriority(isTtml = false, isPending = false)),
+            existingMediaStorePriorities = emptyMap(),
+            unresolvedMediaStoreFileIds = setOf(42L)
+        )
+        assertEquals(oldMediaUri, preservesWhenUnresolved.resolveUri(key, oldMediaUri))
+
         val freshTtmlResult = ExternalLyricsScanResult(
             files = mapOf(key to freshSafTtml),
             mediaStoreComplete = false,
@@ -389,8 +398,9 @@ class MediaStoreScannerTest {
         assertEquals(listOf(listOf(1L, 2L), listOf(3L, 4L), listOf(5L)), queried)
         assertEquals(
             mapOf(1L to 2, 2L to 3, 3L to 2, 4L to 3, 5L to 2),
-            result
+            result.priorities
         )
+        assertTrue(result.unresolvedFileIds.isEmpty())
     }
 
     @Test
@@ -408,7 +418,8 @@ class MediaStoreScannerTest {
         }
 
         assertEquals(listOf(listOf(1L, 2L), listOf(3L, 4L)), queried)
-        assertEquals(mapOf(1L to 3, 2L to 2), result)
+        assertEquals(mapOf(1L to 3, 2L to 2), result.priorities)
+        assertEquals(setOf(3L, 4L, 5L), result.unresolvedFileIds)
     }
 
     @Test
@@ -426,7 +437,8 @@ class MediaStoreScannerTest {
         }
 
         assertEquals(listOf(listOf(1L, 2L), listOf(3L, 4L)), queried)
-        assertEquals(mapOf(1L to 3, 2L to 3), result)
+        assertEquals(mapOf(1L to 3, 2L to 3), result.priorities)
+        assertEquals(setOf(3L, 4L, 5L), result.unresolvedFileIds)
     }
 
     @Test
@@ -451,7 +463,8 @@ class MediaStoreScannerTest {
         }
 
         assertEquals(listOf(listOf(1L, 2L), listOf(3L, 4L)), queried)
-        assertEquals(mapOf(1L to 3, 2L to 2), result)
+        assertEquals(mapOf(1L to 3, 2L to 2), result.priorities)
+        assertEquals(setOf(3L, 4L, 5L), result.unresolvedFileIds)
     }
 
     @Test

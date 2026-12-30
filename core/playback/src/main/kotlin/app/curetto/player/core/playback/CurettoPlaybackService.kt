@@ -46,6 +46,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -261,6 +264,7 @@ class CurettoPlaybackService : MediaSessionService() {
             .setBitmapLoader(CacheBitmapLoader(artworkBitmapLoader))
             .setSessionActivity(sessionActivityIntentFactory.createNowPlayingPendingIntent())
             .build()
+        mutableSessionActive.value = true
         setMediaNotificationProvider(createNotificationProvider())
         observePreferences()
         observeSleepTimer()
@@ -287,6 +291,7 @@ class CurettoPlaybackService : MediaSessionService() {
         exoPlayer.removeAnalyticsListener(analyticsListener)
         exoPlayer.removeAudioOffloadListener(audioOffloadListener)
         audioOutputMonitor.clear()
+        mutableSessionActive.value = false
         mediaSession?.release()
         mediaSession = null
         artworkBitmapLoader.release()
@@ -308,12 +313,19 @@ class CurettoPlaybackService : MediaSessionService() {
             if (isInternalController) {
                 sessionCommandsBuilder.add(SessionCommand(CMD_MARK_MANUAL_SELECTION, Bundle.EMPTY))
             }
+            val availablePlayerCommands = if (isInternalController) {
+                MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+            } else {
+                MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                    .buildUpon()
+                    .remove(Player.COMMAND_SET_MEDIA_ITEM)
+                    .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                    .build()
+            }
             return CompletableDeferred(
                 MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
                     .setAvailableSessionCommands(sessionCommandsBuilder.build())
-                    .setAvailablePlayerCommands(
-                        MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
-                    )
+                    .setAvailablePlayerCommands(availablePlayerCommands)
                     .build()
             ).asListenableFuture()
         }
@@ -555,14 +567,16 @@ class CurettoPlaybackService : MediaSessionService() {
         else -> PlayEndReason.UNKNOWN
     }
 
-    private companion object {
-        const val TAG = "CurettoPlayback"
-        const val PLAYBACK_NOTIFICATION_ID = 1001
-        const val PLAYBACK_CHANNEL_ID = "curetto_playback"
-        const val SLEEP_TIMER_REQUEST_CODE = 1002
-        const val MANUAL_SELECTION_MAX_AGE_MS = 5_000L
-        const val MAX_CONSECUTIVE_PLAYER_ERRORS = 3
-        const val PREFERENCE_READ_RETRY_DELAY_MS = 1_000L
-        const val MAX_PREFERENCE_READ_RETRY_DELAY_MS = 10_000L
+    companion object {
+        private const val TAG = "CurettoPlayback"
+        private const val PLAYBACK_NOTIFICATION_ID = 1001
+        private const val PLAYBACK_CHANNEL_ID = "curetto_playback"
+        private const val SLEEP_TIMER_REQUEST_CODE = 1002
+        private const val MANUAL_SELECTION_MAX_AGE_MS = 5_000L
+        private const val MAX_CONSECUTIVE_PLAYER_ERRORS = 3
+        private const val PREFERENCE_READ_RETRY_DELAY_MS = 1_000L
+        private const val MAX_PREFERENCE_READ_RETRY_DELAY_MS = 10_000L
+        private val mutableSessionActive = MutableStateFlow(false)
+        internal val isSessionActive: StateFlow<Boolean> = mutableSessionActive.asStateFlow()
     }
 }

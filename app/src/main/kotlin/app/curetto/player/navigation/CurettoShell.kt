@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
@@ -83,6 +84,8 @@ import app.curetto.player.feature.settings.navigation.AddonsKey
 import app.curetto.player.feature.settings.navigation.FilterAuditKey
 import app.curetto.player.feature.stats.StatsScreen
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * The app shell entry: a Material 3 [NavigationSuiteScaffold] for the Library / Stats / Settings
@@ -180,9 +183,14 @@ internal fun CurettoShell(
         }
     }
 
-    LaunchedEffect(openNowPlayingSignal, currentTrack) {
-        if (openNowPlayingSignal > handledOpenNowPlayingSignal && currentTrack != null) {
-            handledOpenNowPlayingSignal = openNowPlayingSignal
+    val latestCurrentTrack by rememberUpdatedState(currentTrack)
+    LaunchedEffect(openNowPlayingSignal) {
+        if (openNowPlayingSignal <= handledOpenNowPlayingSignal) return@LaunchedEffect
+        val resolvedTrack = withTimeoutOrNull(OPEN_NOW_PLAYING_WAIT_TIMEOUT_MS) {
+            snapshotFlow { latestCurrentTrack }.first { it != null }
+        }
+        handledOpenNowPlayingSignal = openNowPlayingSignal
+        if (resolvedTrack != null) {
             onOpenNowPlaying()
         }
     }
@@ -537,6 +545,8 @@ private fun NavBackStack<NavKey>.openAddonDetail(packageName: String, addonId: S
     openAddons()
     add(AddonDetailKey(packageName, addonId))
 }
+
+private const val OPEN_NOW_PLAYING_WAIT_TIMEOUT_MS = 2_000L
 
 private fun NavKey.isDetailKey(): Boolean = this is AlbumDetailKey ||
     this is ArtistDetailKey ||

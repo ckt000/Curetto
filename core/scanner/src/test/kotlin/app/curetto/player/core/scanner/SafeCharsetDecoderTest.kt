@@ -53,8 +53,17 @@ class SafeCharsetDecoderTest {
 
     @Test
     fun preservesIso88591AccentedLatinOverNegativeScoreTrialDecodes() {
-        for (sample in listOf("Über", "Björk", "François")) {
+        for (sample in listOf("Über", "Björk", "François", "Renée")) {
             val bytes = sample.toByteArray(Charsets.ISO_8859_1)
+            assertEquals(sample, SafeCharsetDecoder.decode(bytes))
+        }
+    }
+
+    @Test
+    fun decodesWindows31JKanjiWithoutKanaContainingAsciiTrailBytes() {
+        val windows31j = Charset.forName("Windows-31J")
+        for (sample in listOf("炒飯", "炙", "炳", "炙 (Live)")) {
+            val bytes = sample.toByteArray(windows31j)
             assertEquals(sample, SafeCharsetDecoder.decode(bytes))
         }
     }

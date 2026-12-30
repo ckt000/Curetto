@@ -224,7 +224,7 @@ object FilterPatternPolicy {
                         hasQuantifier = enclosing.hasQuantifier ||
                             inner.hasQuantifier ||
                             quant != null,
-                        hasAlternation = enclosing.hasAlternation
+                        hasAlternation = enclosing.hasAlternation || inner.hasAlternation
                     )
                     index = quant?.endIndex ?: (index + 1)
                     continue
