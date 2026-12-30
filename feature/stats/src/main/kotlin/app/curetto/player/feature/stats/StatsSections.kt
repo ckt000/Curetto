@@ -636,7 +636,7 @@ private fun EmptySectionCard(text: String) {
 }
 
 @Composable
-internal fun PosterEntryCard(onPreviewClick: () -> Unit) {
+internal fun PosterEntryCard(onPreviewClick: () -> Unit, enabled: Boolean = true) {
     Column {
         SectionHeader(
             title = stringResource(R.string.section_poster_title)
@@ -670,6 +670,7 @@ internal fun PosterEntryCard(onPreviewClick: () -> Unit) {
                 }
                 Button(
                     onClick = onPreviewClick,
+                    enabled = enabled,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("stats_poster_preview_button")

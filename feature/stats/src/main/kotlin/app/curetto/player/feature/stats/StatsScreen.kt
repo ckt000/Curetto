@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -72,6 +74,10 @@ fun StatsScreen(modifier: Modifier = Modifier, onOpenSettings: () -> Unit = {}) 
         currentStorage = viewModel.storageReport.collectAsStateWithLifecycle().value
         whitelistPaths = viewModel.whitelistPaths.collectAsStateWithLifecycle().value
     }
+    val isPeriodRefreshing = selectedTab == StatsTab.LISTENING &&
+        currentReport != null &&
+        selectedPeriod != null &&
+        currentReport.period != selectedPeriod
 
     if (showCustomRangeDialog) {
         CustomRangeDialog(
@@ -187,11 +193,23 @@ fun StatsScreen(modifier: Modifier = Modifier, onOpenSettings: () -> Unit = {}) 
                 }
                 if (selectedTab == StatsTab.LISTENING) {
                     item(key = "period", contentType = "period_selector") {
-                        PeriodSelector(
-                            selectedPeriod = selectedPeriod ?: StatsPeriod.Last7Days,
-                            onSelectPeriod = viewModel::selectPeriod,
-                            onCustomClick = { showCustomRangeDialog = true }
-                        )
+                        Column {
+                            PeriodSelector(
+                                selectedPeriod = selectedPeriod ?: StatsPeriod.Last7Days,
+                                onSelectPeriod = viewModel::selectPeriod,
+                                onCustomClick = { showCustomRangeDialog = true }
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp)
+                                    .height(4.dp)
+                            ) {
+                                if (isPeriodRefreshing) {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxSize())
+                                }
+                            }
+                        }
                     }
                     when {
                         currentReport == null -> {
@@ -219,7 +237,10 @@ fun StatsScreen(modifier: Modifier = Modifier, onOpenSettings: () -> Unit = {}) 
                             topArtistsItems(artists = currentReport.topArtists)
                             topAlbumsItems(albums = currentReport.topAlbums)
                             item(key = "poster_entry", contentType = "poster_entry") {
-                                PosterEntryCard(onPreviewClick = { showPosterDialog = true })
+                                PosterEntryCard(
+                                    onPreviewClick = { showPosterDialog = true },
+                                    enabled = !isPeriodRefreshing
+                                )
                             }
                         }
                     }
