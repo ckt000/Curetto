@@ -33,6 +33,7 @@ import app.curetto.player.core.datastore.LocalDeviceStateStore
 import app.curetto.player.core.model.PlayEndReason
 import app.curetto.player.core.model.PlayEventRecord
 import app.curetto.player.core.model.PreferencesRepository
+import app.curetto.player.core.model.SiblingArtworkResolver
 import app.curetto.player.core.model.StatsRepository
 import com.google.common.util.concurrent.ListenableFuture
 import dagger.hilt.android.AndroidEntryPoint
@@ -93,6 +94,9 @@ class CurettoPlaybackService : MediaSessionService() {
 
     @Inject
     lateinit var audioOutputMonitor: AudioOutputMonitor
+
+    @Inject
+    lateinit var siblingArtworkResolver: SiblingArtworkResolver
 
     private lateinit var exoPlayer: ExoPlayer
     private lateinit var playEventTracker: PlayEventTracker
@@ -255,7 +259,7 @@ class CurettoPlaybackService : MediaSessionService() {
         exoPlayer.addAnalyticsListener(analyticsListener)
         exoPlayer.addAudioOffloadListener(audioOffloadListener)
         applyAudioOffloadPreference(enabled = true)
-        artworkBitmapLoader = ArtworkBitmapLoader(this)
+        artworkBitmapLoader = ArtworkBitmapLoader(this, siblingArtworkResolver)
         mediaSession = MediaSession.Builder(this, exoPlayer)
             .setCallback(sessionCallback)
             .setMediaButtonPreferences(buildMediaButtonPreferences(exoPlayer.repeatMode))

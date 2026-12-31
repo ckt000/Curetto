@@ -39,7 +39,7 @@ internal fun TrackSummary.toMediaItem(): MediaItem {
         .setDurationMs(durationMs)
         .setExtras(extras)
         .apply {
-            if (hasArtwork && contentUri.isNotBlank()) {
+            if (contentUri.isNotBlank()) {
                 setArtworkUri(contentUri.toUri())
             }
         }

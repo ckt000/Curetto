@@ -9,8 +9,10 @@ import android.net.Uri
 import android.util.LruCache
 import androidx.annotation.OptIn
 import androidx.core.graphics.scale
+import androidx.core.net.toUri
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
+import app.curetto.player.core.model.SiblingArtworkResolver
 import com.google.common.util.concurrent.ListenableFuture
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -37,7 +39,10 @@ import kotlinx.coroutines.launch
  * and a small LRU cache speeds up repeated lookups.
  */
 @OptIn(UnstableApi::class)
-internal class ArtworkBitmapLoader(context: Context) : BitmapLoader {
+internal class ArtworkBitmapLoader(
+    context: Context,
+    private val siblingArtworkResolver: SiblingArtworkResolver? = null
+) : BitmapLoader {
     private val appContext: Context = context.applicationContext
     private val resolver: ContentResolver = appContext.contentResolver
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
@@ -56,6 +61,23 @@ internal class ArtworkBitmapLoader(context: Context) : BitmapLoader {
         cacheKey = uri.toString()
     ) {
         decodeEmbeddedArtwork(uri)?.let { return@submitRequest it }
+        val siblingUri = try {
+            siblingArtworkResolver?.findSiblingArtworkUri(uri.toString())
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            null
+        }
+        if (siblingUri != null) {
+            val siblingBitmap = try {
+                decodeImage(ImageDecoder.createSource(resolver, siblingUri.toUri()))
+            } catch (_: Exception) {
+                null
+            }
+            if (siblingBitmap != null) {
+                return@submitRequest siblingBitmap
+            }
+        }
         val mimeType = resolver.getType(uri)
         if (mimeType != null && supportsMimeType(mimeType)) {
             decodeImage(ImageDecoder.createSource(resolver, uri))
@@ -72,7 +94,10 @@ internal class ArtworkBitmapLoader(context: Context) : BitmapLoader {
         }
     }
 
-    private fun submitRequest(cacheKey: String?, loader: () -> Bitmap): ListenableFuture<Bitmap> {
+    private fun submitRequest(
+        cacheKey: String?,
+        loader: suspend () -> Bitmap
+    ): ListenableFuture<Bitmap> {
         if (cacheKey != null) {
             val cached = synchronized(bitmapCache) { bitmapCache.get(cacheKey) }
             if (cached != null && !cached.isRecycled) {

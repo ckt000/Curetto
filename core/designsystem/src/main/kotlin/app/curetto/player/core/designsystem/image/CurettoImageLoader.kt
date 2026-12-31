@@ -2,6 +2,7 @@ package app.curetto.player.core.designsystem.image
 
 import android.content.Context
 import app.curetto.player.core.model.SafTreeUriProvider
+import app.curetto.player.core.model.SiblingArtworkResolver
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.memoryCacheMaxSizePercentWhileInBackground
@@ -64,4 +65,11 @@ object CurettoImageLoaderModule {
         CurettoImageLoader.install(context, safTreeUriProvider)
         return SingletonImageLoader.get(context)
     }
+
+    @Provides
+    @Singleton
+    fun provideSiblingArtworkResolver(
+        @ApplicationContext context: Context,
+        safTreeUriProvider: SafTreeUriProvider
+    ): SiblingArtworkResolver = AndroidSiblingArtworkResolver(context, safTreeUriProvider)
 }
