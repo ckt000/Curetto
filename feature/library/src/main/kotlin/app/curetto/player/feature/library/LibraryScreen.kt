@@ -103,8 +103,24 @@ fun LibraryScreen(
     val locateRequest by viewModel.locateRequest.collectAsStateWithLifecycle()
 
     var selectedTab by rememberSaveable { mutableStateOf(LibraryTab.SONGS) }
+    var addToPlaylistTargetFileId by rememberSaveable { mutableStateOf<Long?>(null) }
     var addToPlaylistTarget by remember { mutableStateOf<TrackSummary?>(null) }
     var showCreatePlaylistDialog by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(addToPlaylistTargetFileId) {
+        val id = addToPlaylistTargetFileId
+        if (id == null) {
+            addToPlaylistTarget = null
+        } else if (addToPlaylistTarget?.fileId != id) {
+            val resolved = runSuspendCatching { viewModel.resolveTrackSummary(id) }.getOrNull()
+            if (resolved != null) {
+                addToPlaylistTarget = resolved
+            } else {
+                addToPlaylistTarget = null
+                addToPlaylistTargetFileId = null
+            }
+        }
+    }
     val context = LocalContext.current
     val layoutDirection = LocalLayoutDirection.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -288,10 +304,15 @@ fun LibraryScreen(
                                         currentPlayingFileId = currentPlayingFileId,
                                         locateRequest = locateRequest,
                                         onLocateConsumed = viewModel::consumeLocateRequest,
-                                        onPlay = { track -> viewModel.playAt(track) },
+                                        onPlay = { track, songQuery ->
+                                            viewModel.playAt(track, songQuery)
+                                        },
                                         sortField = preferences.trackSortField,
                                         onEnqueueNext = viewModel::enqueueNext,
-                                        onAddToPlaylist = { track -> addToPlaylistTarget = track },
+                                        onAddToPlaylist = { track ->
+                                            addToPlaylistTargetFileId = track.fileId
+                                            addToPlaylistTarget = track
+                                        },
                                         onScrollableChange = { canScroll ->
                                             tabScrollable[LibraryTab.SONGS] = canScroll
                                         },
@@ -428,14 +449,19 @@ fun LibraryScreen(
         val fallbackPlaylistName = stringResource(R.string.playlist_default_name)
         AddToPlaylistDialog(
             playlists = playlists,
-            onDismiss = { addToPlaylistTarget = null },
+            onDismiss = {
+                addToPlaylistTargetFileId = null
+                addToPlaylistTarget = null
+            },
             onSelectPlaylist = { playlistId ->
                 val playlistName = playlists.firstOrNull { it.id == playlistId }?.name
                     ?: fallbackPlaylistName
+                addToPlaylistTargetFileId = null
                 addToPlaylistTarget = null
                 viewModel.addToPlaylist(playlistId, playlistName, target)
             },
             onCreatePlaylist = { name ->
+                addToPlaylistTargetFileId = null
                 addToPlaylistTarget = null
                 viewModel.createPlaylistAndAdd(name, target)
             }

@@ -66,7 +66,11 @@ enum class LibraryTab(@StringRes val labelRes: Int) {
 }
 
 /** Paged songs row paired with the [queryGeneration] of the search query that produced it. */
-data class SongsPagingItem(val item: PagedTrackItem, val queryGeneration: Long)
+data class SongsPagingItem(
+    val item: PagedTrackItem,
+    val queryGeneration: Long,
+    val query: String = ""
+)
 
 /** One-shot request to scroll the songs list to a track; [token] distinguishes repeats. */
 data class LocateTrackRequest(
@@ -206,7 +210,7 @@ class LibraryViewModel @Inject constructor(
         .flatMapLatest { (search, generation) ->
             libraryRepository.observePagedVisibleTracks(search).map { pagingData ->
                 pagingData.map { item ->
-                    SongsPagingItem(item = item, queryGeneration = generation)
+                    SongsPagingItem(item = item, queryGeneration = generation, query = search)
                 }
             }
         }
@@ -329,23 +333,14 @@ class LibraryViewModel @Inject constructor(
     }
 
     /** Plays the currently displayed (query-filtered, sorted) song list at [track]. */
-    fun playAt(track: TrackSummary) {
+    fun playAt(track: TrackSummary, query: String = activeSongsQuery.value) {
         playbackJob?.cancel()
         playbackJob = viewModelScope.launch {
             runSuspendCatching {
-                val activeQuery = activeSongsQuery.value
-                val list = libraryRepository.getPlayableVisibleTracks(activeQuery)
+                val list = libraryRepository.getPlayableVisibleTracks(query)
                 val index = list.indexOfFirst { it.fileId == track.fileId }
                 if (index >= 0) {
                     playerGateway.playTracks(list, index)
-                } else if (activeQuery.isNotEmpty()) {
-                    val allTracks = libraryRepository.getPlayableVisibleTracks("")
-                    val allIndex = allTracks.indexOfFirst { it.fileId == track.fileId }
-                    if (allIndex >= 0) {
-                        playerGateway.playTracks(allTracks, allIndex)
-                    } else {
-                        playerGateway.playTracks(listOf(track), 0)
-                    }
                 } else {
                     playerGateway.playTracks(listOf(track), 0)
                 }
@@ -491,7 +486,7 @@ class LibraryViewModel @Inject constructor(
         playbackJob?.cancel()
         playbackJob = viewModelScope.launch {
             runSuspendCatching {
-                val list = libraryRepository.getPlayableVisibleTracks(trimmedQuery.value)
+                val list = libraryRepository.getPlayableVisibleTracks(activeSongsQuery.value)
                 if (list.isEmpty()) return@runSuspendCatching
                 playerGateway.playRandom(list, smartPick = smartPick)
             }.onFailure {
@@ -499,6 +494,9 @@ class LibraryViewModel @Inject constructor(
             }
         }
     }
+
+    suspend fun resolveTrackSummary(fileId: Long): TrackSummary? =
+        libraryRepository.getTrackDetail(fileId)?.summary
 
     /** Loads the visible tracks carrying [genreName] on demand for the genre sheet. */
     suspend fun loadGenreTracks(genreName: String): List<TrackSummary> =

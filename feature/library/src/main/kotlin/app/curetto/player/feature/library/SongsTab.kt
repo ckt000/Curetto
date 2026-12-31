@@ -64,7 +64,7 @@ internal fun SongsTab(
     currentPlayingFileId: Long?,
     locateRequest: LocateTrackRequest?,
     onLocateConsumed: (Long) -> Unit,
-    onPlay: (TrackSummary) -> Unit,
+    onPlay: (TrackSummary, String) -> Unit,
     sortField: TrackSortField,
     onEnqueueNext: (TrackSummary) -> Unit,
     onAddToPlaylist: (TrackSummary) -> Unit,
@@ -271,7 +271,7 @@ internal fun SongsTab(
                         }
                         SongTrackRow(
                             track = track,
-                            onClick = { onPlay(track) },
+                            onClick = { onPlay(track, entry.query) },
                             isCurrentPlaying = track.fileId == currentPlayingFileId,
                             isHighlighted = track.fileId == highlightedFileId,
                             onEnqueueNext = { onEnqueueNext(track) },

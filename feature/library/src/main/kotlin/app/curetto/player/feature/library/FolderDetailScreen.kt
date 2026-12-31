@@ -36,6 +36,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -190,7 +191,10 @@ fun FolderDetailScreen(
     val tracks by viewModel.tracks.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
-    var addToPlaylistTarget by remember { mutableStateOf<TrackSummary?>(null) }
+    var addToPlaylistTargetFileId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val addToPlaylistTarget = remember(addToPlaylistTargetFileId, tracks) {
+        addToPlaylistTargetFileId?.let { id -> tracks.firstOrNull { it.fileId == id } }
+    }
     val listState = rememberLazyListState()
     val canScroll by remember(listState) {
         derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
@@ -321,7 +325,7 @@ fun FolderDetailScreen(
                             trailing = {
                                 TrackOverflowMenu(
                                     onEnqueueNext = { viewModel.enqueueNext(track) },
-                                    onAddToPlaylist = { addToPlaylistTarget = track }
+                                    onAddToPlaylist = { addToPlaylistTargetFileId = track.fileId }
                                 )
                             }
                         )
@@ -351,15 +355,15 @@ fun FolderDetailScreen(
         val fallbackPlaylistName = stringResource(R.string.playlist_default_name)
         AddToPlaylistDialog(
             playlists = playlists,
-            onDismiss = { addToPlaylistTarget = null },
+            onDismiss = { addToPlaylistTargetFileId = null },
             onSelectPlaylist = { playlistId ->
                 val playlistName = playlists.firstOrNull { it.id == playlistId }?.name
                     ?: fallbackPlaylistName
-                addToPlaylistTarget = null
+                addToPlaylistTargetFileId = null
                 viewModel.addToPlaylist(playlistId, playlistName, target)
             },
             onCreatePlaylist = { name ->
-                addToPlaylistTarget = null
+                addToPlaylistTargetFileId = null
                 viewModel.createPlaylistAndAdd(name, target)
             }
         )

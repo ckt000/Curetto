@@ -154,9 +154,11 @@ class PlaylistDetailViewModel @AssistedInject constructor(
                 mutationMutex.withLock {
                     runSuspendCatching {
                         libraryRepository.reorderPlaylist(
-                            key.playlistId,
-                            entry.position,
-                            target.position
+                            playlistId = key.playlistId,
+                            fromPos = entry.position,
+                            toPos = target.position,
+                            expectedFromFingerprint = entry.trackFingerprint,
+                            expectedFromSemanticKey = entry.semanticKey
                         )
                     }.onFailure {
                         _messages.tryEmit(UiText.StringResource(R.string.message_reorder_failed))
@@ -175,7 +177,12 @@ class PlaylistDetailViewModel @AssistedInject constructor(
             try {
                 mutationMutex.withLock {
                     runSuspendCatching {
-                        libraryRepository.removeTrackFromPlaylist(key.playlistId, entry.position)
+                        libraryRepository.removeTrackFromPlaylist(
+                            playlistId = key.playlistId,
+                            position = entry.position,
+                            expectedFingerprint = entry.trackFingerprint,
+                            expectedSemanticKey = entry.semanticKey
+                        )
                     }.onFailure {
                         _messages.tryEmit(UiText.StringResource(R.string.message_remove_failed))
                     }
