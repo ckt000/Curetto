@@ -204,8 +204,8 @@ private fun FullLyricsPane(
         }
         return
     }
-    val isTimed = remember(lines) { lines.any { it.startTimeMs > 0L } }
     val timeline = remember(lines) { LyricTimeline(lines) }
+    val isTimed = timeline.isTimed
     val activeIndex = remember(timeline, currentTimeMs, isTimed) {
         if (!isTimed) {
             -1

@@ -1,10 +1,21 @@
 package app.curetto.player.feature.player
 
+import app.curetto.player.core.designsystem.component.LyricTimeline
+import app.curetto.player.core.model.LrcLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class TrackDetailLyricsTest {
+    @Test
+    fun stopsHighlightingTheOpeningLineAtItsEnd() {
+        val timeline = LyricTimeline(listOf(LrcLine(0L, "Opening", endTimeMs = 500L)))
+        assertEquals(true, timeline.isTimed)
+        assertEquals(0, timeline.activeIndexAt(499L))
+        assertEquals(-1, timeline.activeIndexAt(500L))
+        assertEquals(false, LyricTimeline(listOf(LrcLine(0L, "Plain"))).isTimed)
+    }
+
     @Test
     fun mapsSupportedEmbeddedLyricsFormats() {
         assertEquals("ID3 USLT", embeddedLyricsFormatLabel("mp3"))
