@@ -528,7 +528,7 @@ class CurettoPlaybackService : MediaSessionService() {
                     AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
                 }
             )
-            .setIsGaplessSupportRequired(true)
+            .setIsGaplessSupportRequired(enabled)
             .build()
         exoPlayer.setTrackSelectionParameters(
             exoPlayer.trackSelectionParameters.buildUpon()
