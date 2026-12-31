@@ -157,6 +157,8 @@ object TtmlParser {
 
         private val translations = mutableListOf<LocalizedMap>()
         private val transliterations = mutableListOf<LocalizedMap>()
+        private val starts = LongArray(MAX_XML_DEPTH + 1)
+        private val ends = arrayOfNulls<Long>(MAX_XML_DEPTH + 1)
         private val parsedLines = mutableListOf<ParsedLine>()
 
         private var activeMetadata: MetadataKind? = null
@@ -178,6 +180,24 @@ object TtmlParser {
             val depth = parser.depth
             if (depth > MAX_XML_DEPTH) return false
             val localName = localNameLower(parser)
+            val parent = starts[depth - 1]
+            starts[depth] = parent
+            ends[depth] = ends[depth - 1]
+            if (localName == "body" || localName == "div") {
+                val raw = getAttribute(parser, "begin")
+                val start = if (raw == null) parent else absoluteTime(raw, parent)
+                if (start == null) {
+                    // An empty interval suppresses this section and leaves its siblings intact.
+                    ends[depth] = 0L
+                } else {
+                    starts[depth] = start
+                    val end = getAttribute(parser, "end")?.let { absoluteTime(it, parent) ?: 0L }
+                    val durationEnd = getAttribute(parser, "dur")?.let {
+                        absoluteTime(it, start) ?: 0L
+                    }
+                    ends[depth] = earlier(ends[depth], earlier(end, durationEnd))
+                }
+            }
             if (!sawRoot) {
                 if (localName != "tt") return false
                 sawRoot = true
@@ -259,8 +279,14 @@ object TtmlParser {
 
         private fun startLine(parser: XmlPullParser, depth: Int) {
             val beginRaw = getAttribute(parser, "begin") ?: return
-            val begin = parseTtmlTimeMsInternal(beginRaw) ?: return
-            val end = resolveEndTime(parser, begin)
+            val parent = starts[depth]
+            val begin = absoluteTime(beginRaw, parent) ?: return
+            // A bad line end still leaves a usable start and sometimes a duration.
+            val lineEnd = getAttribute(parser, "end")?.let { absoluteTime(it, parent) }
+                ?.takeIf { it >= begin }
+            val durationEnd = getAttribute(parser, "dur")?.let { absoluteTime(it, begin) }
+            val end = earlier(ends[depth], earlier(lineEnd, durationEnd))
+            if (end != null && end <= begin) return
             val key = lyricKey(parser)
             activeLine = LineAccumulator(depth = depth, beginMs = begin, endMs = end, key = key)
         }
@@ -406,16 +432,15 @@ object TtmlParser {
         return xmlId?.takeIf { it.isNotEmpty() }
     }
 
-    private fun resolveEndTime(parser: XmlPullParser, beginMs: Long): Long? {
-        val endRaw = getAttribute(parser, "end")
-        if (endRaw != null) {
-            val end = parseTtmlTimeMsInternal(endRaw) ?: return null
-            return end.takeIf { it >= beginMs }
-        }
-        val durRaw = getAttribute(parser, "dur") ?: return null
-        val duration = parseTtmlTimeMsInternal(durRaw) ?: return null
-        if (beginMs > Long.MAX_VALUE - duration) return null
-        return beginMs + duration
+    private fun earlier(a: Long?, b: Long?): Long? = when {
+        a == null -> b
+        b == null -> a
+        else -> minOf(a, b)
+    }
+
+    private fun absoluteTime(raw: String, baseMs: Long): Long? {
+        val offset = parseTtmlTimeMsInternal(raw) ?: return null
+        return if (baseMs <= Long.MAX_VALUE - offset) baseMs + offset else null
     }
 
     private fun selectTranslation(
