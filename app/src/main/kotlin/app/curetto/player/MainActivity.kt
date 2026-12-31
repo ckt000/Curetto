@@ -19,6 +19,8 @@ class MainActivity : ComponentActivity() {
     private val openAddonEvents = MutableStateFlow<OpenAddonEvent?>(null)
     private var openNowPlayingToken = 0L
     private var openAddonToken = 0L
+    private var openAddonPackageName: String? = null
+    private var openAddonId: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -26,6 +28,23 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         openNowPlayingToken = savedInstanceState?.getLong(KEY_OPEN_NOW_PLAYING_TOKEN, 0L) ?: 0L
         openAddonToken = savedInstanceState?.getLong(KEY_OPEN_ADDON_TOKEN, 0L) ?: 0L
+        openAddonPackageName = savedInstanceState?.getString(KEY_OPEN_ADDON_PACKAGE)
+        openAddonId = savedInstanceState?.getString(KEY_OPEN_ADDON_ID)
+        if (openNowPlayingToken > 0L) {
+            openNowPlayingEvents.value = openNowPlayingToken
+        }
+        val savedAddonPackage = openAddonPackageName
+        val savedAddonId = openAddonId
+        if (openAddonToken > 0L &&
+            !savedAddonPackage.isNullOrBlank() &&
+            !savedAddonId.isNullOrBlank()
+        ) {
+            openAddonEvents.value = OpenAddonEvent(
+                token = openAddonToken,
+                packageName = savedAddonPackage,
+                addonId = savedAddonId
+            )
+        }
         if (savedInstanceState == null &&
             (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
         ) {
@@ -52,6 +71,8 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         outState.putLong(KEY_OPEN_NOW_PLAYING_TOKEN, openNowPlayingToken)
         outState.putLong(KEY_OPEN_ADDON_TOKEN, openAddonToken)
+        outState.putString(KEY_OPEN_ADDON_PACKAGE, openAddonPackageName)
+        outState.putString(KEY_OPEN_ADDON_ID, openAddonId)
     }
 
     private fun consumeOpenNowPlayingIntent(intent: Intent?) {
@@ -73,6 +94,8 @@ class MainActivity : ComponentActivity() {
         intent.removeExtra(AddonContract.EXTRA_OPEN_ADDON_ID)
         if (packageName.isNullOrBlank() || addonId.isNullOrBlank()) return
         openAddonToken += 1L
+        openAddonPackageName = packageName
+        openAddonId = addonId
         openAddonEvents.value = OpenAddonEvent(
             token = openAddonToken,
             packageName = packageName,
@@ -83,5 +106,7 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val KEY_OPEN_NOW_PLAYING_TOKEN = "open_now_playing_token"
         const val KEY_OPEN_ADDON_TOKEN = "open_addon_token"
+        const val KEY_OPEN_ADDON_PACKAGE = "open_addon_package"
+        const val KEY_OPEN_ADDON_ID = "open_addon_id"
     }
 }

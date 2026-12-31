@@ -38,6 +38,7 @@ private val LYRIC_SLOT_GAP = 6.dp
  */
 class LyricTimeline(lines: List<LrcLine>) {
     private val starts = LongArray(lines.size) { index -> lines[index].startTimeMs }
+    private val ends = Array(lines.size) { index -> lines[index].endTimeMs }
     private val isSorted = (1 until starts.size).all { index -> starts[index] >= starts[index - 1] }
 
     /** Index of the last line starting at or before [timeMs], or -1 when all start later. */
@@ -63,6 +64,20 @@ class LyricTimeline(lines: List<LrcLine>) {
         }
         return result
     }
+
+    /**
+     * Index of the line active at [timeMs], or -1 before the first line or after the preceding
+     * line's explicit [LrcLine.endTimeMs].
+     */
+    fun activeIndexAt(timeMs: Long): Int {
+        val idx = indexAtOrBefore(timeMs)
+        if (idx < 0) return -1
+        val end = ends[idx]
+        return if (end != null && timeMs >= end) -1 else idx
+    }
+
+    /** Index of the next upcoming line after [timeMs]. */
+    fun nextIndexAfter(timeMs: Long): Int = indexAtOrBefore(timeMs) + 1
 }
 
 /**
@@ -102,16 +117,25 @@ fun TwoLineLyricsView(
 ) {
     val isTimed = remember(lines) { lines.any { it.startTimeMs > 0L } }
     val timeline = remember(lines) { LyricTimeline(lines) }
-    val currentIndex = remember(timeline, currentTimeMs, isTimed, lines.size) {
+    val activeIndex = remember(timeline, currentTimeMs, isTimed, lines.size) {
         when {
             lines.isEmpty() -> -1
             !isTimed -> 0
-            else -> timeline.indexAtOrBefore(currentTimeMs).coerceAtLeast(0)
+            else -> timeline.activeIndexAt(currentTimeMs)
+        }
+    }
+    val upcomingIndex = remember(timeline, currentTimeMs, isTimed, lines.size, activeIndex) {
+        when {
+            lines.isEmpty() -> -1
+            !isTimed -> 1
+            activeIndex >= 0 -> activeIndex + 1
+            else -> timeline.nextIndexAfter(currentTimeMs)
         }
     }
     TwoLineLyricsContent(
         lines = lines,
-        currentIndex = currentIndex,
+        activeIndex = activeIndex,
+        upcomingIndex = upcomingIndex,
         emptyText = emptyText,
         showNextLine = showNextLine,
         modifier = modifier
@@ -121,7 +145,8 @@ fun TwoLineLyricsView(
 @Composable
 private fun TwoLineLyricsContent(
     lines: List<LrcLine>,
-    currentIndex: Int,
+    activeIndex: Int,
+    upcomingIndex: Int,
     emptyText: String,
     showNextLine: Boolean,
     modifier: Modifier = Modifier
@@ -160,7 +185,7 @@ private fun TwoLineLyricsContent(
                 )
             }
         }
-        if (currentIndex < 0) {
+        if (lines.isEmpty()) {
             Text(
                 text = emptyText,
                 style = MaterialTheme.typography.bodyMedium,
@@ -176,22 +201,22 @@ private fun TwoLineLyricsContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                val current = lines[currentIndex]
+                val current = lines.getOrNull(activeIndex)
                 LyricLine(
-                    primaryText = current.primaryText,
-                    transliterationText = current.transliterationText,
-                    secondaryText = current.secondaryText,
+                    primaryText = current?.primaryText,
+                    transliterationText = current?.transliterationText,
+                    secondaryText = current?.secondaryText,
                     style = activeStyle,
                     transliterationStyle = transliterationStyle,
                     translationStyle = translationStyle,
-                    highlighted = true,
+                    highlighted = current != null,
                     reserveTransliteration = hasTransliteration,
                     reserveTranslation = hasTranslations,
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (showNextLine) {
                     Spacer(modifier = Modifier.height(LYRIC_SLOT_GAP))
-                    val next = lines.getOrNull(currentIndex + 1)
+                    val next = lines.getOrNull(upcomingIndex)
                     LyricLine(
                         primaryText = next?.primaryText,
                         transliterationText = null,

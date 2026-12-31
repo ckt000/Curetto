@@ -1,6 +1,9 @@
 package app.curetto.player.core.scanner
 
 import android.content.Context
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.paging.Pager
@@ -48,13 +51,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -488,6 +494,10 @@ class LibraryRepositoryImpl @Inject constructor(
     override fun observeTrackLyrics(fileId: Long): Flow<List<LrcLine>> =
         trackDao.observeLyricsSource(fileId)
             .distinctUntilChanged()
+            .flatMapLatest { source ->
+                val externalChanges = observeExternalLyricsChanges(source?.externalLrcUri)
+                combine(scanner.scanRevision, externalChanges) { _, _ -> source }
+            }
             .mapLatest { source ->
                 if (source == null) {
                     emptyList()
@@ -500,7 +510,38 @@ class LibraryRepositoryImpl @Inject constructor(
                     )
                 }
             }
+            .distinctUntilChanged()
             .flowOn(Dispatchers.IO)
+
+    private fun observeExternalLyricsChanges(uriString: String?): Flow<Unit> {
+        val trimmed = uriString?.trim().orEmpty()
+        if (trimmed.isEmpty()) return flowOf(Unit)
+        return callbackFlow {
+            val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    trySend(Unit)
+                }
+            }
+            val registered = try {
+                context.contentResolver.registerContentObserver(trimmed.toUri(), false, observer)
+                true
+            } catch (_: SecurityException) {
+                false
+            } catch (_: IllegalArgumentException) {
+                false
+            }
+            trySend(Unit)
+            awaitClose {
+                if (registered) {
+                    try {
+                        context.contentResolver.unregisterContentObserver(observer)
+                    } catch (_: IllegalArgumentException) {
+                        // Observer may already be unregistered.
+                    }
+                }
+            }
+        }
+    }
 
     override suspend fun createPlaylist(name: String): Long {
         val cleanedName = name.trim().ifEmpty {

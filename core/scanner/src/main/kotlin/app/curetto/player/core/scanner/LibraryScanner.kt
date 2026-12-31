@@ -61,12 +61,14 @@ class LibraryScanner @Inject constructor(
 ) {
     private val scanMutex = Mutex()
     private val mutableProgress = MutableStateFlow(ScanProgress())
+    private val mutableScanRevision = MutableStateFlow(0L)
     private var previousStoredTitleKeys: Set<String> = emptySet()
     private var previousStoredTitleSemanticKeys: Set<String> = emptySet()
     private var previousStoredArtistKeys: Set<String> = emptySet()
     private var previousStoredArtistSemanticKeys: Set<String> = emptySet()
 
     val progress: StateFlow<ScanProgress> = mutableProgress.asStateFlow()
+    val scanRevision: StateFlow<Long> = mutableScanRevision.asStateFlow()
 
     /**
      * Runs one incremental scan (or a full re-parse when [forceFull] is true). Returns true when
@@ -341,6 +343,7 @@ class LibraryScanner @Inject constructor(
                     previousStoredArtistKeys = latestStoredSortKeys.artistFingerprints
                     previousStoredArtistSemanticKeys = latestStoredSortKeys.artistSemanticKeys
                     localDeviceStateStore.setLastScanMs(System.currentTimeMillis())
+                    mutableScanRevision.value += 1L
                     mutableProgress.value = ScanProgress(
                         isScanning = false,
                         scannedCount = scannedCount,
@@ -383,6 +386,7 @@ class LibraryScanner @Inject constructor(
             database.withWriteTransaction {
                 trackDao.deleteAll()
             }
+            mutableScanRevision.value += 1L
             mutableProgress.value = ScanProgress()
             true
         }

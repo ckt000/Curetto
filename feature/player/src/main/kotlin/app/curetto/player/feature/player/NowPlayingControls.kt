@@ -227,7 +227,7 @@ private fun PlaybackScrubber(
                     }
                 }
             }
-            .pointerInput(Unit) {
+            .pointerInput(trackFileId) {
                 var currentFraction: Float? = null
                 try {
                     detectHorizontalDragGestures(
@@ -271,7 +271,7 @@ private fun PlaybackScrubber(
                     }
                 }
             }
-            .pointerInput(Unit) {
+            .pointerInput(trackFileId) {
                 detectTapGestures { offset ->
                     if (currentDurationMs > 0L) {
                         currentOnSeekToFraction(fractionAt(offset.x))

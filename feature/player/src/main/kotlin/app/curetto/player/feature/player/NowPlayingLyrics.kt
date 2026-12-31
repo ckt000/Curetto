@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -209,7 +210,7 @@ private fun FullLyricsPane(
         if (!isTimed) {
             -1
         } else {
-            timeline.indexAtOrBefore(currentTimeMs).coerceAtLeast(0)
+            timeline.activeIndexAt(currentTimeMs)
         }
     }
     FullLyricsList(
@@ -235,10 +236,14 @@ private fun FullLyricsList(
     val isDragged by listState.interactionSource.collectIsDraggedAsState()
     val isScrollInProgress = listState.isScrollInProgress
     var autoScrollPaused by remember(trackFileId) { mutableStateOf(false) }
-    var preserveUserPosition by remember(trackFileId) { mutableStateOf(false) }
+    var preserveUserPosition by rememberSaveable(trackFileId) { mutableStateOf(false) }
     var programmaticScroll by remember(trackFileId) { mutableStateOf(false) }
+    var lastScrolledTrackId by rememberSaveable { mutableStateOf(trackFileId) }
     LaunchedEffect(trackFileId) {
-        listState.scrollToItem(0)
+        if (lastScrolledTrackId != trackFileId) {
+            lastScrolledTrackId = trackFileId
+            listState.scrollToItem(0)
+        }
     }
     LaunchedEffect(trackFileId, isDragged, isScrollInProgress, programmaticScroll) {
         val userScrolling = isDragged || (isScrollInProgress && !programmaticScroll)
