@@ -12,7 +12,8 @@ data class SavedPlaybackQueue(
     val playOrderMode: String,
     val repeatMode: String,
     val currentIndex: Int = -1,
-    val originalFileIds: List<Long> = emptyList()
+    val originalFileIds: List<Long> = emptyList(),
+    val positionMs: Long = 0L
 )
 
 /**
@@ -47,7 +48,15 @@ interface LocalDeviceStateStore : SafTreeUriStore {
         currentFileId: Long,
         currentIndex: Int,
         playOrderMode: PlayOrderMode,
-        repeatMode: RepeatMode
+        repeatMode: RepeatMode,
+        positionMs: Long = 0L
+    )
+
+    suspend fun updateLastQueueServiceState(
+        currentFileId: Long,
+        currentIndex: Int,
+        repeatMode: RepeatMode,
+        positionMs: Long
     )
 
     suspend fun updateLastQueueCurrentFileId(fileId: Long)

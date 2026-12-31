@@ -286,7 +286,7 @@ class PlayerGatewayImpl @Inject constructor(
                 queue = restored.queue,
                 currentIndex = restored.currentIndex,
                 isPlaying = false,
-                positionMs = 0L,
+                positionMs = restored.positionMs,
                 durationMs = restored.currentTrack.durationMs,
                 repeatMode = restored.repeatMode,
                 playOrderMode = restored.orderMode,
@@ -454,6 +454,7 @@ class PlayerGatewayImpl @Inject constructor(
         runOnGateway {
             ensureInitialRestoreCompleted()
             commandMutex.withLock {
+                cancelPendingReorder()
                 hasLocalQueueInteraction = true
                 val controller = connector.connectedController() ?: return@withLock
                 if (index in 0 until controller.mediaItemCount) {
@@ -464,6 +465,9 @@ class PlayerGatewayImpl @Inject constructor(
                             expectedMediaId = targetMediaId
                         )
                         controller.seekTo(index, 0L)
+                    }
+                    if (controller.playbackState == Player.STATE_IDLE) {
+                        controller.prepare()
                     }
                     controller.play()
                     refreshState(controller, rebuildQueue = false)

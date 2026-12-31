@@ -133,7 +133,7 @@ internal class MediaControllerConnector(
         val safeIndex = restoreIndex.coerceIn(0, mediaItems.lastIndex)
         controller.shuffleModeEnabled = false
         controller.repeatMode = restoreRepeatMode.toMedia3RepeatMode()
-        controller.setMediaItems(mediaItems, safeIndex, 0L)
+        controller.setMediaItems(mediaItems, safeIndex, restoredState.positionMs.coerceAtLeast(0L))
         controller.prepare()
         pendingRestoredQueue = false
     }

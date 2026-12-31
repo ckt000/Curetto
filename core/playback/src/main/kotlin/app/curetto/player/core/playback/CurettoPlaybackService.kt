@@ -108,8 +108,15 @@ class CurettoPlaybackService : MediaSessionService() {
     private var consecutivePlayerErrors = 0
     private val alarmManager: AlarmManager? by lazy { getSystemService(AlarmManager::class.java) }
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val eventWriterScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val eventWriterScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO.limitedParallelism(1)
+    )
+    private val statePersistenceScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO.limitedParallelism(1)
+    )
     private val activeEventWrites = mutableSetOf<Job>()
+    private var lastStatePersistJob: Job? = null
+    private var playEventCheckpointJob: Job? = null
 
     private val playerListener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -126,6 +133,7 @@ class CurettoPlaybackService : MediaSessionService() {
                     isManualSelection = false,
                     previousEndReason = PlayEndReason.UNKNOWN
                 )
+                persistServiceQueueState()
                 return
             }
             playEventTracker.onTrackChanged(
@@ -133,6 +141,7 @@ class CurettoPlaybackService : MediaSessionService() {
                 isManualSelection = manualSelection,
                 previousEndReason = endReasonForTransition(reason)
             )
+            persistServiceQueueState()
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -152,8 +161,14 @@ class CurettoPlaybackService : MediaSessionService() {
                 if (durationMs > 0L) {
                     playEventTracker.onDurationResolved(durationMs)
                 }
+                startPlayEventCheckpoints()
+            } else {
+                stopPlayEventCheckpoints()
             }
             playEventTracker.onPlayingChanged(isPlaying)
+            if (!isPlaying) {
+                persistServiceQueueState()
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -176,6 +191,7 @@ class CurettoPlaybackService : MediaSessionService() {
 
         override fun onRepeatModeChanged(repeatMode: Int) {
             mediaSession?.setMediaButtonPreferences(buildMediaButtonPreferences(repeatMode))
+            persistServiceQueueState()
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -184,10 +200,13 @@ class CurettoPlaybackService : MediaSessionService() {
             playEventTracker.onPlaybackStopped(PlayEndReason.STOPPED)
             val maxRetries = minOf(MAX_CONSECUTIVE_PLAYER_ERRORS, exoPlayer.mediaItemCount)
             if (exoPlayer.hasNextMediaItem() && consecutivePlayerErrors < maxRetries) {
+                val shouldResume = exoPlayer.playWhenReady
                 consecutivePlayerErrors += 1
                 exoPlayer.seekToNextMediaItem()
                 exoPlayer.prepare()
-                exoPlayer.play()
+                if (shouldResume) {
+                    exoPlayer.play()
+                }
             }
         }
 
@@ -198,6 +217,7 @@ class CurettoPlaybackService : MediaSessionService() {
         ) {
             if (reason == Player.DISCONTINUITY_REASON_SEEK) {
                 playEventTracker.onSeek()
+                persistServiceQueueState()
             }
         }
     }
@@ -288,6 +308,8 @@ class CurettoPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         cancelSleepTimerAlarm()
+        stopPlayEventCheckpoints()
+        persistServiceQueueState(ignoreInternalController = true)
         playEventTracker.onDestroy()
         sleepTimerCoordinator.cancel()
         serviceScope.cancel()
@@ -301,6 +323,7 @@ class CurettoPlaybackService : MediaSessionService() {
         artworkBitmapLoader.release()
         exoPlayer.release()
         finishEventWrites()
+        finishStatePersistence()
         super.onDestroy()
     }
 
@@ -324,6 +347,7 @@ class CurettoPlaybackService : MediaSessionService() {
                     .buildUpon()
                     .remove(Player.COMMAND_SET_MEDIA_ITEM)
                     .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                    .remove(Player.COMMAND_SET_SHUFFLE_MODE)
                     .build()
             }
             return CompletableDeferred(
@@ -351,7 +375,11 @@ class CurettoPlaybackService : MediaSessionService() {
             mediaSession.setMediaButtonPreferences(
                 buildMediaButtonPreferences(exoPlayer.repeatMode)
             )
-            MediaSession.MediaItemsWithStartPosition(mediaItems, restored.currentIndex, 0L)
+            MediaSession.MediaItemsWithStartPosition(
+                mediaItems,
+                restored.currentIndex,
+                restored.positionMs
+            )
         }
 
         override fun onCustomCommand(
@@ -493,7 +521,7 @@ class CurettoPlaybackService : MediaSessionService() {
                     AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
                 }
             )
-            .setIsGaplessSupportRequired(false)
+            .setIsGaplessSupportRequired(true)
             .build()
         exoPlayer.setTrackSelectionParameters(
             exoPlayer.trackSelectionParameters.buildUpon()
@@ -547,6 +575,50 @@ class CurettoPlaybackService : MediaSessionService() {
         }
     }
 
+    private fun startPlayEventCheckpoints() {
+        if (playEventCheckpointJob?.isActive == true) return
+        playEventCheckpointJob = serviceScope.launch {
+            while (true) {
+                delay(PLAY_EVENT_CHECKPOINT_INTERVAL_MS)
+                playEventTracker.checkpointIfQualified()
+            }
+        }
+    }
+
+    private fun stopPlayEventCheckpoints() {
+        playEventCheckpointJob?.cancel()
+        playEventCheckpointJob = null
+    }
+
+    private fun hasInternalController(): Boolean =
+        mediaSession?.connectedControllers?.any { it.uid == Process.myUid() } == true
+
+    private fun persistServiceQueueState(ignoreInternalController: Boolean = false) {
+        if (!ignoreInternalController && hasInternalController()) return
+        if (exoPlayer.mediaItemCount <= 0) return
+        val currentFileId = exoPlayer.currentMediaItem?.mediaId?.toLongOrNull() ?: return
+        val currentIndex = exoPlayer.currentMediaItemIndex
+        val repeatMode = exoPlayer.repeatMode.toDomainRepeatMode()
+        val positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val job = statePersistenceScope.launch {
+            withContext(NonCancellable) {
+                try {
+                    localDeviceStateStore.updateLastQueueServiceState(
+                        currentFileId = currentFileId,
+                        currentIndex = currentIndex,
+                        repeatMode = repeatMode,
+                        positionMs = positionMs
+                    )
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (error: Exception) {
+                    Log.w(TAG, "Unable to persist headless playback state", error)
+                }
+            }
+        }
+        lastStatePersistJob = job
+    }
+
     private fun finishEventWrites() {
         val pending = synchronized(activeEventWrites) { activeEventWrites.toList() }
         if (pending.isEmpty()) {
@@ -556,6 +628,18 @@ class CurettoPlaybackService : MediaSessionService() {
         eventWriterScope.launch {
             pending.forEach { job -> job.join() }
             eventWriterScope.cancel()
+        }
+    }
+
+    private fun finishStatePersistence() {
+        val pending = lastStatePersistJob
+        if (pending == null || pending.isCompleted) {
+            statePersistenceScope.cancel()
+            return
+        }
+        statePersistenceScope.launch {
+            pending.join()
+            statePersistenceScope.cancel()
         }
     }
 
@@ -578,6 +662,7 @@ class CurettoPlaybackService : MediaSessionService() {
         private const val SLEEP_TIMER_REQUEST_CODE = 1002
         private const val MANUAL_SELECTION_MAX_AGE_MS = 5_000L
         private const val MAX_CONSECUTIVE_PLAYER_ERRORS = 3
+        private const val PLAY_EVENT_CHECKPOINT_INTERVAL_MS = 30_000L
         private const val PREFERENCE_READ_RETRY_DELAY_MS = 1_000L
         private const val MAX_PREFERENCE_READ_RETRY_DELAY_MS = 10_000L
         private val mutableSessionActive = MutableStateFlow(false)

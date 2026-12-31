@@ -4,6 +4,7 @@ import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
+import androidx.room3.Transaction
 import app.curetto.player.core.database.entity.PlayEventEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -37,6 +38,65 @@ interface PlayEventDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertAll(events: List<PlayEventEntity>): List<Long>
+
+    @Query(
+        "UPDATE play_events SET " +
+            "trackFingerprint = :trackFingerprint, " +
+            "semanticKey = :semanticKey, " +
+            "titleSnapshot = :titleSnapshot, " +
+            "albumKeySnapshot = :albumKeySnapshot, " +
+            "albumNameSnapshot = :albumNameSnapshot, " +
+            "artistsSnapshotJson = :artistsSnapshotJson, " +
+            "startedAtMs = :startedAtMs, " +
+            "hourOfDay = :hourOfDay, " +
+            "listenedMs = :listenedMs, " +
+            "trackDurationMs = :trackDurationMs, " +
+            "isValidPlay = :isValidPlay, " +
+            "isHiRes = :isHiRes, " +
+            "isManualSelection = :isManualSelection, " +
+            "endReason = :endReason " +
+            "WHERE eventUuid = :eventUuid"
+    )
+    suspend fun updateByUuid(
+        eventUuid: String,
+        trackFingerprint: String,
+        semanticKey: String,
+        titleSnapshot: String,
+        albumKeySnapshot: String,
+        albumNameSnapshot: String,
+        artistsSnapshotJson: String,
+        startedAtMs: Long,
+        hourOfDay: Int,
+        listenedMs: Long,
+        trackDurationMs: Long,
+        isValidPlay: Boolean,
+        isHiRes: Boolean,
+        isManualSelection: Boolean,
+        endReason: String
+    ): Int
+
+    @Transaction
+    suspend fun upsertByUuid(event: PlayEventEntity) {
+        if (insert(event) == -1L) {
+            updateByUuid(
+                eventUuid = event.eventUuid,
+                trackFingerprint = event.trackFingerprint,
+                semanticKey = event.semanticKey,
+                titleSnapshot = event.titleSnapshot,
+                albumKeySnapshot = event.albumKeySnapshot,
+                albumNameSnapshot = event.albumNameSnapshot,
+                artistsSnapshotJson = event.artistsSnapshotJson,
+                startedAtMs = event.startedAtMs,
+                hourOfDay = event.hourOfDay,
+                listenedMs = event.listenedMs,
+                trackDurationMs = event.trackDurationMs,
+                isValidPlay = event.isValidPlay,
+                isHiRes = event.isHiRes,
+                isManualSelection = event.isManualSelection,
+                endReason = event.endReason
+            )
+        }
+    }
 
     @Query("SELECT * FROM play_events ORDER BY startedAtMs ASC, id ASC")
     fun observeAll(): Flow<List<PlayEventEntity>>

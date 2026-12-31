@@ -42,8 +42,8 @@ private const val PLAY_EVENT_DEBOUNCE_MS = 300L
 private const val TIMEZONE_QUERY_BUFFER_MS = 26L * 60L * 60L * 1000L
 
 /**
- * Room-backed statistics repository. Play-event insertion is idempotent on `eventUuid`
- * because [PlayEventDao.insert] uses `OnConflictStrategy.IGNORE`.
+ * Room-backed statistics repository. Play-event writes are idempotent on `eventUuid` because
+ * [PlayEventDao.upsertByUuid] updates an existing row when the UUID already exists.
  */
 @Singleton
 class StatsRepositoryImpl @Inject constructor(
@@ -110,7 +110,7 @@ class StatsRepositoryImpl @Inject constructor(
             .flowOn(Dispatchers.Default)
 
     override suspend fun recordPlayEvent(event: PlayEventRecord) {
-        playEventDao.insert(event.toEntity())
+        playEventDao.upsertByUuid(event.toEntity())
     }
 
     private fun observeTimeChanges(): Flow<Unit> = callbackFlow {

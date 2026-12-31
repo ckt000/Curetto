@@ -99,8 +99,36 @@ class PlayEventTracker(
                 pendingSnapshot = session.snapshot
                 pendingManualSelection = pendingManualSelection || session.isManualSelection
                 activeSession = null
+            } else if (session != null) {
+                checkpointIfQualified()
             }
         }
+    }
+
+    /**
+     * Emits an intermediate checkpoint once the active session qualifies as a valid play so an
+     * abrupt process kill cannot lose it. Later checkpoints and finalization reuse the same
+     * `eventUuid` so storage updates that single row in place.
+     */
+    fun checkpointIfQualified() {
+        val session = activeSession ?: return
+        if (playing) {
+            flushListening()
+        }
+        val listenedMs = session.listenedMs
+        val trackDurationMs = session.snapshot.durationMs.coerceAtLeast(0L)
+        if (!PlayValidity.isValidPlayback(listenedMs, trackDurationMs)) return
+        if (listenedMs <= session.lastCheckpointedListenedMs) return
+        val eventUuid = session.eventUuid ?: newEventUuid().also { session.eventUuid = it }
+        session.lastCheckpointedListenedMs = listenedMs
+        onRecord(
+            buildRecord(
+                session = session,
+                eventUuid = eventUuid,
+                endReason = PlayEndReason.STOPPED,
+                isValidPlay = true
+            )
+        )
     }
 
     /**
@@ -178,24 +206,41 @@ class PlayEventTracker(
         ) {
             return
         }
+        val eventUuid = session.eventUuid ?: newEventUuid()
         onRecord(
-            PlayEventRecord(
-                eventUuid = newEventUuid(),
-                trackFingerprint = snapshot.trackFingerprint,
-                semanticKey = snapshot.semanticKey,
-                titleSnapshot = snapshot.title,
-                albumKeySnapshot = snapshot.albumKey,
-                albumNameSnapshot = snapshot.albumName,
-                artistsSnapshot = snapshot.artists,
-                startedAtMs = session.startedAtMs,
-                hourOfDay = Instant.ofEpochMilli(session.startedAtMs).atZone(zoneIdProvider()).hour,
-                listenedMs = listenedMs,
-                trackDurationMs = trackDurationMs,
-                isValidPlay = isValidPlay,
-                isHiRes = snapshot.isHiRes,
-                isManualSelection = session.isManualSelection,
-                endReason = endReason
+            buildRecord(
+                session = session,
+                eventUuid = eventUuid,
+                endReason = endReason,
+                isValidPlay = isValidPlay
             )
+        )
+    }
+
+    private fun buildRecord(
+        session: ActiveSession,
+        eventUuid: String,
+        endReason: PlayEndReason,
+        isValidPlay: Boolean
+    ): PlayEventRecord {
+        val snapshot = session.snapshot
+        val trackDurationMs = snapshot.durationMs.coerceAtLeast(0L)
+        return PlayEventRecord(
+            eventUuid = eventUuid,
+            trackFingerprint = snapshot.trackFingerprint,
+            semanticKey = snapshot.semanticKey,
+            titleSnapshot = snapshot.title,
+            albumKeySnapshot = snapshot.albumKey,
+            albumNameSnapshot = snapshot.albumName,
+            artistsSnapshot = snapshot.artists,
+            startedAtMs = session.startedAtMs,
+            hourOfDay = Instant.ofEpochMilli(session.startedAtMs).atZone(zoneIdProvider()).hour,
+            listenedMs = session.listenedMs,
+            trackDurationMs = trackDurationMs,
+            isValidPlay = isValidPlay,
+            isHiRes = snapshot.isHiRes,
+            isManualSelection = session.isManualSelection,
+            endReason = endReason
         )
     }
 
@@ -203,7 +248,9 @@ class PlayEventTracker(
         var snapshot: PlaybackTrackSnapshot,
         val startedAtMs: Long,
         isManualSelection: Boolean = false,
-        var listenedMs: Long = 0L
+        var listenedMs: Long = 0L,
+        var eventUuid: String? = null,
+        var lastCheckpointedListenedMs: Long = -1L
     ) {
         var isManualSelection: Boolean = isManualSelection
     }

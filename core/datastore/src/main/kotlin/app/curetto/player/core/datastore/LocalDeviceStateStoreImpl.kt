@@ -74,7 +74,8 @@ class LocalDeviceStateStoreImpl @Inject constructor(
             playOrderMode = saved.playOrderMode,
             repeatMode = saved.repeatMode,
             currentIndex = saved.currentIndex,
-            originalFileIds = saved.originalFileIds
+            originalFileIds = saved.originalFileIds,
+            positionMs = saved.positionMs.coerceAtLeast(0L)
         )
     }
 
@@ -89,7 +90,8 @@ class LocalDeviceStateStoreImpl @Inject constructor(
                     playOrderMode = queue.playOrderMode,
                     repeatMode = queue.repeatMode,
                     currentIndex = if (queue.currentIndex >= 0) queue.currentIndex else -1,
-                    originalFileIds = queue.originalFileIds
+                    originalFileIds = queue.originalFileIds,
+                    positionMs = queue.positionMs.coerceAtLeast(0L)
                 )
             }
             current.copy(savedQueue = saved)
@@ -100,7 +102,8 @@ class LocalDeviceStateStoreImpl @Inject constructor(
         currentFileId: Long,
         currentIndex: Int,
         playOrderMode: PlayOrderMode,
-        repeatMode: RepeatMode
+        repeatMode: RepeatMode,
+        positionMs: Long
     ) {
         dataStore.updateData { current ->
             val existing = current.savedQueue ?: return@updateData current
@@ -110,7 +113,28 @@ class LocalDeviceStateStoreImpl @Inject constructor(
                     currentFileId = currentFileId,
                     currentIndex = if (currentIndex >= 0) currentIndex else -1,
                     playOrderMode = playOrderMode.name,
-                    repeatMode = repeatMode.name
+                    repeatMode = repeatMode.name,
+                    positionMs = positionMs.coerceAtLeast(0L)
+                )
+            )
+        }
+    }
+
+    override suspend fun updateLastQueueServiceState(
+        currentFileId: Long,
+        currentIndex: Int,
+        repeatMode: RepeatMode,
+        positionMs: Long
+    ) {
+        dataStore.updateData { current ->
+            val existing = current.savedQueue ?: return@updateData current
+            if (existing.fileIds.isEmpty()) return@updateData current
+            current.copy(
+                savedQueue = existing.copy(
+                    currentFileId = currentFileId,
+                    currentIndex = if (currentIndex >= 0) currentIndex else -1,
+                    repeatMode = repeatMode.name,
+                    positionMs = positionMs.coerceAtLeast(0L)
                 )
             )
         }
