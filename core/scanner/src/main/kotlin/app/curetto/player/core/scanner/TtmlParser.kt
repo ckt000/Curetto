@@ -29,8 +29,8 @@ object TtmlParser {
     private const val LOOKAHEAD_BYTES = 512
     private const val LATN_MARKER = "-latn"
     private val WHITESPACE_RUN = Regex("\\s+")
-    private val TTML_ROOT_TAG =
-        Regex("^<(?:[a-zA-Z0-9_.-]+:)?tt(?:\\s|>|/)", RegexOption.IGNORE_CASE)
+    private val TTML_OPENING_TAG =
+        Regex("^<(?:[a-zA-Z0-9_.-]+:)?(?:tt|body|div)(?:\\s|>|/)", RegexOption.IGNORE_CASE)
     private val HANS_REGIONS = setOf("zh-cn", "zh-sg", "zh-my")
     private val HANT_REGIONS = setOf("zh-tw", "zh-hk", "zh-mo")
 
@@ -98,7 +98,8 @@ object TtmlParser {
     fun looksLikeTtml(text: String): Boolean {
         val content = text.dropWhile { it == '\uFEFF' || it.isWhitespace() }
         return content.startsWith("<?xml", ignoreCase = true) ||
-            TTML_ROOT_TAG.containsMatchIn(content)
+            content.startsWith("<!--") ||
+            TTML_OPENING_TAG.containsMatchIn(content)
     }
 
     fun parseTtmlTimeMs(raw: String): Long? = parseTtmlTimeMsInternal(raw)
