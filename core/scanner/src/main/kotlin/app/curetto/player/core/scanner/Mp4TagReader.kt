@@ -142,7 +142,15 @@ object Mp4TagReader {
                 }
                 ByteStreams.skipFully(input, payloadSize) == payloadSize
             }
-            "moov" -> descendOrSkip(input, payloadStart, payloadSize, depth, type, fileLength, state)
+            "moov" -> descendOrSkip(
+                input,
+                payloadStart,
+                payloadSize,
+                depth,
+                type,
+                fileLength,
+                state
+            )
             else -> ByteStreams.skipFully(input, payloadSize) == payloadSize
         }
         "moov" -> when (type) {
@@ -151,15 +159,39 @@ object Mp4TagReader {
             else -> ByteStreams.skipFully(input, payloadSize) == payloadSize
         }
         "trak" -> when (type) {
-            "mdia" -> descendOrSkip(input, payloadStart, payloadSize, depth, type, fileLength, state)
+            "mdia" -> descendOrSkip(
+                input,
+                payloadStart,
+                payloadSize,
+                depth,
+                type,
+                fileLength,
+                state
+            )
             else -> ByteStreams.skipFully(input, payloadSize) == payloadSize
         }
         "mdia" -> when (type) {
-            "minf" -> descendOrSkip(input, payloadStart, payloadSize, depth, type, fileLength, state)
+            "minf" -> descendOrSkip(
+                input,
+                payloadStart,
+                payloadSize,
+                depth,
+                type,
+                fileLength,
+                state
+            )
             else -> ByteStreams.skipFully(input, payloadSize) == payloadSize
         }
         "minf" -> when (type) {
-            "stbl" -> descendOrSkip(input, payloadStart, payloadSize, depth, type, fileLength, state)
+            "stbl" -> descendOrSkip(
+                input,
+                payloadStart,
+                payloadSize,
+                depth,
+                type,
+                fileLength,
+                state
+            )
             else -> ByteStreams.skipFully(input, payloadSize) == payloadSize
         }
         "stbl" -> when (type) {
@@ -183,7 +215,15 @@ object Mp4TagReader {
             else -> ByteStreams.skipFully(input, payloadSize) == payloadSize
         }
         "meta" -> when (type) {
-            "ilst" -> descendOrSkip(input, payloadStart, payloadSize, depth, type, fileLength, state)
+            "ilst" -> descendOrSkip(
+                input,
+                payloadStart,
+                payloadSize,
+                depth,
+                type,
+                fileLength,
+                state
+            )
             else -> ByteStreams.skipFully(input, payloadSize) == payloadSize
         }
         "ilst" -> when (type) {
