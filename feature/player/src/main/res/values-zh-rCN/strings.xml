@@ -37,6 +37,10 @@
     <string name="sleep_timer_status_idle">选择倒计时时长，或让播放器在播完当前曲目后停止。</string>
     <string name="sleep_timer_cancel">取消定时</string>
     <string name="sleep_timer_minutes">%1$d 分钟</string>
+    <string name="sleep_timer_custom">自定义时长</string>
+    <string name="sleep_timer_input">分钟数</string>
+    <string name="sleep_timer_range">请输入 1 到 %1$d 之间的整数。</string>
+    <string name="sleep_timer_start">开始定时</string>
     <string name="track_detail_title">曲目详情</string>
     <string name="track_detail_album">专辑</string>
     <string name="track_detail_year">年份</string>

@@ -43,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -671,6 +672,11 @@ internal fun SleepTimerDialog(
     onStopAfterCurrentTrack: () -> Unit,
     onCancel: () -> Unit
 ) {
+    var custom by rememberSaveable { mutableStateOf(false) }
+    if (custom) {
+        CustomSleepDialog(onSetMinutes = onSetMinutes, onBack = { custom = false })
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.sleep_timer_title)) },
@@ -720,6 +726,14 @@ internal fun SleepTimerDialog(
                         onClick = { onSetMinutes(60) },
                         modifier = Modifier.weight(1f)
                     )
+                }
+                OutlinedButton(
+                    onClick = { custom = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sleep_custom")
+                ) {
+                    Text(stringResource(R.string.sleep_timer_custom))
                 }
                 OutlinedButton(
                     onClick = onStopAfterCurrentTrack,
