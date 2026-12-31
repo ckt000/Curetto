@@ -130,7 +130,10 @@ private fun Project.resolveReleaseSigning(
 ): ReleaseSigningConfig? {
     val keystorePath =
         buildMetadata.env("CURETTO_KEYSTORE_PATH") ?: buildMetadata.env("APK_SIGN_KEYSTORE_PATH")
-    val keystoreFile = keystorePath?.let { file(it) }
+    val keystoreFile = keystorePath?.trim()?.let { rawPath ->
+        val candidate = File(rawPath)
+        if (candidate.isAbsolute) candidate else rootDir.resolve(candidate)
+    }
     val keystorePassword =
         buildMetadata.env("CURETTO_KEYSTORE_PASSWORD")
             ?: buildMetadata.env("APK_SIGN_KEYSTORE_PASSWORD")

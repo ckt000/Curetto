@@ -170,63 +170,115 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
-    # Publishing removes the old assets before uploading the new ones, so a cancelled
-    # run would leave curetto-latest partially published; this job is never cancelled.
+    # Draft-then-publish keeps Latest consistent even if a run is interrupted;
+    # concurrency serializes publishing and cleanup so releases never race.
     concurrency:
       group: android-ci-publish-${{ github.ref }}
       cancel-in-progress: false
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - name: Check main head
+        id: check_head
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # Scoped credential helper lets ls-remote read private repos without storing the token.
+          MAIN_HEAD="$(git -c "credential.https://github.com.helper=" \
+            -c 'credential.https://github.com.helper=!f() { echo username=x-access-token; echo password=$GITHUB_TOKEN; }; f' \
+            ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | awk '{print $1}')"
+          if [ -z "$MAIN_HEAD" ]; then
+            echo "::error::Unable to resolve refs/heads/main for ${GITHUB_REPOSITORY}."
+            exit 1
+          fi
+          if [ "$MAIN_HEAD" = "$GITHUB_SHA" ]; then
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipping publish: refs/heads/main is at ${MAIN_HEAD}, not ${GITHUB_SHA}."
+            echo "should_publish=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Download release APKs
+        if: steps.check_head.outputs.should_publish == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: curetto-release-apks
           path: dist
 
-      - name: Move release tag to this commit
+      - name: Stage and publish release atomically
+        if: steps.check_head.outputs.should_publish == 'true'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          git tag --force curetto-latest "$GITHUB_SHA"
-          # The token is read from the environment by a credential helper scoped to this one
-          # push, so it never lands in the remote URL, in .git/config or in the process
-          # arguments. The first empty helper resets any inherited helper list.
-          git -c "credential.https://github.com.helper=" \
+          for asset in dist/Curetto-release.apk dist/Curetto-Addons-release.apk; do
+            if [ ! -s "$asset" ]; then
+              echo "::error::Missing or empty release asset: $asset"
+              exit 1
+            fi
+          done
+
+          SHORT_SHA="${GITHUB_SHA::7}"
+          RELEASE_TAG="build-${GITHUB_RUN_ID}-${SHORT_SHA}"
+          NOTES_FILE="$RUNNER_TEMP/release-notes.md"
+          printf '%s\n' \
+            '**Latest Curetto build**' \
+            '' \
+            '- Main package: `app.curetto.player`' \
+            '- Add-ons package: `app.curetto.addons`' \
+            "- Commit: \`${GITHUB_SHA}\`" \
+            "- Workflow run: ${RUN_URL}" \
+            > "$NOTES_FILE"
+
+          gh release create "$RELEASE_TAG" \
+            dist/Curetto-release.apk \
+            dist/Curetto-Addons-release.apk \
+            --repo "$GH_REPO" \
+            --draft \
+            --target "$GITHUB_SHA" \
+            --title "Curetto (${SHORT_SHA})" \
+            --notes-file "$NOTES_FILE"
+
+          ASSETS="$(gh release view "$RELEASE_TAG" \
+            --repo "$GH_REPO" \
+            --json assets \
+            --jq '[.assets[].name] | sort | join(",")')"
+          EXPECTED_ASSETS="Curetto-Addons-release.apk,Curetto-release.apk"
+          if [ "$ASSETS" != "$EXPECTED_ASSETS" ]; then
+            echo "::error::Draft release assets mismatch: got '$ASSETS', expected '$EXPECTED_ASSETS'."
+            gh release delete "$RELEASE_TAG" --repo "$GH_REPO" --yes || true
+            exit 1
+          fi
+
+          MAIN_HEAD="$(git -c "credential.https://github.com.helper=" \
             -c 'credential.https://github.com.helper=!f() { echo username=x-access-token; echo password=$GITHUB_TOKEN; }; f' \
-            push --force "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/curetto-latest"
+            ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/main | awk '{print $1}')"
+          if [ "$MAIN_HEAD" != "$GITHUB_SHA" ]; then
+            echo "::notice::refs/heads/main moved to ${MAIN_HEAD} during upload; discarding draft ${RELEASE_TAG}."
+            gh release delete "$RELEASE_TAG" --repo "$GH_REPO" --yes || true
+            exit 0
+          fi
 
-      - name: Publish release APKs (overwrite)
-        uses: ncipollo/release-action@339a81892b84b4eeb0f6e744e4574d79d0d9b8dd # v1
-        with:
-          tag: curetto-latest
-          commit: ${{ github.sha }}
-          name: Curetto - Latest
-          body: |
-            **Latest Curetto build**
+          gh release edit "$RELEASE_TAG" \
+            --repo "$GH_REPO" \
+            --draft=false \
+            --latest
 
-            - Main package: `app.curetto.player`
-            - Add-ons package: `app.curetto.addons`
-            - Commit: `${{ github.sha }}`
-            - Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-
-            Old APKs in this release are replaced on every build.
-          artifacts: |
-            dist/Curetto-release.apk
-            dist/Curetto-Addons-release.apk
-          allowUpdates: true
-          removeArtifacts: true
-          replacesArtifacts: true
-          makeLatest: true
-          draft: false
-          prerelease: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OLD_TAGS="$(gh release list \
+            --repo "$GH_REPO" \
+            --limit 100 \
+            --json tagName,isDraft \
+            --jq ".[] | select(.isDraft == false and .tagName != \"$RELEASE_TAG\" and ((.tagName | startswith(\"build-\")) or .tagName == \"curetto-latest\")) | .tagName")"
+          if [ -n "$OLD_TAGS" ]; then
+            while IFS= read -r OLD_TAG; do
+              [ -z "$OLD_TAG" ] && continue
+              echo "Removing superseded release: $OLD_TAG"
+              gh release delete "$OLD_TAG" --repo "$GH_REPO" --yes --cleanup-tag || true
+            done <<< "$OLD_TAGS"
+          fi
 
   prune-caches:
     needs: build

@@ -28,12 +28,13 @@ versions are managed in `gradle/libs.versions.toml`.
 
 CI runs the same checks on `ubuntu-latest` and is the authoritative build/test environment.
 It runs on pushes to `main` and manual dispatches; pull requests do not trigger CI.
-Staging the release APKs, publishing them to the `curetto-latest` release, moving the
-`curetto-latest` tag and pruning Actions caches are gated on `github.ref == 'refs/heads/main'`,
-so a manual dispatch on `main` publishes exactly like a push; a dispatch on any other ref
-builds without publishing. A publishing run uploads `Curetto-release.apk` and
-`Curetto-Addons-release.apk` to the fixed `curetto-latest` GitHub Release, replacing its
-assets on every build.
+Staging the release APKs, publishing them as the latest GitHub Release, and pruning Actions
+caches are gated on `github.ref == 'refs/heads/main'`, so a manual dispatch on `main` publishes
+exactly like a push; a dispatch on any other ref builds without publishing. A publishing run
+checks that `refs/heads/main` still points to the built commit, uploads `Curetto-release.apk`
+and `Curetto-Addons-release.apk` to a draft `build-<run-id>-<short-sha>` release, verifies both
+assets, promotes the draft to the latest release atomically, and then removes superseded
+automated build releases (and any legacy `curetto-latest` release/tag).
 
 Release signing is read per module from environment variables only (no Gradle properties):
 `CURETTO_KEYSTORE_PATH` or `APK_SIGN_KEYSTORE_PATH` must point at an existing keystore file,
@@ -51,7 +52,7 @@ automatically by AGP on demand), so fallback builds share the same certificate a
 signature-protected providers stay accessible. Setting only a subset of the signing
 variables (or pointing at a missing keystore file) fails the Gradle configuration with an
 error, and CI on `main` requires `APK_SIGN_KEYSTORE_BASE64` so debug-signed APKs are never
-published to `curetto-latest`.
+published as the latest GitHub Release.
 
 ## Modules
 
