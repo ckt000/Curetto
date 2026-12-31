@@ -129,11 +129,7 @@ class NowPlayingViewModel @Inject constructor(
         viewModelScope.launch { playerGateway.cycleRepeatMode() }
     }
 
-    fun skipToQueueIndex(
-        index: Int,
-        expectedFileId: Long? = null,
-        expectedEntryId: Long? = null
-    ) {
+    fun skipToQueueIndex(index: Int, expectedFileId: Long? = null, expectedEntryId: Long? = null) {
         viewModelScope.launch {
             playerGateway.skipToQueueIndex(
                 index = index,
@@ -143,11 +139,7 @@ class NowPlayingViewModel @Inject constructor(
         }
     }
 
-    fun removeFromQueue(
-        index: Int,
-        expectedFileId: Long? = null,
-        expectedEntryId: Long? = null
-    ) {
+    fun removeFromQueue(index: Int, expectedFileId: Long? = null, expectedEntryId: Long? = null) {
         viewModelScope.launch {
             playerGateway.removeFromQueue(
                 index = index,
