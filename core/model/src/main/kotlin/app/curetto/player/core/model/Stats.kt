@@ -44,11 +44,8 @@ sealed interface StatsPeriod {
 
     data object AllTime : StatsPeriod
 
-    data class Custom(
-        val startMs: Long,
-        val endMs: Long,
-        val selectionZone: ZoneId? = null
-    ) : StatsPeriod
+    data class Custom(val startMs: Long, val endMs: Long, val selectionZone: ZoneId? = null) :
+        StatsPeriod
 }
 
 data class RankedTrackStat(
