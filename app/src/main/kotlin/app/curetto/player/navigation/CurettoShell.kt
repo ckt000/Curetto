@@ -312,6 +312,9 @@ internal fun CurettoShell(
                                             libraryBackStack.openDetail(PlaylistDetailKey(it))
                                         },
                                         onOpenSettings = {
+                                            while (settingsBackStack.size > 1) {
+                                                settingsBackStack.removeLastOrNull()
+                                            }
                                             activeDestination = RootDestination.SETTINGS
                                         }
                                     )
