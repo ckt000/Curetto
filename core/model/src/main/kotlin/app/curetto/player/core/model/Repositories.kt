@@ -73,6 +73,8 @@ interface LibraryRepository {
     fun observeScanProgress(): Flow<ScanProgress>
 
     suspend fun triggerIncrementalScan(forceFull: Boolean = false)
+
+    suspend fun clearTracksForEmptyWhitelist(): Boolean
 }
 
 interface FilterRepository {

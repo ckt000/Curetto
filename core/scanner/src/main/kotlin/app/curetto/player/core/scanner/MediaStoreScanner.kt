@@ -1,8 +1,10 @@
 package app.curetto.player.core.scanner
 
+import android.Manifest
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
+import android.content.pm.PackageManager
 import android.database.Cursor
 import android.net.Uri
 import android.os.Bundle
@@ -76,7 +78,14 @@ class MediaStoreScanner @Inject constructor(
     @ApplicationContext private val context: Context,
     private val localDeviceStateStore: LocalDeviceStateStore
 ) {
+    fun hasAudioPermission(): Boolean = context.checkSelfPermission(
+        Manifest.permission.READ_MEDIA_AUDIO
+    ) == PackageManager.PERMISSION_GRANTED
+
     fun queryTracks(whitelistPaths: List<String>): List<MediaStoreTrack> {
+        if (!hasAudioPermission()) {
+            throw SecurityException("Missing READ_MEDIA_AUDIO permission")
+        }
         val prefixes = whitelistPaths
             .mapNotNull { LibraryPathMatcher.normalizeDirectoryPrefix(it) }
             .distinct()

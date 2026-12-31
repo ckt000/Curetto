@@ -603,6 +603,9 @@ class LibraryRepositoryImpl @Inject constructor(
         scanner.scan(forceFull = forceFull)
     }
 
+    override suspend fun clearTracksForEmptyWhitelist(): Boolean =
+        scanner.clearTracksForEmptyWhitelist()
+
     private fun readExternalLyricsBytes(uriString: String): ByteArray? = try {
         val uri = uriString.toUri()
         val maxBytes = maxOf(LrcParser.MAX_LRC_BYTES, TtmlParser.MAX_TTML_BYTES)

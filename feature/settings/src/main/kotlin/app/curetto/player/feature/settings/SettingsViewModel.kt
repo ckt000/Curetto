@@ -468,10 +468,24 @@ class SettingsViewModel @Inject constructor(
                             R.string.whitelist_limit_reached,
                             WhitelistPathPolicy.MAX_PATHS
                         )
-                    } else {
+                    } else if (updated.isNotEmpty()) {
                         _statusMessage.tryEmit(UiText.StringResource(R.string.whitelist_updated))
-                        if (updated.isNotEmpty()) {
-                            launchIncrementalScan()
+                        launchIncrementalScan()
+                    } else if (!wasRepaired) {
+                        try {
+                            val cleared = libraryRepository.clearTracksForEmptyWhitelist()
+                            if (cleared) {
+                                _statusMessage.tryEmit(
+                                    UiText.StringResource(R.string.whitelist_cleared)
+                                )
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            _errorMessage.value = failureMessage(
+                                R.string.whitelist_update_failed,
+                                error
+                            )
                         }
                     }
                 }

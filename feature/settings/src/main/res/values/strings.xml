@@ -16,6 +16,7 @@
     <string name="saf_picker_unavailable">No system file picker is available on this device</string>
     <string name="whitelist_read_failed">Failed to read whitelist folders</string>
     <string name="whitelist_updated">Whitelist updated; rescanning library</string>
+    <string name="whitelist_cleared">Scan folders cleared; library emptied</string>
     <string name="whitelist_limit_reached">You can add up to %1$d whitelisted folders</string>
     <string name="whitelist_update_failed">Failed to update whitelist: %1$s</string>
     <string name="rule_name_pattern_required">Rule name and match pattern cannot be empty</string>

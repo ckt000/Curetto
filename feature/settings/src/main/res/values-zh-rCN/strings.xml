@@ -16,6 +16,7 @@
     <string name="saf_picker_unavailable">当前设备没有可用的系统文件选择器</string>
     <string name="whitelist_read_failed">读取白名单目录失败</string>
     <string name="whitelist_updated">白名单已更新，正在重新扫描曲库</string>
+    <string name="whitelist_cleared">已清空扫描目录，曲库已清空</string>
     <string name="whitelist_limit_reached">最多只能添加 %1$d 个白名单目录</string>
     <string name="whitelist_update_failed">更新白名单失败：%1$s</string>
     <string name="rule_name_pattern_required">规则名称和匹配内容不能为空</string>

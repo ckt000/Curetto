@@ -90,6 +90,10 @@ class LibraryScanner @Inject constructor(
                         totalFound = 0,
                         lastScanError = null
                     )
+                    if (!mediaStoreScanner.hasAudioPermission()) {
+                        refuseScan(MISSING_AUDIO_PERMISSION_ERROR)
+                        return@withLock ScanOutcome.REFUSED_PERMANENT
+                    }
                     if (identityManager.ensureIdentityMigrated()) fullScan = true
                     // Fail closed: check the repair marker directly in DataStore (no
                     // empty-preferences fallback) before reading the whitelist. An IOException here
@@ -266,6 +270,10 @@ class LibraryScanner @Inject constructor(
                                 pendingUnchangedUpdates.add(
                                     PendingUnchangedUpdate(
                                         fileId = existing.fileId,
+                                        trackFingerprint = existing.trackFingerprint,
+                                        semanticKey = existing.semanticKey,
+                                        title = existing.title,
+                                        firstArtist = existing.artists.firstOrNull(),
                                         externalLrcUri = lrcUri,
                                         sortKey = newSortKey,
                                         artistSortKey = newArtistSortKey,
@@ -295,33 +303,43 @@ class LibraryScanner @Inject constructor(
                             )
                         }
                     }
+                    if (!mediaStoreScanner.hasAudioPermission()) {
+                        refuseScan(MISSING_AUDIO_PERMISSION_ERROR)
+                        return@withLock ScanOutcome.REFUSED_PERMANENT
+                    }
                     val deletedIds = existingRows.keys.filter { it !in currentIds }
-                    database.withWriteTransaction {
+                    val latestStoredSortKeys = database.withWriteTransaction {
+                        val refreshedIndex = StoredSortKeyIndex(trackSortKeyDao.getAll())
                         for (update in pendingUnchangedUpdates) {
+                            val refreshed = refreshUnchangedUpdate(update, refreshedIndex)
                             trackDao.updateUnchangedTrackState(
-                                fileId = update.fileId,
-                                externalLrcUri = update.externalLrcUri,
-                                sortKey = update.sortKey,
-                                artistSortKey = update.artistSortKey,
-                                needsSortKey = update.needsSortKey,
-                                titleSortCategory = update.titleSortCategory,
-                                titleOrderKey = update.titleOrderKey,
-                                titleSectionKey = update.titleSectionKey,
-                                artistSortCategory = update.artistSortCategory,
-                                artistOrderKey = update.artistOrderKey,
-                                artistSectionKey = update.artistSectionKey,
-                                isExcluded = update.isExcluded,
-                                excludedByRuleId = update.excludedByRuleId,
-                                isForceIncluded = update.isForceIncluded
+                                fileId = refreshed.fileId,
+                                externalLrcUri = refreshed.externalLrcUri,
+                                sortKey = refreshed.sortKey,
+                                artistSortKey = refreshed.artistSortKey,
+                                needsSortKey = refreshed.needsSortKey,
+                                titleSortCategory = refreshed.titleSortCategory,
+                                titleOrderKey = refreshed.titleOrderKey,
+                                titleSectionKey = refreshed.titleSectionKey,
+                                artistSortCategory = refreshed.artistSortCategory,
+                                artistOrderKey = refreshed.artistOrderKey,
+                                artistSectionKey = refreshed.artistSectionKey,
+                                isExcluded = refreshed.isExcluded,
+                                excludedByRuleId = refreshed.excludedByRuleId,
+                                isForceIncluded = refreshed.isForceIncluded
                             )
                         }
                         if (deletedIds.isNotEmpty()) trackDao.deleteByIds(deletedIds)
-                        upsertInBatches(pendingUpserts)
+                        val refreshedUpserts = pendingUpserts.map { entity ->
+                            refreshUpsertEntity(entity, refreshedIndex)
+                        }
+                        upsertInBatches(refreshedUpserts)
+                        refreshedIndex
                     }
-                    previousStoredTitleKeys = storedSortKeys.titleFingerprints
-                    previousStoredTitleSemanticKeys = storedSortKeys.titleSemanticKeys
-                    previousStoredArtistKeys = storedSortKeys.artistFingerprints
-                    previousStoredArtistSemanticKeys = storedSortKeys.artistSemanticKeys
+                    previousStoredTitleKeys = latestStoredSortKeys.titleFingerprints
+                    previousStoredTitleSemanticKeys = latestStoredSortKeys.titleSemanticKeys
+                    previousStoredArtistKeys = latestStoredSortKeys.artistFingerprints
+                    previousStoredArtistSemanticKeys = latestStoredSortKeys.artistSemanticKeys
                     localDeviceStateStore.setLastScanMs(System.currentTimeMillis())
                     mutableProgress.value = ScanProgress(
                         isScanning = false,
@@ -345,6 +363,29 @@ class LibraryScanner @Inject constructor(
 
     internal fun recordScanError(error: Exception) {
         fail(error)
+    }
+
+    /**
+     * Clears all indexed tracks after the user explicitly removes the last configured scan folder.
+     *
+     * Preserves the corruption-repair guard and re-verifies that the saved whitelist has no usable
+     * directory prefix before deleting anything. Returns true when tracks were cleared.
+     */
+    suspend fun clearTracksForEmptyWhitelist(): Boolean = withContext(Dispatchers.Default) {
+        scanMutex.withLock {
+            if (preferencesRepairState.wasRepairedFromCorruption()) {
+                return@withLock false
+            }
+            val whitelist = preferencesRepository.readPreferences().whitelistPaths
+            if (LibraryPathMatcher.hasUsableDirectoryPrefix(whitelist)) {
+                return@withLock false
+            }
+            database.withWriteTransaction {
+                trackDao.deleteAll()
+            }
+            mutableProgress.value = ScanProgress()
+            true
+        }
     }
 
     /**
@@ -598,6 +639,98 @@ class LibraryScanner @Inject constructor(
         )
     }
 
+    private fun refreshUpsertEntity(
+        entity: TrackEntity,
+        latestStoredSortKeys: StoredSortKeyIndex
+    ): TrackEntity {
+        val latestTitleKey = latestStoredSortKeys.findTitleSortKey(
+            entity.trackFingerprint,
+            entity.semanticKey
+        )
+        val latestArtistKey = latestStoredSortKeys.findArtistSortKey(
+            entity.trackFingerprint,
+            entity.semanticKey
+        )
+        val titleChanged = latestTitleKey != null && latestTitleKey != entity.sortKey
+        val artistChanged = latestArtistKey != null && latestArtistKey != entity.artistSortKey
+        if (!titleChanged && !artistChanged) return entity
+        val sortKey = if (titleChanged) latestTitleKey else entity.sortKey
+        val artistSortKey = if (artistChanged) latestArtistKey else entity.artistSortKey
+        val titleCanonical = if (titleChanged) {
+            JapaneseSortText.canonicalTitleSortKey(
+                sortKey = sortKey,
+                title = entity.title
+            )
+        } else {
+            null
+        }
+        val artistCanonical = if (artistChanged) {
+            JapaneseSortText.canonicalArtistSortKey(
+                artistSortKey = artistSortKey,
+                firstArtist = entity.artists.firstOrNull()
+            )
+        } else {
+            null
+        }
+        return entity.copy(
+            sortKey = sortKey,
+            needsSortKey = if (titleChanged) false else entity.needsSortKey,
+            artistSortKey = artistSortKey,
+            titleSortCategory = titleCanonical?.category ?: entity.titleSortCategory,
+            titleOrderKey = titleCanonical?.orderKey ?: entity.titleOrderKey,
+            titleSectionKey = titleCanonical?.sectionKey ?: entity.titleSectionKey,
+            artistSortCategory = artistCanonical?.category ?: entity.artistSortCategory,
+            artistOrderKey = artistCanonical?.orderKey ?: entity.artistOrderKey,
+            artistSectionKey = artistCanonical?.sectionKey ?: entity.artistSectionKey
+        )
+    }
+
+    private fun refreshUnchangedUpdate(
+        update: PendingUnchangedUpdate,
+        latestStoredSortKeys: StoredSortKeyIndex
+    ): PendingUnchangedUpdate {
+        val latestTitleKey = latestStoredSortKeys.findTitleSortKey(
+            update.trackFingerprint,
+            update.semanticKey
+        )
+        val latestArtistKey = latestStoredSortKeys.findArtistSortKey(
+            update.trackFingerprint,
+            update.semanticKey
+        )
+        val titleChanged = latestTitleKey != null && latestTitleKey != update.sortKey
+        val artistChanged = latestArtistKey != null && latestArtistKey != update.artistSortKey
+        if (!titleChanged && !artistChanged) return update
+        val sortKey = if (titleChanged) latestTitleKey else update.sortKey
+        val artistSortKey = if (artistChanged) latestArtistKey else update.artistSortKey
+        val titleCanonical = if (titleChanged) {
+            JapaneseSortText.canonicalTitleSortKey(
+                sortKey = sortKey,
+                title = update.title
+            )
+        } else {
+            null
+        }
+        val artistCanonical = if (artistChanged) {
+            JapaneseSortText.canonicalArtistSortKey(
+                artistSortKey = artistSortKey,
+                firstArtist = update.firstArtist
+            )
+        } else {
+            null
+        }
+        return update.copy(
+            sortKey = sortKey,
+            needsSortKey = if (titleChanged) false else update.needsSortKey,
+            artistSortKey = artistSortKey,
+            titleSortCategory = titleCanonical?.category ?: update.titleSortCategory,
+            titleOrderKey = titleCanonical?.orderKey ?: update.titleOrderKey,
+            titleSectionKey = titleCanonical?.sectionKey ?: update.titleSectionKey,
+            artistSortCategory = artistCanonical?.category ?: update.artistSortCategory,
+            artistOrderKey = artistCanonical?.orderKey ?: update.artistOrderKey,
+            artistSectionKey = artistCanonical?.sectionKey ?: update.artistSectionKey
+        )
+    }
+
     private suspend fun upsertInBatches(entities: List<TrackEntity>) {
         if (entities.isEmpty()) return
         var index = 0
@@ -691,6 +824,7 @@ class LibraryScanner @Inject constructor(
         private const val HI_RES_BIT_DEPTH = 24
         private const val UNTRUSTED_WHITELIST_ERROR =
             "Scan skipped: no scanned folder is configured. Re-select folders to resume scanning."
+        private const val MISSING_AUDIO_PERMISSION_ERROR = "Audio permission not granted."
         private const val PREFERENCES_REPAIRED_ERROR =
             "Scan skipped: preferences were repaired from corruption. " +
                 "Re-confirm or reset scan folders to resume."
@@ -706,6 +840,10 @@ class LibraryScanner @Inject constructor(
 /** Fields changed by a scan for an unchanged track; only applied when at least one differs. */
 private data class PendingUnchangedUpdate(
     val fileId: Long,
+    val trackFingerprint: String,
+    val semanticKey: String,
+    val title: String,
+    val firstArtist: String?,
     val externalLrcUri: String?,
     val sortKey: String?,
     val artistSortKey: String?,
@@ -740,13 +878,17 @@ internal class StoredSortKeyIndex(entries: List<TrackSortKeyEntity>) {
 
     val artistSemanticKeys: Set<String> = artistBySemanticKey.keys
 
-    fun findTitleSortKey(fingerprint: String, semanticKey: String): String? =
-        JapaneseSortText.normalizeReadingKey(byFingerprint[fingerprint]?.titleSortKey)
-            ?: semanticKey.takeIf { it.isNotBlank() }?.let { titleBySemanticKey[it] }
+    fun findTitleSortKey(fingerprint: String, semanticKey: String): String? {
+        val normalizedSemanticKey = semanticKey.trim()
+        return JapaneseSortText.normalizeReadingKey(byFingerprint[fingerprint]?.titleSortKey)
+            ?: normalizedSemanticKey.takeIf { it.isNotEmpty() }?.let { titleBySemanticKey[it] }
+    }
 
-    fun findArtistSortKey(fingerprint: String, semanticKey: String): String? =
-        JapaneseSortText.normalizeReadingKey(byFingerprint[fingerprint]?.artistSortKey)
-            ?: semanticKey.takeIf { it.isNotBlank() }?.let { artistBySemanticKey[it] }
+    fun findArtistSortKey(fingerprint: String, semanticKey: String): String? {
+        val normalizedSemanticKey = semanticKey.trim()
+        return JapaneseSortText.normalizeReadingKey(byFingerprint[fingerprint]?.artistSortKey)
+            ?: normalizedSemanticKey.takeIf { it.isNotEmpty() }?.let { artistBySemanticKey[it] }
+    }
 
     private fun buildSemanticKeyMap(
         entries: List<TrackSortKeyEntity>,
@@ -754,11 +896,12 @@ internal class StoredSortKeyIndex(entries: List<TrackSortKeyEntity>) {
     ): Map<String, String> {
         val winners = HashMap<String, Pair<TrackSortKeyEntity, String>>()
         for (entry in entries) {
-            if (entry.semanticKey.isBlank()) continue
+            val normalizedSemanticKey = entry.semanticKey.trim()
+            if (normalizedSemanticKey.isEmpty()) continue
             val normalized = JapaneseSortText.normalizeReadingKey(selector(entry)) ?: continue
-            val current = winners[entry.semanticKey]
+            val current = winners[normalizedSemanticKey]
             if (current == null || isNewer(entry, current.first)) {
-                winners[entry.semanticKey] = entry to normalized
+                winners[normalizedSemanticKey] = entry to normalized
             }
         }
         return winners.mapValues { it.value.second }
