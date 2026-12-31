@@ -94,7 +94,8 @@ fun LibraryScreen(
     onOpenPlaylist: (Long) -> Unit,
     onOpenSettings: () -> Unit,
     viewModel: LibraryViewModel,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    atLibraryRoot: Boolean = false
 ) {
     val libraryEmpty by viewModel.libraryEmpty.collectAsStateWithLifecycle()
     val isLibraryLoaded = libraryEmpty != null
@@ -210,7 +211,8 @@ fun LibraryScreen(
                     modifier = Modifier.padding(
                         horizontal = 16.dp,
                         vertical = if (isCompactHeight) 4.dp else 6.dp
-                    )
+                    ),
+                    atLibraryRoot = atLibraryRoot
                 )
                 LibraryTabChips(
                     selected = selectedTab,

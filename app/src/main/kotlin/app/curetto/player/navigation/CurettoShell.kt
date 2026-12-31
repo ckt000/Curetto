@@ -292,8 +292,12 @@ internal fun CurettoShell(
                                 CompositionLocalProvider(
                                     LocalAnimatedVisibilityScope provides animatedScope
                                 ) {
+                                    val inLibrary = activeDestination == RootDestination.LIBRARY
                                     LibraryScreen(
                                         viewModel = libraryViewModel,
+                                        atLibraryRoot = inLibrary &&
+                                            libraryBackStack.lastOrNull() == LibraryHomeKey &&
+                                            rootBackStack.lastOrNull() == ShellKey,
                                         onOpenAlbum = {
                                             libraryBackStack.openDetail(AlbumDetailKey(it))
                                         },
