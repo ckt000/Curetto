@@ -64,7 +64,8 @@ internal fun buildMcpClientConfig(port: Int, token: String): String = buildJsonO
 
 /** Single source of truth for MCP sort-key instructions shared by discovery and UI copy prompt. */
 internal const val SORT_KEY_INSTRUCTIONS: String =
-    "Use get_missing_sort_keys to page through tracks missing a title sort key; upsert each " +
+    "Use get_missing_sort_keys to page through tracks missing a title sort key (pass " +
+        "nextCursor as cursor when paging while upserting); upsert each " +
         "with trackFingerprint and a non-blank titleSortKey (artistSortKey is optional and does " +
         "not clear missing state). Provide accurate official full-width Hiragana readings for " +
         "Japanese Kanji/ateji (e.g. 「涙×」->「なみだじゃない」); skip pure English or " +
@@ -73,7 +74,8 @@ internal const val SORT_KEY_INSTRUCTIONS: String =
 internal fun buildSortKeyPrompt(): String =
     "Connect to the local Curetto Bridge MCP server using the configured URL and Bearer token.\n" +
         SORT_KEY_INSTRUCTIONS +
-        "\nNever fabricate trackFingerprint and continue paging until hasMore is false."
+        "\nNever fabricate trackFingerprint and pass the returned nextCursor as cursor " +
+        "while continuing until hasMore is false."
 
 internal fun isIgnoringBatteryOptimizations(context: Context): Boolean {
     val powerManager = context.getSystemService(PowerManager::class.java) ?: return false

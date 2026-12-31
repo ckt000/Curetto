@@ -15,7 +15,8 @@ interface SortKeyIpcGateway {
         limit: Int = 50,
         offset: Int = 0,
         includeAlreadySorted: Boolean = false,
-        includeExcluded: Boolean = false
+        includeExcluded: Boolean = false,
+        cursor: String? = null
     ): Result<String>
 
     fun searchTracks(
@@ -60,13 +61,15 @@ class CurettoIpcClient(context: Context, private val localeTag: String? = null) 
         limit: Int,
         offset: Int,
         includeAlreadySorted: Boolean,
-        includeExcluded: Boolean
+        includeExcluded: Boolean,
+        cursor: String?
     ): Result<String> = runCatching {
         val extras = Bundle().apply {
             putInt(EXTRA_LIMIT, limit)
             putInt(EXTRA_OFFSET, offset)
             putBoolean(EXTRA_INCLUDE_ALREADY_SORTED, includeAlreadySorted)
             putBoolean(EXTRA_INCLUDE_EXCLUDED, includeExcluded)
+            if (cursor != null) putString(EXTRA_CURSOR, cursor)
         }
         callJson(METHOD_GET_MISSING_SORT_KEYS, null, extras)
     }
@@ -164,6 +167,7 @@ class CurettoIpcClient(context: Context, private val localeTag: String? = null) 
         private const val METHOD_GET_PLAYBACK_STATS = "get_playback_stats"
         private const val EXTRA_LIMIT = "limit"
         private const val EXTRA_OFFSET = "offset"
+        private const val EXTRA_CURSOR = "cursor"
         private const val EXTRA_INCLUDE_ALREADY_SORTED = "includeAlreadySorted"
         private const val EXTRA_INCLUDE_EXCLUDED = "includeExcluded"
         private const val EXTRA_QUERY = "query"

@@ -176,11 +176,37 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
                     "includeExcluded must be a boolean"
                 )
         } ?: false
+        val cursorElement = arguments["cursor"]
+        val cursor = when {
+            cursorElement == null || cursorElement is JsonNull -> null
+            else -> {
+                val raw = cursorElement.strictString()
+                    ?: return ToolCallOutcome.ProtocolError(-32602, "cursor must be a string")
+                val trimmed = raw.trim()
+                if (trimmed.isEmpty()) {
+                    return ToolCallOutcome.ProtocolError(-32602, "cursor must not be blank")
+                }
+                if (trimmed.length > MAX_CURSOR_LENGTH) {
+                    return ToolCallOutcome.ProtocolError(
+                        -32602,
+                        "cursor exceeds maximum length of $MAX_CURSOR_LENGTH characters"
+                    )
+                }
+                trimmed
+            }
+        }
+        if (cursor != null && offset > 0) {
+            return ToolCallOutcome.ProtocolError(
+                -32602,
+                "Provide either cursor or offset, not both"
+            )
+        }
         return ipcClient.getMissingSortKeys(
-            limit,
-            offset,
-            includeAlreadySorted,
-            includeExcluded
+            limit = limit,
+            offset = offset,
+            includeAlreadySorted = includeAlreadySorted,
+            includeExcluded = includeExcluded,
+            cursor = cursor
         ).fold(
             onSuccess = { jsonText ->
                 val element = parseProviderJson(jsonText)
@@ -609,6 +635,7 @@ class McpDispatcher(private val ipcClient: SortKeyIpcGateway) {
         const val MAX_UPSERT_ITEMS = McpToolSchemas.MAX_UPSERT_ITEMS
         private const val MAX_JSON_DEPTH = 64
         private const val MAX_QUERY_LENGTH = McpToolSchemas.MAX_QUERY_LENGTH
+        private const val MAX_CURSOR_LENGTH = McpToolSchemas.MAX_CURSOR_LENGTH
         private const val MAX_UPSERT_PAYLOAD_BYTES = 256 * 1024
         private const val SERVER_NAME = "curetto-sortkey-bridge"
         private const val SERVER_VERSION = "1.0.0"

@@ -336,12 +336,14 @@ class LoopbackHttpServerTest {
                 limit: Int,
                 offset: Int,
                 includeAlreadySorted: Boolean,
-                includeExcluded: Boolean
+                includeExcluded: Boolean,
+                cursor: String?
             ): Result<String> = gateway.getMissingSortKeys(
                 limit,
                 offset,
                 includeAlreadySorted,
-                includeExcluded
+                includeExcluded,
+                cursor
             )
 
             override fun searchTracks(
@@ -766,8 +768,11 @@ class LoopbackHttpServerTest {
             limit: Int,
             offset: Int,
             includeAlreadySorted: Boolean,
-            includeExcluded: Boolean
-        ): Result<String> = Result.success("""{"items":[],"totalMissing":0,"hasMore":false}""")
+            includeExcluded: Boolean,
+            cursor: String?
+        ): Result<String> = Result.success(
+            """{"items":[],"totalMissing":0,"hasMore":false,"nextCursor":null}"""
+        )
 
         override fun searchTracks(
             query: String,

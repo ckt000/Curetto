@@ -32,7 +32,7 @@ private const val TRACK_SUMMARY_COLUMNS =
         "hasArtwork, isHiRes, dateAddedMs, isExcluded, isForceIncluded"
 
 private const val TRACK_BRIDGE_COLUMNS =
-    "trackFingerprint, semanticKey, title, artists, albumName, sortKey, fileName, " +
+    "fileId, trackFingerprint, semanticKey, title, artists, albumName, sortKey, fileName, " +
         "artistSortKey, isExcluded"
 
 private const val CANONICAL_SORT_COLUMNS =
@@ -135,6 +135,7 @@ data class TrackFilterRow(
 /** Minimal row served over the sort-key bridge IPC surface; never selects embeddedLyrics. */
 @ColumnTypeConverters(StringListConverter::class)
 data class TrackSortKeyBridgeRow(
+    val fileId: Long,
     val trackFingerprint: String,
     val semanticKey: String,
     val title: String,
@@ -240,6 +241,56 @@ interface TrackDao {
             " ORDER BY title COLLATE NOCASE, fileId LIMIT :limit OFFSET :offset"
     )
     suspend fun getVisibleTracksPaged(limit: Int, offset: Int): List<TrackSortKeyBridgeRow>
+
+    @Query(
+        "SELECT " + TRACK_BRIDGE_COLUMNS + " FROM tracks " +
+            "WHERE (needsSortKey = 1 OR sortKey IS NULL OR sortKey = '') " +
+            "AND (title COLLATE NOCASE > :afterTitle " +
+            "OR (title COLLATE NOCASE = :afterTitle AND fileId > :afterFileId)) " +
+            "ORDER BY title COLLATE NOCASE, fileId LIMIT :limit"
+    )
+    suspend fun getMissingSortKeyTracksAfter(
+        afterTitle: String,
+        afterFileId: Long,
+        limit: Int
+    ): List<TrackSortKeyBridgeRow>
+
+    @Query(
+        "SELECT " + TRACK_BRIDGE_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
+            " AND (needsSortKey = 1 OR sortKey IS NULL OR sortKey = '') " +
+            "AND (title COLLATE NOCASE > :afterTitle " +
+            "OR (title COLLATE NOCASE = :afterTitle AND fileId > :afterFileId)) " +
+            "ORDER BY title COLLATE NOCASE, fileId LIMIT :limit"
+    )
+    suspend fun getMissingVisibleSortKeyTracksAfter(
+        afterTitle: String,
+        afterFileId: Long,
+        limit: Int
+    ): List<TrackSortKeyBridgeRow>
+
+    @Query(
+        "SELECT " + TRACK_BRIDGE_COLUMNS + " FROM tracks " +
+            "WHERE (title COLLATE NOCASE > :afterTitle " +
+            "OR (title COLLATE NOCASE = :afterTitle AND fileId > :afterFileId)) " +
+            "ORDER BY title COLLATE NOCASE, fileId LIMIT :limit"
+    )
+    suspend fun getAllTracksAfter(
+        afterTitle: String,
+        afterFileId: Long,
+        limit: Int
+    ): List<TrackSortKeyBridgeRow>
+
+    @Query(
+        "SELECT " + TRACK_BRIDGE_COLUMNS + " FROM tracks WHERE " + VISIBLE_TRACK_FILTER +
+            " AND (title COLLATE NOCASE > :afterTitle " +
+            "OR (title COLLATE NOCASE = :afterTitle AND fileId > :afterFileId)) " +
+            "ORDER BY title COLLATE NOCASE, fileId LIMIT :limit"
+    )
+    suspend fun getVisibleTracksAfter(
+        afterTitle: String,
+        afterFileId: Long,
+        limit: Int
+    ): List<TrackSortKeyBridgeRow>
 
     @RawQuery
     suspend fun searchTracksRaw(query: RoomRawQuery): List<TrackSortKeyBridgeRow>

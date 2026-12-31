@@ -1038,6 +1038,7 @@ class McpDispatcherTest {
         )
         var lastLimit: Int = -1
         var lastOffset: Int = -1
+        var lastCursor: String? = null
         var lastIncludeAlreadySorted: Boolean = false
         var lastIncludeExcluded: Boolean = false
         var lastSearchQuery: String? = null
@@ -1055,10 +1056,12 @@ class McpDispatcherTest {
             limit: Int,
             offset: Int,
             includeAlreadySorted: Boolean,
-            includeExcluded: Boolean
+            includeExcluded: Boolean,
+            cursor: String?
         ): Result<String> {
             lastLimit = limit
             lastOffset = offset
+            lastCursor = cursor
             lastIncludeAlreadySorted = includeAlreadySorted
             lastIncludeExcluded = includeExcluded
             return missingResult

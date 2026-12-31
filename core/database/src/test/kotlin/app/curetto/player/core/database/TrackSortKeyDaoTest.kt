@@ -171,6 +171,9 @@ class TrackSortKeyDaoTest {
                 .filter { it.semanticKey == semanticKey }
                 .maxByOrNull { it.updatedAtMs }
 
+        override suspend fun findTrackFingerprintsBySemanticKey(semanticKey: String): List<String> =
+            emptyList()
+
         override suspend fun upsert(entity: TrackSortKeyEntity) {
             rows[entity.trackFingerprint] = entity
             upsertedEntities.add(entity)

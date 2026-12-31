@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
+import android.util.Base64
 import androidx.room3.withReadTransaction
 import app.curetto.player.BuildConfig
 import app.curetto.player.addon.AddonSignatureVerifier
@@ -26,6 +27,7 @@ import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
+import java.nio.charset.StandardCharsets
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDate
@@ -49,6 +51,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /**
@@ -189,10 +192,20 @@ class SortKeyBridgeProvider : ContentProvider() {
             val requestedLimit = extras?.getInt(EXTRA_LIMIT, DEFAULT_LIMIT) ?: DEFAULT_LIMIT
             val limit = requestedLimit.coerceIn(1, MAX_LIMIT)
             val offset = (extras?.getInt(EXTRA_OFFSET, 0) ?: 0).coerceAtLeast(0)
+            val rawCursor = extras?.getString(EXTRA_CURSOR)?.trim()?.takeIf { it.isNotEmpty() }
+            if (rawCursor != null && offset > 0) {
+                return missingErrorJson("Provide either cursor or offset, not both")
+            }
+            val cursor = if (rawCursor != null) {
+                decodeCursor(rawCursor) ?: return missingErrorJson("Invalid pagination cursor")
+            } else {
+                null
+            }
             val includeAlreadySorted =
                 extras?.getBoolean(EXTRA_INCLUDE_ALREADY_SORTED, false) ?: false
             val includeExcluded =
                 extras?.getBoolean(EXTRA_INCLUDE_EXCLUDED, false) ?: false
+            val fetchLimit = limit + 1
             val trackDao = entryPoint.trackDao()
             val snapshot = entryPoint.database().withReadTransaction {
                 val totalMissing = if (includeExcluded) {
@@ -200,29 +213,54 @@ class SortKeyBridgeProvider : ContentProvider() {
                 } else {
                     trackDao.countMissingVisibleSortKeys()
                 }
-                val tracks = when {
-                    includeAlreadySorted && includeExcluded ->
-                        trackDao.getAllTracksPaged(limit, offset)
-                    includeAlreadySorted -> trackDao.getVisibleTracksPaged(limit, offset)
-                    includeExcluded -> trackDao.getMissingSortKeyTracks(limit, offset)
-                    else -> trackDao.getMissingVisibleSortKeyTracks(limit, offset)
+                val fetched = if (cursor != null) {
+                    when {
+                        includeAlreadySorted && includeExcluded ->
+                            trackDao.getAllTracksAfter(cursor.title, cursor.fileId, fetchLimit)
+                        includeAlreadySorted ->
+                            trackDao.getVisibleTracksAfter(cursor.title, cursor.fileId, fetchLimit)
+                        includeExcluded ->
+                            trackDao.getMissingSortKeyTracksAfter(
+                                cursor.title,
+                                cursor.fileId,
+                                fetchLimit
+                            )
+                        else ->
+                            trackDao.getMissingVisibleSortKeyTracksAfter(
+                                cursor.title,
+                                cursor.fileId,
+                                fetchLimit
+                            )
+                    }
+                } else {
+                    when {
+                        includeAlreadySorted && includeExcluded ->
+                            trackDao.getAllTracksPaged(fetchLimit, offset)
+                        includeAlreadySorted -> trackDao.getVisibleTracksPaged(fetchLimit, offset)
+                        includeExcluded -> trackDao.getMissingSortKeyTracks(fetchLimit, offset)
+                        else -> trackDao.getMissingVisibleSortKeyTracks(fetchLimit, offset)
+                    }
                 }
                 val totalCount = when {
                     includeAlreadySorted && includeExcluded -> trackDao.countAllTracks()
                     includeAlreadySorted -> trackDao.countVisibleTracks()
                     else -> totalMissing
                 }
-                MissingSortKeysSnapshot(totalMissing, totalCount, tracks)
+                MissingSortKeysSnapshot(totalMissing, totalCount, fetched)
+            }
+            val hasMore = snapshot.tracks.size > limit
+            val page = if (hasMore) snapshot.tracks.take(limit) else snapshot.tracks
+            val nextCursor = if (hasMore) {
+                page.lastOrNull()?.let { encodeCursor(it.title, it.fileId) }
+            } else {
+                null
             }
             buildJsonObject {
                 put("totalMissing", snapshot.totalMissing)
                 put("totalCount", snapshot.totalCount)
-                put(
-                    "hasMore",
-                    snapshot.tracks.isNotEmpty() &&
-                        offset.toLong() + snapshot.tracks.size < snapshot.totalCount
-                )
-                put("items", JsonArray(snapshot.tracks.map { trackItemJson(it) }))
+                put("hasMore", hasMore)
+                put("nextCursor", nextCursor?.let { JsonPrimitive(it) } ?: JsonNull)
+                put("items", JsonArray(page.map { trackItemJson(it) }))
             }.toString()
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -482,10 +520,45 @@ class SortKeyBridgeProvider : ContentProvider() {
         put("error", message)
     }.toString()
 
+    private fun encodeCursor(title: String, fileId: Long): String {
+        val payload = buildJsonObject {
+            put("t", title)
+            put("f", fileId)
+        }.toString().toByteArray(StandardCharsets.UTF_8)
+        return Base64.encodeToString(
+            payload,
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+    }
+
+    private fun decodeCursor(raw: String): SortKeyCursor? {
+        if (raw.length > MAX_CURSOR_LENGTH) return null
+        return try {
+            val decoded = Base64.decode(
+                raw,
+                Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+            )
+            val text = String(decoded, StandardCharsets.UTF_8)
+            val obj = Json.parseToJsonElement(text) as? JsonObject ?: return null
+            val titleElement = obj["t"] as? JsonPrimitive ?: return null
+            if (!titleElement.isString) return null
+            val fileIdElement = obj["f"] as? JsonPrimitive ?: return null
+            if (fileIdElement.isString) return null
+            val fileId = fileIdElement.longOrNull ?: return null
+            if (fileId < 0L) return null
+            SortKeyCursor(title = titleElement.content, fileId = fileId)
+        } catch (_: IllegalArgumentException) {
+            null
+        } catch (_: SerializationException) {
+            null
+        }
+    }
+
     private fun missingErrorJson(message: String): String = buildJsonObject {
         put("totalMissing", 0)
         put("totalCount", 0)
         put("hasMore", false)
+        put("nextCursor", JsonNull)
         put("items", JsonArray(emptyList()))
         put("error", message)
     }.toString()
@@ -539,6 +612,8 @@ class SortKeyBridgeProvider : ContentProvider() {
         return value
     }
 
+    private data class SortKeyCursor(val title: String, val fileId: Long)
+
     private class MissingSortKeysSnapshot(
         val totalMissing: Int,
         val totalCount: Int,
@@ -586,6 +661,7 @@ class SortKeyBridgeProvider : ContentProvider() {
         const val METHOD_GET_PLAYBACK_STATS = "get_playback_stats"
         const val EXTRA_LIMIT = "limit"
         const val EXTRA_OFFSET = "offset"
+        const val EXTRA_CURSOR = "cursor"
         const val EXTRA_INCLUDE_ALREADY_SORTED = "includeAlreadySorted"
         const val EXTRA_INCLUDE_EXCLUDED = "includeExcluded"
         const val EXTRA_QUERY = "query"
@@ -609,6 +685,7 @@ class SortKeyBridgeProvider : ContentProvider() {
         private const val MAX_UPSERT_PAYLOAD_CHARS = 256_000
         private const val MAX_FIELD_LENGTH = 512
         private const val MAX_QUERY_LENGTH = 200
+        private const val MAX_CURSOR_LENGTH = 2048
         private const val MAX_DAILY_SPAN_DAYS = 365L * 5L + 2L
     }
 }

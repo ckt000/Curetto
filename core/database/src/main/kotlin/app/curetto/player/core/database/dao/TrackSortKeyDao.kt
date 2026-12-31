@@ -5,9 +5,20 @@ import androidx.room3.Query
 import androidx.room3.Transaction
 import androidx.room3.Upsert
 import app.curetto.player.core.database.entity.TrackSortKeyEntity
+import app.curetto.player.core.model.CanonicalSortKey
 import app.curetto.player.core.model.JapaneseSortText
 
 data class TrackSortKeySyncResult(val updatedCount: Int, val notFoundCount: Int)
+
+private class SyncPlan(
+    val fingerprint: String,
+    val semanticKey: String,
+    val titleKey: String?,
+    val artistKey: String?,
+    val effectiveUpdatedAtMs: Long,
+    val titleCanonical: CanonicalSortKey?,
+    val artistCanonical: CanonicalSortKey?
+)
 
 /** Keeps each bulk `IN (:fingerprints)` lookup well inside SQLite's bound-variable limit. */
 private const val LOOKUP_CHUNK_SIZE = 500
@@ -28,6 +39,9 @@ abstract class TrackSortKeyDao {
             "ORDER BY updatedAtMs DESC LIMIT 1"
     )
     abstract suspend fun findBySemanticKey(semanticKey: String): TrackSortKeyEntity?
+
+    @Query("SELECT DISTINCT trackFingerprint FROM tracks WHERE semanticKey = :semanticKey")
+    abstract suspend fun findTrackFingerprintsBySemanticKey(semanticKey: String): List<String>
 
     @Upsert
     abstract suspend fun upsert(entity: TrackSortKeyEntity)
@@ -63,16 +77,62 @@ abstract class TrackSortKeyDao {
     ): Int
 
     @Query(
-        "UPDATE tracks SET sortKey = COALESCE(:titleSortKey, sortKey), " +
-            "titleSortCategory = COALESCE(:titleSortCategory, titleSortCategory), " +
-            "titleOrderKey = COALESCE(:titleOrderKey, titleOrderKey), " +
-            "titleSectionKey = COALESCE(:titleSectionKey, titleSectionKey), " +
-            "artistSortKey = COALESCE(:artistSortKey, artistSortKey), " +
-            "artistSortCategory = COALESCE(:artistSortCategory, artistSortCategory), " +
-            "artistOrderKey = COALESCE(:artistOrderKey, artistOrderKey), " +
-            "artistSectionKey = COALESCE(:artistSectionKey, artistSectionKey), " +
-            "needsSortKey = CASE WHEN :titleSortKey IS NOT NULL THEN 0 ELSE needsSortKey END " +
-            "WHERE semanticKey = :semanticKey"
+        "UPDATE tracks SET " +
+            "sortKey = CASE WHEN :titleSortKey IS NOT NULL AND NOT EXISTS (" +
+            "SELECT 1 FROM track_sort_keys k " +
+            "WHERE k.trackFingerprint = tracks.trackFingerprint " +
+            "AND k.titleSortKey IS NOT NULL AND trim(k.titleSortKey) != ''" +
+            ") THEN :titleSortKey ELSE sortKey END, " +
+            "titleSortCategory = CASE WHEN :titleSortKey IS NOT NULL AND NOT EXISTS (" +
+            "SELECT 1 FROM track_sort_keys k " +
+            "WHERE k.trackFingerprint = tracks.trackFingerprint " +
+            "AND k.titleSortKey IS NOT NULL AND trim(k.titleSortKey) != ''" +
+            ") THEN :titleSortCategory ELSE titleSortCategory END, " +
+            "titleOrderKey = CASE WHEN :titleSortKey IS NOT NULL AND NOT EXISTS (" +
+            "SELECT 1 FROM track_sort_keys k " +
+            "WHERE k.trackFingerprint = tracks.trackFingerprint " +
+            "AND k.titleSortKey IS NOT NULL AND trim(k.titleSortKey) != ''" +
+            ") THEN :titleOrderKey ELSE titleOrderKey END, " +
+            "titleSectionKey = CASE WHEN :titleSortKey IS NOT NULL AND NOT EXISTS (" +
+            "SELECT 1 FROM track_sort_keys k " +
+            "WHERE k.trackFingerprint = tracks.trackFingerprint " +
+            "AND k.titleSortKey IS NOT NULL AND trim(k.titleSortKey) != ''" +
+            ") THEN :titleSectionKey ELSE titleSectionKey END, " +
+            "needsSortKey = CASE WHEN :titleSortKey IS NOT NULL AND NOT EXISTS (" +
+            "SELECT 1 FROM track_sort_keys k " +
+            "WHERE k.trackFingerprint = tracks.trackFingerprint " +
+            "AND k.titleSortKey IS NOT NULL AND trim(k.titleSortKey) != ''" +
+            ") THEN 0 ELSE needsSortKey END, " +
+            "artistSortKey = CASE WHEN :artistSortKey IS NOT NULL AND NOT EXISTS (" +
+            "SELECT 1 FROM track_sort_keys k " +
+            "WHERE k.trackFingerprint = tracks.trackFingerprint " +
+            "AND k.artistSortKey IS NOT NULL AND trim(k.artistSortKey) != ''" +
+            ") THEN :artistSortKey ELSE artistSortKey END, " +
+            "artistSortCategory = CASE WHEN :artistSortKey IS NOT NULL AND NOT EXISTS (" +
+            "SELECT 1 FROM track_sort_keys k " +
+            "WHERE k.trackFingerprint = tracks.trackFingerprint " +
+            "AND k.artistSortKey IS NOT NULL AND trim(k.artistSortKey) != ''" +
+            ") THEN :artistSortCategory ELSE artistSortCategory END, " +
+            "artistOrderKey = CASE WHEN :artistSortKey IS NOT NULL AND NOT EXISTS (" +
+            "SELECT 1 FROM track_sort_keys k " +
+            "WHERE k.trackFingerprint = tracks.trackFingerprint " +
+            "AND k.artistSortKey IS NOT NULL AND trim(k.artistSortKey) != ''" +
+            ") THEN :artistOrderKey ELSE artistOrderKey END, " +
+            "artistSectionKey = CASE WHEN :artistSortKey IS NOT NULL AND NOT EXISTS (" +
+            "SELECT 1 FROM track_sort_keys k " +
+            "WHERE k.trackFingerprint = tracks.trackFingerprint " +
+            "AND k.artistSortKey IS NOT NULL AND trim(k.artistSortKey) != ''" +
+            ") THEN :artistSectionKey ELSE artistSectionKey END " +
+            "WHERE semanticKey = :semanticKey AND (" +
+            "(:titleSortKey IS NOT NULL AND NOT EXISTS (" +
+            "SELECT 1 FROM track_sort_keys k " +
+            "WHERE k.trackFingerprint = tracks.trackFingerprint " +
+            "AND k.titleSortKey IS NOT NULL AND trim(k.titleSortKey) != ''" +
+            ")) OR (:artistSortKey IS NOT NULL AND NOT EXISTS (" +
+            "SELECT 1 FROM track_sort_keys k " +
+            "WHERE k.trackFingerprint = tracks.trackFingerprint " +
+            "AND k.artistSortKey IS NOT NULL AND trim(k.artistSortKey) != ''" +
+            ")))"
     )
     abstract suspend fun applySortKeyBySemanticKey(
         semanticKey: String,
@@ -108,6 +168,7 @@ abstract class TrackSortKeyDao {
         val stored = loadByFingerprints(entries)
         val latestSemanticTimestamps = HashMap<String, Long>()
         val toUpsert = ArrayList<TrackSortKeyEntity>(entries.size)
+        val syncPlans = ArrayList<SyncPlan>(entries.size)
         var updatedCount = 0
         var notFoundCount = 0
         for (entry in entries) {
@@ -162,29 +223,80 @@ abstract class TrackSortKeyDao {
             val artistCanonical = artistKey?.let {
                 JapaneseSortText.canonicalArtistSortKey(artistSortKey = it, firstArtist = it)
             }
-            var affected = applySortKeyByFingerprint(
-                fingerprint = fingerprint,
-                titleSortKey = titleKey,
-                titleSortCategory = titleCanonical?.category,
-                titleOrderKey = titleCanonical?.orderKey,
-                titleSectionKey = titleCanonical?.sectionKey,
-                artistSortKey = artistKey,
-                artistSortCategory = artistCanonical?.category,
-                artistOrderKey = artistCanonical?.orderKey,
-                artistSectionKey = artistCanonical?.sectionKey
-            )
-            if (affected == 0 && semanticKey.isNotEmpty()) {
-                affected = applySortKeyBySemanticKey(
+            syncPlans.add(
+                SyncPlan(
+                    fingerprint = fingerprint,
                     semanticKey = semanticKey,
-                    titleSortKey = titleKey,
-                    titleSortCategory = titleCanonical?.category,
-                    titleOrderKey = titleCanonical?.orderKey,
-                    titleSectionKey = titleCanonical?.sectionKey,
-                    artistSortKey = artistKey,
-                    artistSortCategory = artistCanonical?.category,
-                    artistOrderKey = artistCanonical?.orderKey,
-                    artistSectionKey = artistCanonical?.sectionKey
+                    titleKey = titleKey,
+                    artistKey = artistKey,
+                    effectiveUpdatedAtMs = effectiveUpdatedAtMs,
+                    titleCanonical = titleCanonical,
+                    artistCanonical = artistCanonical
                 )
+            )
+        }
+        // Persist exact-fingerprint rows before semantic fallbacks so applySortKeyBySemanticKey's
+        // NOT EXISTS guard sees rows from the same batch.
+        if (toUpsert.isNotEmpty()) upsertAll(toUpsert)
+        for (plan in syncPlans) {
+            var affected = applySortKeyByFingerprint(
+                fingerprint = plan.fingerprint,
+                titleSortKey = plan.titleKey,
+                titleSortCategory = plan.titleCanonical?.category,
+                titleOrderKey = plan.titleCanonical?.orderKey,
+                titleSectionKey = plan.titleCanonical?.sectionKey,
+                artistSortKey = plan.artistKey,
+                artistSortCategory = plan.artistCanonical?.category,
+                artistOrderKey = plan.artistCanonical?.orderKey,
+                artistSectionKey = plan.artistCanonical?.sectionKey
+            )
+            if (affected == 0 && plan.semanticKey.isNotEmpty()) {
+                var handledByUniqueLocal = false
+                if (protectNewer) {
+                    val localFingerprints = findTrackFingerprintsBySemanticKey(plan.semanticKey)
+                    if (localFingerprints.size == 1) {
+                        val localFp = localFingerprints.single()
+                        val localStored = stored[localFp] ?: findByFingerprint(localFp)
+                        if (localStored == null ||
+                            localStored.updatedAtMs <= plan.effectiveUpdatedAtMs
+                        ) {
+                            val mergedLocal = TrackSortKeyEntity(
+                                trackFingerprint = localFp,
+                                semanticKey = plan.semanticKey,
+                                titleSortKey = plan.titleKey ?: localStored?.titleSortKey,
+                                artistSortKey = plan.artistKey ?: localStored?.artistSortKey,
+                                updatedAtMs = plan.effectiveUpdatedAtMs
+                            )
+                            upsert(mergedLocal)
+                            stored[localFp] = mergedLocal
+                            affected = applySortKeyByFingerprint(
+                                fingerprint = localFp,
+                                titleSortKey = plan.titleKey,
+                                titleSortCategory = plan.titleCanonical?.category,
+                                titleOrderKey = plan.titleCanonical?.orderKey,
+                                titleSectionKey = plan.titleCanonical?.sectionKey,
+                                artistSortKey = plan.artistKey,
+                                artistSortCategory = plan.artistCanonical?.category,
+                                artistOrderKey = plan.artistCanonical?.orderKey,
+                                artistSectionKey = plan.artistCanonical?.sectionKey
+                            )
+                            handledByUniqueLocal = true
+                        }
+                    }
+                }
+                if (!handledByUniqueLocal) {
+                    affected = applySortKeyBySemanticKey(
+                        semanticKey = plan.semanticKey,
+                        titleSortKey = plan.titleKey,
+                        titleSortCategory = plan.titleCanonical?.category,
+                        titleOrderKey = plan.titleCanonical?.orderKey,
+                        titleSectionKey = plan.titleCanonical?.sectionKey,
+                        artistSortKey = plan.artistKey,
+                        artistSortCategory = plan.artistCanonical?.category,
+                        artistOrderKey = plan.artistCanonical?.orderKey,
+                        artistSectionKey = plan.artistCanonical?.sectionKey
+                    )
+                }
             }
             if (affected > 0) {
                 updatedCount++
@@ -192,7 +304,6 @@ abstract class TrackSortKeyDao {
                 notFoundCount++
             }
         }
-        if (toUpsert.isNotEmpty()) upsertAll(toUpsert)
         return TrackSortKeySyncResult(updatedCount, notFoundCount)
     }
 

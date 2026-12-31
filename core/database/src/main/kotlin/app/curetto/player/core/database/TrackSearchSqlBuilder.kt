@@ -10,7 +10,7 @@ private const val TRACK_SUMMARY_COLUMNS =
         "hasArtwork, isHiRes, dateAddedMs, isExcluded, isForceIncluded"
 
 private const val TRACK_BRIDGE_COLUMNS =
-    "trackFingerprint, semanticKey, title, artists, albumName, sortKey, fileName, " +
+    "fileId, trackFingerprint, semanticKey, title, artists, albumName, sortKey, fileName, " +
         "artistSortKey, isExcluded"
 
 private const val CANONICAL_SORT_COLUMNS =

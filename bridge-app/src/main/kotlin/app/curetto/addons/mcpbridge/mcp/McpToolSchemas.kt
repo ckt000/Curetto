@@ -16,6 +16,7 @@ internal object McpToolSchemas {
     const val MAX_TOP_LIMIT = 50
     const val MAX_UPSERT_ITEMS = 200
     const val MAX_QUERY_LENGTH = 200
+    const val MAX_CURSOR_LENGTH = 2048
 
     fun discoverResult(): JsonObject = buildJsonObject {
         put(
@@ -64,8 +65,10 @@ internal object McpToolSchemas {
                 needsSortKey=true or currentSortKey is null/empty,
                 usually Kanji titles without a reading. Items include
                 trackFingerprint, currentSortKey, and
-                currentArtistSortKey. Upsert a non-blank titleSortKey to
-                clear missing state; artistSortKey alone does not. Set
+                currentArtistSortKey. Pass nextCursor as cursor when
+                paging while upserting (avoid combining cursor with
+                offset > 0). Upsert a non-blank titleSortKey to clear
+                missing state; artistSortKey alone does not. Set
                 includeAlreadySorted=true to list all tracks.
             """.trimIndent().replace("\n", " ")
         )
@@ -85,10 +88,19 @@ internal object McpToolSchemas {
                     put(
                         "offset",
                         integerProperty(
-                            description = "Pagination offset, default 0",
+                            description = "Pagination offset, default 0 " +
+                                "(do not combine offset > 0 with cursor)",
                             defaultValue = 0,
                             minimum = 0,
                             maximum = null
+                        )
+                    )
+                    put(
+                        "cursor",
+                        stringProperty(
+                            description = "Opaque pagination cursor returned as nextCursor; " +
+                                "recommended when paging while upserting",
+                            maxLength = MAX_CURSOR_LENGTH
                         )
                     )
                     put(
