@@ -15,6 +15,7 @@ import android.provider.MediaStore
 import androidx.core.net.toUri
 import app.curetto.player.core.datastore.LocalDeviceStateStore
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -176,10 +177,18 @@ class MediaStoreScanner @Inject constructor(
                 incompleteSafTreePrefixes = emptySet()
             )
         }
-        val result = HashMap<String, String>()
-        val priorities = HashMap<String, Int>()
-        val mediaStoreFailed = queryMediaStoreLrcFiles(prefixes, result, priorities)
-        val safStatus = querySafLrcFiles(prefixes, result, priorities)
+        val candidates = HashMap<String, MutableList<Pair<String, Int>>>()
+        val mediaStoreFailed = queryMediaStoreLrcFiles(prefixes, candidates)
+        val safStatus = querySafLrcFiles(prefixes, candidates)
+        val result = HashMap<String, String>(candidates.size)
+        val priorities = HashMap<String, Int>(candidates.size)
+        for ((key, list) in candidates) {
+            currentCoroutineContext().ensureActive()
+            if (list.isEmpty()) continue
+            val selected = selectReadableLyricsCandidate(list)
+            result[key] = selected.first
+            priorities[key] = selected.second
+        }
         return ExternalLyricsScanResult(
             files = result,
             mediaStoreComplete = !mediaStoreFailed,
@@ -191,8 +200,7 @@ class MediaStoreScanner @Inject constructor(
 
     private suspend fun queryMediaStoreLrcFiles(
         prefixes: List<String>,
-        result: MutableMap<String, String>,
-        priorities: MutableMap<String, Int>
+        candidates: MutableMap<String, MutableList<Pair<String, Int>>>
     ): Boolean = try {
         val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
         val projection = arrayOf(
@@ -240,7 +248,7 @@ class MediaStoreScanner @Inject constructor(
                 val priority = externalLyricsPriority(isTtml = isTtml, isPending = isPending)
                 val key = lrcKey(path, name)
                 val uri = ContentUris.withAppendedId(collection, id).toString()
-                recordExternalLyrics(result, priorities, key, uri, priority)
+                recordExternalLyrics(candidates, key, uri, priority)
             }
         }
         false
@@ -252,8 +260,7 @@ class MediaStoreScanner @Inject constructor(
 
     private suspend fun querySafLrcFiles(
         prefixes: List<String>,
-        result: MutableMap<String, String>,
-        priorities: MutableMap<String, Int>
+        candidates: MutableMap<String, MutableList<Pair<String, Int>>>
     ): SafLyricsScanStatus {
         val safTrees = try {
             localDeviceStateStore.getSafTreeUris()
@@ -316,8 +323,7 @@ class MediaStoreScanner @Inject constructor(
                 visitedDocs = visitedDocs,
                 budget = budget,
                 treeState = treeState,
-                result = result,
-                priorities = priorities
+                candidates = candidates
             )
             if (treeState.incomplete) {
                 val effectivePrefix = treePrefix ?: safTreePrefix(treeUri.toString())
@@ -341,8 +347,7 @@ class MediaStoreScanner @Inject constructor(
         visitedDocs: MutableSet<String>,
         budget: SafTraversalBudget,
         treeState: SafTreeState,
-        result: MutableMap<String, String>,
-        priorities: MutableMap<String, Int>
+        candidates: MutableMap<String, MutableList<Pair<String, Int>>>
     ) {
         if (depth > MAX_SAF_DEPTH) {
             treeState.incomplete = true
@@ -432,8 +437,7 @@ class MediaStoreScanner @Inject constructor(
                     }
                     val priority = externalLyricsPriority(isTtml = isTtml, isPending = false)
                     recordExternalLyrics(
-                        result = result,
-                        priorities = priorities,
+                        candidates = candidates,
                         key = lrcKey(relativeDir, name),
                         uri = docUri,
                         priority = priority
@@ -461,24 +465,61 @@ class MediaStoreScanner @Inject constructor(
                 visitedDocs = visitedDocs,
                 budget = budget,
                 treeState = treeState,
-                result = result,
-                priorities = priorities
+                candidates = candidates
             )
         }
     }
 
     private fun recordExternalLyrics(
-        result: MutableMap<String, String>,
-        priorities: MutableMap<String, Int>,
+        candidates: MutableMap<String, MutableList<Pair<String, Int>>>,
         key: String,
         uri: String,
         priority: Int
     ) {
-        val existingPriority = priorities[key]
-        if (existingPriority == null || priority > existingPriority) {
-            result[key] = uri
-            priorities[key] = priority
+        val list = candidates.getOrPut(key) { ArrayList(2) }
+        val existingIndex = list.indexOfFirst { it.first == uri }
+        if (existingIndex >= 0) {
+            if (priority > list[existingIndex].second) {
+                list[existingIndex] = uri to priority
+            }
+        } else {
+            list.add(uri to priority)
         }
+    }
+
+    private suspend fun selectReadableLyricsCandidate(
+        candidates: List<Pair<String, Int>>
+    ): Pair<String, Int> {
+        if (candidates.size == 1) return candidates[0]
+        val ordered = candidates.sortedByDescending { it.second }
+        for (candidate in ordered) {
+            currentCoroutineContext().ensureActive()
+            val bytes = readBoundedExternalLyricsBytes(candidate.first)
+            if (bytes != null && LyricsResolver.isReadableExternalLyrics(bytes)) {
+                return candidate
+            }
+        }
+        return ordered.first()
+    }
+
+    private fun readBoundedExternalLyricsBytes(uri: String): ByteArray? = try {
+        context.contentResolver.openInputStream(uri.toUri())?.use { input ->
+            val buffer = ByteArray(8 * 1024)
+            val output = ByteArrayOutputStream()
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > MAX_EXTERNAL_LYRICS_VALIDATION_BYTES) return null
+                output.write(buffer, 0, read)
+            }
+            output.toByteArray()
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
     }
 
     internal suspend fun lookupMediaStoreLyricsPriorities(
@@ -659,6 +700,7 @@ class MediaStoreScanner @Inject constructor(
         private const val MAX_SAF_DEPTH = 8
         private const val MAX_SAF_VISITED_DOCUMENTS = 100_000
         private const val MAX_SAF_LYRICS_FILES = 25_000
+        private const val MAX_EXTERNAL_LYRICS_VALIDATION_BYTES = 2 * 1024 * 1024
     }
 }
 

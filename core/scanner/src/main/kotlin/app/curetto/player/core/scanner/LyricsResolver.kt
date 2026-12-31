@@ -90,6 +90,11 @@ object LyricsResolver {
         }
     }
 
+    internal fun isReadableExternalLyrics(
+        bytes: ByteArray,
+        preferredLocale: Locale = Locale.getDefault()
+    ): Boolean = bytes.isNotEmpty() && parseExternal(bytes, preferredLocale) != null
+
     private fun parseExternal(bytes: ByteArray, preferredLocale: Locale): ParsedLyrics? =
         if (TtmlParser.looksLikeTtml(bytes)) {
             val lines = TtmlParser.parse(bytes, preferredLocale)

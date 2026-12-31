@@ -146,7 +146,9 @@ fun parseTrackSearchQuery(rawQuery: String): ParsedTrackSearchQuery {
                 }
             }
         } else if (shortTokenGroups.size < MAX_SHORT_TOKEN_GROUPS) {
-            shortTokenGroups.add(variants.map(::escapeLikeQuery))
+            shortTokenGroups.add(
+                expandUnicodeCaseVariants(variants).map(::escapeLikeQuery)
+            )
         }
     }
     return ParsedTrackSearchQuery(
@@ -184,6 +186,47 @@ private fun buildTokenVariants(
     }
     variants.add(rawToken)
     return variants.toList()
+}
+
+private fun expandUnicodeCaseVariants(variants: List<String>): List<String> {
+    val expanded = LinkedHashSet<String>()
+    for (variant in variants) {
+        expanded.add(variant)
+        val cpCount = variant.codePointCount(0, variant.length)
+        if (cpCount !in 1..2) continue
+        val choicesPerCodePoint = ArrayList<IntArray>(cpCount)
+        var hasNonAsciiCaseVariant = false
+        var offset = 0
+        while (offset < variant.length) {
+            val cp = variant.codePointAt(offset)
+            offset += Character.charCount(cp)
+            val isFullWidthAsciiLetter = cp in 0xFF21..0xFF3A || cp in 0xFF41..0xFF5A
+            if (cp > 0x7E && !isFullWidthAsciiLetter && Character.isLetter(cp)) {
+                val lower = Character.toLowerCase(cp)
+                val upper = Character.toUpperCase(cp)
+                if (lower != upper) {
+                    hasNonAsciiCaseVariant = true
+                    choicesPerCodePoint.add(intArrayOf(lower, upper))
+                    continue
+                }
+            }
+            choicesPerCodePoint.add(intArrayOf(cp))
+        }
+        if (!hasNonAsciiCaseVariant) continue
+        var built = listOf("")
+        for (choices in choicesPerCodePoint) {
+            built = built.flatMap { prefix ->
+                choices.map { codePoint ->
+                    buildString(prefix.length + 2) {
+                        append(prefix)
+                        appendCodePoint(codePoint)
+                    }
+                }
+            }
+        }
+        expanded.addAll(built)
+    }
+    return expanded.toList()
 }
 
 private fun katakanaToHalfWidth(text: String): String = buildString(text.length) {
