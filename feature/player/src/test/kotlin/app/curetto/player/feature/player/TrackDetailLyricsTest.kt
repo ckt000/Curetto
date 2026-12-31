@@ -8,6 +8,14 @@ import org.junit.Test
 
 class TrackDetailLyricsTest {
     @Test
+    fun keepsTheScrollDeadlineAcrossRotation() {
+        val stopped = 10_000L
+        val deadline = stopped + remainingLyricsScrollDelay(-1L, stopped)
+        assertEquals(100L, remainingLyricsScrollDelay(deadline, stopped + 2_900L))
+        assertEquals(0L, remainingLyricsScrollDelay(deadline, stopped + 3_100L))
+    }
+
+    @Test
     fun stopsHighlightingTheOpeningLineAtItsEnd() {
         val timeline = LyricTimeline(listOf(LrcLine(0L, "Opening", endTimeMs = 500L)))
         assertEquals(true, timeline.isTimed)
