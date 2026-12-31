@@ -39,4 +39,9 @@ object AddonContract {
      * activity must still verify the live permission state and enforce its own class allowlist.
      */
     const val EXTRA_START_SERVICE_CLASS = "startServiceClassName"
+
+    const val META_ADDON_ID = "app.curetto.addon.ID"
+    const val META_ADDON_NAME = "app.curetto.addon.NAME"
+    const val META_ADDON_SUMMARY = "app.curetto.addon.SUMMARY"
+    const val META_PERMISSION_ACTIVITY = "app.curetto.addon.PERMISSION_ACTIVITY"
 }

@@ -40,6 +40,18 @@
             <intent-filter>
                 <action android:name="app.curetto.player.action.ADDON" />
             </intent-filter>
+            <meta-data
+                android:name="app.curetto.addon.ID"
+                android:value="mcp_bridge" />
+            <meta-data
+                android:name="app.curetto.addon.NAME"
+                android:value="@string/addon_name" />
+            <meta-data
+                android:name="app.curetto.addon.SUMMARY"
+                android:value="@string/addon_summary" />
+            <meta-data
+                android:name="app.curetto.addon.PERMISSION_ACTIVITY"
+                android:value="app.curetto.addons.runtime.AddonPermissionActivity" />
         </provider>
 
         <service

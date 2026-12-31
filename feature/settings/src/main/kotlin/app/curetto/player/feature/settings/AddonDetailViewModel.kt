@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import app.curetto.addon.api.AddonEffect
 import app.curetto.addon.api.AddonStatus
 import app.curetto.addon.api.ShowMessage
+import app.curetto.addon.api.StartAddonForegroundService
 import app.curetto.player.core.model.AddonGateway
 import app.curetto.player.core.model.AddonStartFailureReason
 import app.curetto.player.core.model.AddonStartResult
@@ -169,6 +170,7 @@ class AddonDetailViewModel @AssistedInject constructor(
         actionInFlight.value = true
         statusEpoch += 1L
         viewModelScope.launch {
+            var startServiceClassName: String? = null
             try {
                 addonGateway.performAction(
                     currentAddon.packageName,
@@ -177,7 +179,13 @@ class AddonDetailViewModel @AssistedInject constructor(
                     input
                 )
                     .onSuccess { response ->
-                        response.effects.forEach { effect ->
+                        val startServiceEffect = response.effects
+                            .filterIsInstance<StartAddonForegroundService>()
+                            .firstOrNull()
+                        val otherEffects = response.effects.filterNot {
+                            it is StartAddonForegroundService
+                        }
+                        otherEffects.forEach { effect ->
                             _events.send(AddonDetailEvent.Effect(effect))
                         }
                         val message = response.message
@@ -195,13 +203,17 @@ class AddonDetailViewModel @AssistedInject constructor(
                                 )
                             )
                         }
-                        syncStatus()
-                        if (response.success &&
-                            previousRunning &&
-                            _status.value?.isRunning == true &&
-                            isStopOrResetAction(actionId)
-                        ) {
-                            awaitServiceTransitionFromRunning()
+                        if (startServiceEffect != null) {
+                            startServiceClassName = startServiceEffect.serviceClassName
+                        } else {
+                            syncStatus()
+                            if (response.success &&
+                                previousRunning &&
+                                _status.value?.isRunning == true &&
+                                isStopOrResetAction(actionId)
+                            ) {
+                                awaitServiceTransitionFromRunning()
+                            }
                         }
                     }
                     .onFailure { error ->
@@ -213,6 +225,10 @@ class AddonDetailViewModel @AssistedInject constructor(
                         )
                     }
             } finally {
+                val serviceToStart = startServiceClassName
+                if (isActive && serviceToStart != null) {
+                    launchStartService(serviceToStart)
+                }
                 actionInFlight.value = false
             }
         }
@@ -222,6 +238,11 @@ class AddonDetailViewModel @AssistedInject constructor(
         if (actionInFlight.value || startingService.value || startServiceJob?.isActive == true) {
             return
         }
+        launchStartService(serviceClassName)
+    }
+
+    private fun launchStartService(serviceClassName: String) {
+        if (startServiceJob?.isActive == true) return
         val currentAddon = _addon.value
         val expectedService = currentAddon?.descriptor?.serviceClassName?.takeIf { it.isNotBlank() }
         if (currentAddon == null ||
@@ -240,7 +261,7 @@ class AddonDetailViewModel @AssistedInject constructor(
         }
         startingService.value = true
         statusEpoch += 1L
-        startServiceJob = viewModelScope.launch {
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
                 when (
                     val result = addonGateway.startAddonService(
@@ -260,11 +281,16 @@ class AddonDetailViewModel @AssistedInject constructor(
                     }
                 }
             } finally {
-                if (pendingStartJob?.isActive != true) {
+                if (startServiceJob === coroutineContext[Job]) {
+                    startServiceJob = null
+                }
+                if (pendingStartJob?.isActive != true && startServiceJob == null) {
                     startingService.value = false
                 }
             }
         }
+        startServiceJob = job
+        job.start()
     }
 
     private suspend fun awaitServiceRunning() {

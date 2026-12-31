@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.content.pm.ProviderInfo
 import android.os.Bundle
 import androidx.core.net.toUri
 import app.curetto.addon.api.AddonActionResponse
@@ -225,6 +226,17 @@ class AddonGatewayImpl @Inject constructor(
                         packageName = packageName,
                         isForceStopped = true
                     )
+                    if (lastKnownDescriptors[packageName].isNullOrEmpty()) {
+                        val fallback = endpoint.fallbackDescriptor
+                        if (fallback != null) {
+                            discovered += DiscoveredAddon(
+                                packageName = packageName,
+                                descriptor = fallback,
+                                isForceStopped = true,
+                                status = null
+                            )
+                        }
+                    }
                     continue
                 }
                 val descriptors = fetchDescriptors(endpoint.authority, localeTag)
@@ -308,9 +320,9 @@ class AddonGatewayImpl @Inject constructor(
         val intent = Intent(AddonContract.ACTION_ADDON)
         val resolveInfos = context.packageManager.queryIntentContentProviders(
             intent,
-            PackageManager.ResolveInfoFlags.of(0L)
+            PackageManager.ResolveInfoFlags.of(PackageManager.GET_META_DATA.toLong())
         )
-        val authorityByPackage = LinkedHashMap<String, String>()
+        val endpointByPackage = LinkedHashMap<String, ProviderEndpoint>()
         for (resolveInfo in resolveInfos) {
             val providerInfo = resolveInfo.providerInfo ?: continue
             val packageName = providerInfo.packageName ?: continue
@@ -318,11 +330,60 @@ class AddonGatewayImpl @Inject constructor(
             if (packageName.isBlank() || rawAuthority.isBlank()) continue
             val authority = rawAuthority.substringBefore(';').trim()
             if (authority.isEmpty()) continue
-            authorityByPackage.putIfAbsent(packageName, authority)
+            if (packageName !in endpointByPackage) {
+                endpointByPackage[packageName] = ProviderEndpoint(
+                    packageName = packageName,
+                    authority = authority,
+                    fallbackDescriptor = buildFallbackDescriptor(providerInfo, packageName)
+                )
+            }
         }
-        return authorityByPackage.map { (packageName, authority) ->
-            ProviderEndpoint(packageName = packageName, authority = authority)
+        return endpointByPackage.values.toList()
+    }
+
+    private fun buildFallbackDescriptor(
+        providerInfo: ProviderInfo,
+        packageName: String
+    ): AddonDescriptor {
+        val pm = context.packageManager
+        val metaData = providerInfo.metaData
+        val addonId = metaData?.getString(AddonContract.META_ADDON_ID)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: packageName
+        val name = metaData?.getString(AddonContract.META_ADDON_NAME)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: providerInfo.applicationInfo
+                ?.loadLabel(pm)
+                ?.toString()
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            ?: addonId
+        val summary = metaData?.getString(AddonContract.META_ADDON_SUMMARY)
+            ?.trim()
+            .orEmpty()
+        val version = try {
+            pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0L))
+                .versionName
+                .orEmpty()
+        } catch (_: PackageManager.NameNotFoundException) {
+            ""
         }
+        val rawPermissionActivity = metaData?.getString(AddonContract.META_PERMISSION_ACTIVITY)
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        val permissionActivityClassName = rawPermissionActivity?.let { raw ->
+            if (raw.startsWith(".")) "$packageName$raw" else raw
+        }
+        return AddonDescriptor(
+            addonId = addonId,
+            name = name,
+            summary = summary,
+            version = version,
+            serviceClassName = null,
+            permissionActivityClassName = permissionActivityClassName
+        )
     }
 
     private fun readForceStopped(packageName: String): Boolean? {
@@ -497,7 +558,11 @@ class AddonGatewayImpl @Inject constructor(
         }
     }
 
-    private data class ProviderEndpoint(val packageName: String, val authority: String)
+    private data class ProviderEndpoint(
+        val packageName: String,
+        val authority: String,
+        val fallbackDescriptor: AddonDescriptor? = null
+    )
 
     private companion object {
         const val PROVIDER_IPC_TIMEOUT_MS = 12_000L
