@@ -31,8 +31,7 @@ import kotlinx.coroutines.flow.transformLatest
  * a multi-artist credit across every name would let a single group or duet play count for the
  * group and each of its members at once, crowding the ranking with the same songs.
  *
- * Album keys are normalized on read for aggregation (trim, NFKC, lowercase, collapsed whitespace)
- * so casing or whitespace variations unify without mutating historical `albumKeySnapshot` rows.
+ * Folder names can differ by case or character width on the same device.
  */
 object StatsCalculator {
     const val NO_PEAK_HOUR_LABEL: String = "—"
@@ -72,6 +71,14 @@ object StatsCalculator {
     private class LibraryIndex(tracks: List<TrackSummary>) {
         val resolution = TrackResolution(tracks)
         val albumCounts = libraryAlbumTrackCounts(tracks)
+        val folderAlbumKeys = buildSet {
+            for (track in tracks) {
+                if (isFolderAlbum(track)) add(track.albumKey)
+            }
+            for (track in tracks) {
+                if (!isFolderAlbum(track)) remove(track.albumKey)
+            }
+        }
     }
 
     private fun aggregate(
@@ -128,7 +135,8 @@ object StatsCalculator {
                 resolved,
                 artworkUri,
                 uniqueTrackKey,
-                listenedMs
+                listenedMs,
+                library.folderAlbumKeys
             )
         }
 
@@ -209,6 +217,10 @@ object StatsCalculator {
 
     private fun anonymousTrackKey(event: PlayEventRecord, sequence: Int): String =
         if (event.eventUuid.isNotBlank()) "\u0000${event.eventUuid}" else "\u0000#$sequence"
+
+    private fun isFolderAlbum(track: TrackSummary): Boolean =
+        track.albumKey.substringAfter("::", "").isNotEmpty() &&
+            track.albumArtists.none { it.isNotBlank() }
 
     private fun normalizeAlbumKey(rawKey: String): String =
         Normalizer.normalize(rawKey.trim(), Normalizer.Form.NFKC)
@@ -291,12 +303,19 @@ object StatsCalculator {
         resolved: TrackSummary?,
         artworkUri: String?,
         trackKey: String,
-        listenedMs: Long
+        listenedMs: Long,
+        folderAlbumKeys: Set<String>
     ) {
-        val rawAlbumKey = resolved?.albumKey?.takeIf { it.isNotBlank() }
+        val liveAlbumTrack = resolved?.takeIf { it.albumKey.isNotBlank() }
+        val rawAlbumKey = liveAlbumTrack?.albumKey
             ?: event.albumKeySnapshot.takeIf { it.isNotBlank() }
             ?: return
-        val normalizedKey = normalizeAlbumKey(rawAlbumKey)
+        val isFolder = if (liveAlbumTrack != null) {
+            isFolderAlbum(liveAlbumTrack)
+        } else {
+            rawAlbumKey in folderAlbumKeys
+        }
+        val normalizedKey = if (isFolder) rawAlbumKey else normalizeAlbumKey(rawAlbumKey)
         val aggregate = aggregates.getOrPut(normalizedKey) {
             AlbumAggregate(latestEvent = event, displayAlbumKey = rawAlbumKey)
         }
@@ -429,8 +448,9 @@ object StatsCalculator {
         val counts = HashMap<String, Int>()
         for (track in tracks) {
             if (track.isExcluded && !track.isForceIncluded) continue
-            if (track.albumKey.isBlank()) continue
-            val key = normalizeAlbumKey(track.albumKey)
+            val rawKey = track.albumKey
+            if (rawKey.isBlank()) continue
+            val key = if (isFolderAlbum(track)) rawKey else normalizeAlbumKey(rawKey)
             counts[key] = (counts[key] ?: 0) + 1
         }
         return counts
