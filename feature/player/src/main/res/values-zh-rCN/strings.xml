@@ -13,6 +13,8 @@
     <string name="queue_clear">清空</string>
     <string name="queue_locate">跳到正在播放的歌曲，第 %1$d 首，共 %2$d 首</string>
     <string name="queue_clear_action">清空播放队列</string>
+    <string name="queue_clear_title">清空播放队列？</string>
+    <string name="queue_clear_message">播放将停止，睡眠定时将取消。设备上的音乐文件和歌单会保留。</string>
     <string name="action_queue">播放队列</string>
     <string name="action_previous">上一首</string>
     <string name="action_next">下一首</string>

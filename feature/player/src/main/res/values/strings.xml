@@ -13,6 +13,8 @@
     <string name="queue_clear">Clear</string>
     <string name="queue_locate">Jump to current song, %1$d of %2$d</string>
     <string name="queue_clear_action">Clear queue</string>
+    <string name="queue_clear_title">Clear the queue?</string>
+    <string name="queue_clear_message">Playback will stop and any sleep timer will be canceled. Your files and playlists will stay on this device.</string>
     <string name="action_queue">Queue</string>
     <string name="action_previous">Previous</string>
     <string name="action_next">Next</string>

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.curetto.player.feature.player.QueuePreview
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,5 +46,31 @@ class QueuePreviewTest {
         composeRule.onNodeWithTag("queue_locate").assertDoesNotExist()
         composeRule.runOnIdle { index.intValue = 0 }
         composeRule.onNodeWithTag("queue_locate").assertIsDisplayed()
+    }
+
+    @Test
+    fun clearsOnlyAfterConfirmation() {
+        var clears = 0
+        composeRule.setContent { QueuePreview(onClear = { clears++ }) }
+        composeRule.onNodeWithTag("queue_clear").performClick()
+        composeRule.onNodeWithTag("queue_clear_cancel").performClick()
+        composeRule.runOnIdle { assertEquals(0, clears) }
+        composeRule.onNodeWithTag("queue_clear").performClick()
+        composeRule.onNodeWithTag("queue_clear_confirm").performClick()
+        composeRule.runOnIdle { assertEquals(1, clears) }
+    }
+
+    @Test
+    fun dismissesConfirmationWhenTheQueueChanges() {
+        val queueSize = mutableIntStateOf(60)
+        var clears = 0
+        composeRule.setContent {
+            QueuePreview(queueSize = queueSize.intValue, onClear = { clears++ })
+        }
+        composeRule.onNodeWithTag("queue_clear").performClick()
+        composeRule.onNodeWithTag("queue_clear_confirm").assertIsDisplayed()
+        composeRule.runOnIdle { queueSize.intValue = 61 }
+        composeRule.onNodeWithTag("queue_clear_confirm").assertDoesNotExist()
+        composeRule.runOnIdle { assertEquals(0, clears) }
     }
 }

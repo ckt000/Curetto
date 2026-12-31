@@ -97,6 +97,7 @@ internal fun QueueBottomSheet(
     )
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
+    var confirmClear by remember(queue, queueEntryIds) { mutableStateOf(false) }
     val currentRow = currentIndex.takeIf { it in queue.indices }
     val listState = if (queue.isEmpty()) {
         null
@@ -165,18 +166,9 @@ internal fun QueueBottomSheet(
                     }
                 }
                 IconButton(
-                    onClick = {
-                        closing = true
-                        scope.launch {
-                            try {
-                                sheetState.hide()
-                            } finally {
-                                onClear()
-                                onDismiss()
-                            }
-                        }
-                    },
-                    enabled = !closing
+                    onClick = { confirmClear = true },
+                    enabled = !closing,
+                    modifier = Modifier.testTag("queue_clear")
                 ) {
                     Icon(
                         painter = painterResource(DesignR.drawable.ic_delete),
@@ -313,6 +305,41 @@ internal fun QueueBottomSheet(
             }
         }
         Spacer(modifier = Modifier.height(24.dp))
+        if (confirmClear) {
+            AlertDialog(
+                onDismissRequest = { confirmClear = false },
+                title = { Text(stringResource(R.string.queue_clear_title)) },
+                text = {
+                    Text(
+                        text = stringResource(R.string.queue_clear_message),
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            if (!closing) {
+                                closing = true
+                                confirmClear = false
+                                onClear()
+                                onDismiss()
+                            }
+                        },
+                        modifier = Modifier.testTag("queue_clear_confirm")
+                    ) {
+                        Text(stringResource(R.string.queue_clear))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { confirmClear = false },
+                        modifier = Modifier.testTag("queue_clear_cancel")
+                    ) {
+                        Text(stringResource(DesignR.string.action_cancel))
+                    }
+                }
+            )
+        }
     }
 }
 
