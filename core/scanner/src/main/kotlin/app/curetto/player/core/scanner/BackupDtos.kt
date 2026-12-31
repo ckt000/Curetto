@@ -54,6 +54,9 @@ private const val INDEX_USER_PREFERENCES = 6
 /** Hard ceiling on the play events one restore may accept. */
 internal const val MAX_IMPORT_PLAY_EVENTS = 2_000_000
 
+/** Hard ceiling on the raw size of an imported backup file (256 MB). */
+internal const val MAX_IMPORT_BACKUP_BYTES: Long = 256L * 1024L * 1024L
+
 /**
  * The one JSON configuration used for both export and import.
  *

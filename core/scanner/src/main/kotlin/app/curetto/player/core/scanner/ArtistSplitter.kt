@@ -87,8 +87,16 @@ object ArtistSplitter {
         val before = text.getOrNull(index - 1) ?: return false
         val after = text.getOrNull(index + 1) ?: return false
         if (before.isWhitespace() || after.isWhitespace()) return false
+        if (char == '・' && isKatakanaChar(before) && isKatakanaChar(after)) {
+            return true
+        }
         return "$left$char$right" in PROTECTED_GROUP_NAMES
     }
+
+    private fun isKatakanaChar(c: Char): Boolean = c in '\u30A1'..'\u30FA' ||
+        c == '\u30FC' ||
+        c in '\u30FD'..'\u30FE' ||
+        c in '\uFF66'..'\uFF9F'
 
     /**
      * Keeps names that carry a slash inside the name itself (`AC/DC`, `K/DA`): both neighbours

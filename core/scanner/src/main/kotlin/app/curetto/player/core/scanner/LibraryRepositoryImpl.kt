@@ -369,15 +369,21 @@ class LibraryRepositoryImpl @Inject constructor(
     ): List<ArtistSummary> {
         val accumulators = LinkedHashMap<String, ArtistAccumulator>()
         for (track in projections) {
-            for (artist in artistNames(track)) {
-                accumulators.getOrPut(artist) { ArtistAccumulator() }.add(track, artist)
+            val seenInTrack = HashSet<String>()
+            for (rawArtist in artistNames(track)) {
+                val trimmed = rawArtist.trim()
+                if (trimmed.isEmpty()) continue
+                val normalized = trimmed.lowercase(Locale.ROOT)
+                if (!seenInTrack.add(normalized)) continue
+                accumulators.getOrPut(normalized) { ArtistAccumulator(displayName = trimmed) }
+                    .add(track)
             }
         }
-        return accumulators.map { (name, accumulator) ->
+        return accumulators.values.map { accumulator ->
             val sortKey = accumulator.explicitSortKey
-                ?: artistSortKey(name)
+                ?: artistSortKey(accumulator.displayName)
             ArtistSummary(
-                name = name,
+                name = accumulator.displayName,
                 sortKey = sortKey,
                 trackCount = accumulator.trackCount,
                 albumCount = accumulator.albumKeys.size,
@@ -597,11 +603,24 @@ class LibraryRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun removeTrackFromPlaylist(playlistId: Long, position: Int) {
+    override suspend fun removeTrackFromPlaylist(
+        playlistId: Long,
+        position: Int,
+        expectedFingerprint: String?,
+        expectedSemanticKey: String?
+    ) {
         database.withWriteTransaction {
             val playlist = playlistDao.getPlaylist(playlistId)
                 ?: return@withWriteTransaction
             val entries = playlistDao.getEntries(playlistId)
+            val target = entries.firstOrNull { it.position == position }
+                ?: return@withWriteTransaction
+            if (expectedFingerprint != null && target.trackFingerprint != expectedFingerprint) {
+                return@withWriteTransaction
+            }
+            if (expectedSemanticKey != null && target.semanticKey != expectedSemanticKey) {
+                return@withWriteTransaction
+            }
             val remaining = entries.filter { it.position != position }
             if (remaining.size == entries.size) return@withWriteTransaction
             val renumbered = remaining.mapIndexed { index, entry ->
@@ -615,7 +634,13 @@ class LibraryRepositoryImpl @Inject constructor(
         }
     }
 
-    override suspend fun reorderPlaylist(playlistId: Long, fromPos: Int, toPos: Int) {
+    override suspend fun reorderPlaylist(
+        playlistId: Long,
+        fromPos: Int,
+        toPos: Int,
+        expectedFromFingerprint: String?,
+        expectedFromSemanticKey: String?
+    ) {
         database.withWriteTransaction {
             val playlist = playlistDao.getPlaylist(playlistId)
                 ?: return@withWriteTransaction
@@ -623,6 +648,17 @@ class LibraryRepositoryImpl @Inject constructor(
             val fromIndex = entries.indexOfFirst { it.position == fromPos }
             val toIndex = entries.indexOfFirst { it.position == toPos }
             if (fromIndex < 0 || toIndex < 0 || fromIndex == toIndex) {
+                return@withWriteTransaction
+            }
+            val target = entries[fromIndex]
+            if (expectedFromFingerprint != null &&
+                target.trackFingerprint != expectedFromFingerprint
+            ) {
+                return@withWriteTransaction
+            }
+            if (expectedFromSemanticKey != null &&
+                target.semanticKey != expectedFromSemanticKey
+            ) {
                 return@withWriteTransaction
             }
             val moved = entries.removeAt(fromIndex)
@@ -689,19 +725,19 @@ class LibraryRepositoryImpl @Inject constructor(
         return SortKeyGenerator.compareTracks(left, right)
     }
 
-    private class ArtistAccumulator {
+    private class ArtistAccumulator(val displayName: String) {
         var trackCount: Int = 0
         val albumKeys = LinkedHashSet<String>()
         var artworkUri: String? = null
         var fallbackArtworkUri: String? = null
         var explicitSortKey: String? = null
 
-        fun add(track: TrackSummaryProjection, artistName: String) {
+        fun add(track: TrackSummaryProjection) {
             trackCount++
             albumKeys.add(track.albumKey)
             if (explicitSortKey == null &&
                 track.artistSortKey != null &&
-                track.artists.firstOrNull() == artistName
+                track.artists.firstOrNull()?.trim()?.equals(displayName, ignoreCase = true) == true
             ) {
                 explicitSortKey = track.artistSortKey
             }

@@ -66,9 +66,20 @@ interface LibraryRepository {
 
     suspend fun addTracksToPlaylist(playlistId: Long, tracks: List<TrackSummary>)
 
-    suspend fun removeTrackFromPlaylist(playlistId: Long, position: Int)
+    suspend fun removeTrackFromPlaylist(
+        playlistId: Long,
+        position: Int,
+        expectedFingerprint: String? = null,
+        expectedSemanticKey: String? = null
+    )
 
-    suspend fun reorderPlaylist(playlistId: Long, fromPos: Int, toPos: Int)
+    suspend fun reorderPlaylist(
+        playlistId: Long,
+        fromPos: Int,
+        toPos: Int,
+        expectedFromFingerprint: String? = null,
+        expectedFromSemanticKey: String? = null
+    )
 
     fun observeScanProgress(): Flow<ScanProgress>
 

@@ -70,6 +70,9 @@ internal object ByteOps {
     fun readShortLE(bytes: ByteArray, offset: Int): Int = (bytes[offset].toInt() and 0xFF) or
         ((bytes[offset + 1].toInt() and 0xFF) shl 8)
 
+    fun readShortBE(data: ByteArray, offset: Int): Int = ((data[offset].toInt() and 0xFF) shl 8) or
+        (data[offset + 1].toInt() and 0xFF)
+
     fun readIntLE(bytes: ByteArray, offset: Int): Int = (bytes[offset].toInt() and 0xFF) or
         ((bytes[offset + 1].toInt() and 0xFF) shl 8) or
         ((bytes[offset + 2].toInt() and 0xFF) shl 16) or

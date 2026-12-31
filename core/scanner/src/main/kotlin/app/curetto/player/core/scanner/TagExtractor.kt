@@ -1,7 +1,6 @@
 package app.curetto.player.core.scanner
 
 import java.io.InputStream
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 /**
@@ -12,7 +11,6 @@ import java.util.Locale
  */
 object TagExtractor {
     private const val MPEG_SCAN_BYTES = 16 * 1024
-    private const val MAX_MP4_BOXES = 128
     private const val MAX_OGG_PAGES = 32
 
     fun extract(input: InputStream, fileName: String, fileLength: Long = -1L): AudioTags {
@@ -56,7 +54,7 @@ object TagExtractor {
             }
             return tags
         }
-        var format = extensionFormat ?: detectFormatByMagic(header) ?: "UNKNOWN"
+        val format = extensionFormat ?: detectFormatByMagic(header) ?: "UNKNOWN"
         var tags = AudioTags(
             format = format,
             audioStartOffset = 0L,
@@ -74,17 +72,11 @@ object TagExtractor {
                 }
             }
             isMp4Header(header) || format == "M4A" -> {
-                format = "M4A"
-                val range = findMp4AudioRange(stream, fileLength)
-                tags = if (range != null) {
-                    tags.copy(
-                        format = format,
-                        audioStartOffset = range.first,
-                        audioEndOffset = range.second
-                    )
-                } else {
-                    tags.copy(format = format)
-                }
+                tags = Mp4TagReader.read(stream, fileLength) ?: AudioTags(
+                    format = "M4A",
+                    audioStartOffset = 0L,
+                    audioEndOffset = if (fileLength > 0L) fileLength else null
+                )
             }
             isOggHeader(header) || format == "OGG" || format == "OPUS" -> {
                 val range = findOggAudioRange(stream)
@@ -254,39 +246,6 @@ object TagExtractor {
         1 -> intArrayOf(44100, 48000, 32000)
         2 -> intArrayOf(22050, 24000, 16000)
         else -> intArrayOf(11025, 12000, 8000)
-    }
-
-    private fun findMp4AudioRange(input: InputStream, fileLength: Long): Pair<Long, Long>? {
-        var offset = 0L
-        repeat(MAX_MP4_BOXES) {
-            val header = ByteStreams.readUpTo(input, 8)
-            if (header.size < 8) return null
-            val type = String(header, 4, 4, StandardCharsets.ISO_8859_1)
-            var boxSize = ByteOps.readIntBE(header, 0).toLong() and 0xFFFFFFFFL
-            var headerSize = 8L
-            if (boxSize == 1L) {
-                val large = ByteStreams.readUpTo(input, 8)
-                if (large.size < 8) return null
-                boxSize = ByteOps.readLongBE(large, 0)
-                headerSize = 16L
-            } else if (boxSize == 0L) {
-                if (type != "mdat") return null
-                val payloadStart = offset + headerSize
-                return if (fileLength > payloadStart) payloadStart to fileLength else null
-            }
-            if (boxSize < headerSize) return null
-            if (offset > Long.MAX_VALUE - boxSize) return null
-            val payloadStart = offset + headerSize
-            val payloadSize = boxSize - headerSize
-            if (type == "mdat") {
-                if (payloadSize <= 0L) return null
-                return payloadStart to (payloadStart + payloadSize)
-            }
-            val skipped = ByteStreams.skipFully(input, payloadSize)
-            if (skipped < payloadSize) return null
-            offset += boxSize
-        }
-        return null
     }
 
     private fun findOggAudioRange(input: InputStream): Pair<Long, Long>? {

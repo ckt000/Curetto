@@ -1,6 +1,7 @@
 package app.curetto.player.core.scanner
 
 import android.content.Context
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -161,6 +162,27 @@ class BackupRepositoryImpl @Inject constructor(
         withContext(Dispatchers.IO) {
             try {
                 val uri = inputUriString.toUri()
+                val declaredSize = try {
+                    context.contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.SIZE),
+                        null,
+                        null,
+                        null
+                    )?.use { cursor ->
+                        val sizeIndex = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (sizeIndex >= 0 && cursor.moveToFirst() && !cursor.isNull(sizeIndex)) {
+                            cursor.getLong(sizeIndex)
+                        } else {
+                            null
+                        }
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+                if (declaredSize != null && declaredSize > MAX_IMPORT_BACKUP_BYTES) {
+                    throw IOException(BACKUP_TOO_LARGE_MESSAGE)
+                }
                 // Copy the SAF stream to a local temp file before acquiring scanMutex or the
                 // SQLite write lock so slow SAF I/O never stalls scans, writes, or cancellation.
                 val tempFile = File.createTempFile(IMPORT_TEMP_PREFIX, ".json", context.cacheDir)
@@ -380,83 +402,102 @@ class BackupRepositoryImpl @Inject constructor(
         }
         val sortedEntries = playlistDto.entries.sortedBy { it.position }
         val existing = playlistDao.findByUuid(playlistDto.playlistUuid)
-        if (existing == null) {
-            val insertedId = playlistDao.insertPlaylist(
-                PlaylistEntity(
-                    playlistUuid = playlistDto.playlistUuid,
-                    name = playlistDto.name.ifBlank {
-                        ContextCompat.getContextForLanguage(context)
-                            .getString(R.string.default_playlist_name)
-                    },
-                    updatedAtMs = if (playlistDto.updatedAtMs > 0L) {
-                        playlistDto.updatedAtMs
-                    } else {
-                        System.currentTimeMillis()
-                    }
+        if (existing != null) {
+            return mergeIntoExistingPlaylist(existing, playlistDto, sortedEntries, index)
+        }
+        val insertedId = playlistDao.insertPlaylist(
+            PlaylistEntity(
+                playlistUuid = playlistDto.playlistUuid,
+                name = playlistDto.name.ifBlank {
+                    ContextCompat.getContextForLanguage(context)
+                        .getString(R.string.default_playlist_name)
+                },
+                updatedAtMs = if (playlistDto.updatedAtMs > 0L) {
+                    playlistDto.updatedAtMs
+                } else {
+                    System.currentTimeMillis()
+                }
+            )
+        )
+        // The insert is IGNORE on the unique uuid, so a concurrent writer can turn it into a
+        // no-op that returns -1; the entries then belong to the row that already exists.
+        if (insertedId <= 0L) {
+            val raced = playlistDao.findByUuid(playlistDto.playlistUuid)
+            if (raced == null) {
+                Log.w(LOG_TAG, "Unable to create playlist ${playlistDto.playlistUuid}")
+                return PlaylistMergeOutcome(merged = false, relinkedCount = 0)
+            }
+            return mergeIntoExistingPlaylist(raced, playlistDto, sortedEntries, index)
+        }
+        var position = playlistDao.maxPosition(insertedId) + 1
+        var relinked = 0
+        val entities = ArrayList<PlaylistTrackEntity>()
+        for (entry in sortedEntries) {
+            val (relinkedEntry, wasRelinked) = relinkEntry(entry, index)
+            if (wasRelinked) relinked++
+            entities.add(
+                PlaylistTrackEntity(
+                    playlistId = insertedId,
+                    position = position++,
+                    trackFingerprint = relinkedEntry.trackFingerprint,
+                    semanticKey = relinkedEntry.semanticKey,
+                    titleSnapshot = entry.titleSnapshot,
+                    artistSnapshot = entry.artistSnapshot
                 )
             )
-            // The insert is IGNORE on the unique uuid, so a concurrent writer can turn it into a
-            // no-op that returns -1; the entries then belong to the row that already exists.
-            val playlistId = if (insertedId > 0L) {
-                insertedId
-            } else {
-                val raced = playlistDao.findByUuid(playlistDto.playlistUuid)
-                if (raced == null) {
-                    Log.w(LOG_TAG, "Unable to create playlist ${playlistDto.playlistUuid}")
-                    return PlaylistMergeOutcome(merged = false, relinkedCount = 0)
-                }
-                raced.id
-            }
-            var position = playlistDao.maxPosition(playlistId) + 1
-            var relinked = 0
-            val entities = ArrayList<PlaylistTrackEntity>()
-            for (entry in sortedEntries) {
-                val (relinkedEntry, wasRelinked) = relinkEntry(entry, index)
-                if (wasRelinked) relinked++
-                entities.add(
-                    PlaylistTrackEntity(
-                        playlistId = playlistId,
-                        position = position++,
-                        trackFingerprint = relinkedEntry.trackFingerprint,
-                        semanticKey = relinkedEntry.semanticKey,
-                        titleSnapshot = entry.titleSnapshot,
-                        artistSnapshot = entry.artistSnapshot
-                    )
-                )
-            }
-            if (entities.isNotEmpty()) playlistDao.insertEntries(entities)
-            return PlaylistMergeOutcome(merged = true, relinkedCount = relinked)
         }
+        if (entities.isNotEmpty()) playlistDao.insertEntries(entities)
+        return PlaylistMergeOutcome(merged = true, relinkedCount = relinked)
+    }
+
+    private suspend fun mergeIntoExistingPlaylist(
+        existing: PlaylistEntity,
+        playlistDto: BackupPlaylistDto,
+        sortedEntries: List<BackupPlaylistEntryDto>,
+        index: TrackIndex
+    ): PlaylistMergeOutcome {
         val existingEntries = playlistDao.getEntries(existing.id)
-        val existingFingerprints = HashSet<String>()
-        val existingSemanticKeys = HashSet<String>()
+        val remainingExistingCounts = HashMap<String, Int>()
         for (entry in existingEntries) {
-            val resolvedExisting = index.resolve(entry.trackFingerprint, entry.semanticKey)
-            val fp = resolvedExisting?.trackFingerprint?.takeIf { it.isNotBlank() }
-                ?: entry.trackFingerprint
-            val sk = resolvedExisting?.semanticKey?.takeIf { it.isNotBlank() }
-                ?: entry.semanticKey
-            if (fp.isNotBlank()) existingFingerprints.add(fp)
-            if (sk.isNotBlank()) existingSemanticKeys.add(sk)
+            val key = playlistEntryIdentityKey(
+                trackFingerprint = entry.trackFingerprint,
+                semanticKey = entry.semanticKey,
+                titleSnapshot = entry.titleSnapshot,
+                artistSnapshot = entry.artistSnapshot,
+                index = index
+            )
+            remainingExistingCounts[key] = (remainingExistingCounts[key] ?: 0) + 1
         }
         var position = (existingEntries.maxOfOrNull { it.position } ?: -1) + 1
         var relinked = 0
         val toAdd = ArrayList<PlaylistTrackEntity>()
         for (entry in sortedEntries) {
             val (relinkedEntry, wasRelinked) = relinkEntry(entry, index)
-            val duplicate = when {
-                relinkedEntry.trackFingerprint.isNotBlank() ->
-                    relinkedEntry.trackFingerprint in existingFingerprints
-                relinkedEntry.semanticKey.isNotBlank() ->
-                    relinkedEntry.semanticKey in existingSemanticKeys
-                else -> false
+            val key = playlistEntryIdentityKey(
+                trackFingerprint = relinkedEntry.trackFingerprint,
+                semanticKey = relinkedEntry.semanticKey,
+                titleSnapshot = entry.titleSnapshot,
+                artistSnapshot = entry.artistSnapshot,
+                index = index
+            )
+            val fallbackSkKey = relinkedEntry.semanticKey
+                .takeIf { it.isNotBlank() }
+                ?.let { "sk:$it" }
+            val matchedKey = when {
+                (remainingExistingCounts[key] ?: 0) > 0 -> key
+                fallbackSkKey != null &&
+                    fallbackSkKey != key &&
+                    (remainingExistingCounts[fallbackSkKey] ?: 0) > 0 -> fallbackSkKey
+                else -> null
             }
-            if (duplicate) continue
-            if (relinkedEntry.trackFingerprint.isNotBlank()) {
-                existingFingerprints.add(relinkedEntry.trackFingerprint)
-            }
-            if (relinkedEntry.semanticKey.isNotBlank()) {
-                existingSemanticKeys.add(relinkedEntry.semanticKey)
+            if (matchedKey != null) {
+                val remaining = (remainingExistingCounts[matchedKey] ?: 0) - 1
+                if (remaining > 0) {
+                    remainingExistingCounts[matchedKey] = remaining
+                } else {
+                    remainingExistingCounts.remove(matchedKey)
+                }
+                continue
             }
             toAdd.add(
                 PlaylistTrackEntity(
@@ -485,6 +526,23 @@ class BackupRepositoryImpl @Inject constructor(
             )
         }
         return PlaylistMergeOutcome(merged = true, relinkedCount = relinked)
+    }
+
+    private fun playlistEntryIdentityKey(
+        trackFingerprint: String,
+        semanticKey: String,
+        titleSnapshot: String,
+        artistSnapshot: String,
+        index: TrackIndex
+    ): String {
+        val resolved = index.resolve(trackFingerprint, semanticKey)
+        val resolvedFp = resolved?.trackFingerprint?.takeIf { it.isNotBlank() }
+        return when {
+            resolvedFp != null -> "fp:$resolvedFp"
+            trackFingerprint.isNotBlank() -> "fp:$trackFingerprint"
+            semanticKey.isNotBlank() -> "sk:$semanticKey"
+            else -> "raw:$titleSnapshot|$artistSnapshot"
+        }
     }
 
     private fun relinkEntry(
@@ -700,13 +758,24 @@ class BackupRepositoryImpl @Inject constructor(
         return candidate.copy(isPreset = verifiedPreset)
     }
 
-    private suspend fun copyWithCancellation(input: InputStream, output: OutputStream) {
+    internal suspend fun copyWithCancellation(
+        input: InputStream,
+        output: OutputStream,
+        maxBytes: Long = MAX_IMPORT_BACKUP_BYTES
+    ) {
         val buffer = ByteArray(COPY_BUFFER_BYTES)
+        var totalBytes = 0L
         while (true) {
             currentCoroutineContext().ensureActive()
             val read = input.read(buffer)
             if (read < 0) break
-            if (read > 0) output.write(buffer, 0, read)
+            if (read > 0) {
+                if (totalBytes > maxBytes - read.toLong()) {
+                    throw IOException(BACKUP_TOO_LARGE_MESSAGE)
+                }
+                totalBytes += read.toLong()
+                output.write(buffer, 0, read)
+            }
         }
         output.flush()
     }
@@ -737,5 +806,7 @@ class BackupRepositoryImpl @Inject constructor(
         const val EXPORT_TEMP_PREFIX = "curetto-backup-export"
         const val IMPORT_TEMP_PREFIX = "curetto-backup-import"
         const val LOG_TAG = "BackupRepository"
+        const val BACKUP_TOO_LARGE_MESSAGE =
+            "Backup file exceeds the maximum supported size of 256 MB"
     }
 }
