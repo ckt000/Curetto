@@ -13,8 +13,12 @@ import java.text.Normalizer
 import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.transformLatest
 
 /**
  * Pure aggregation of play events into a [RecapReport].
@@ -55,14 +59,32 @@ object StatsCalculator {
         topTracksLimit: Int = TOP_TRACKS_LIMIT,
         topArtistsLimit: Int = TOP_ARTISTS_LIMIT,
         topAlbumsLimit: Int = TOP_ALBUMS_LIMIT
-    ): RecapReport {
-        // Both whole-library indexes are built once per calculation and dropped with it. They used
-        // to live in a process-wide single-entry memo, which pinned the latest List<TrackSummary>
-        // for the lifetime of the process; a caller that emitted only new events kept re-deriving
-        // the same indexes, which a per-calculation build also does, without the retained list.
-        val resolution = TrackResolution(currentTracks)
-        val libraryAlbumTrackCounts = libraryAlbumTrackCounts(currentTracks)
+    ): RecapReport = aggregate(
+        period,
+        events,
+        LibraryIndex(currentTracks),
+        generatedAtMs,
+        topTracksLimit,
+        topArtistsLimit,
+        topAlbumsLimit
+    )
 
+    private class LibraryIndex(tracks: List<TrackSummary>) {
+        val resolution = TrackResolution(tracks)
+        val albumCounts = libraryAlbumTrackCounts(tracks)
+    }
+
+    private fun aggregate(
+        period: StatsPeriod,
+        events: List<PlayEventRecord>,
+        library: LibraryIndex,
+        generatedAtMs: Long,
+        topTracksLimit: Int = TOP_TRACKS_LIMIT,
+        topArtistsLimit: Int = TOP_ARTISTS_LIMIT,
+        topAlbumsLimit: Int = TOP_ALBUMS_LIMIT
+    ): RecapReport {
+        val resolution = library.resolution
+        val libraryAlbumTrackCounts = library.albumCounts
         var totalValidPlays = 0
         var hiResPlayCount = 0
         var totalListenedMs = 0L
@@ -133,27 +155,36 @@ object StatsCalculator {
      * Cold flow that recomputes the report whenever either query emits. [nowMs] supplies the
      * report timestamp and [zoneIdProvider] resolves the active timezone on each recomputation.
      */
+    @OptIn(ExperimentalCoroutinesApi::class)
     internal fun observe(
         events: Flow<List<PlayEventRecord>>,
         currentTracks: Flow<List<TrackSummary>>,
         period: StatsPeriod,
         nowMs: () -> Long = { System.currentTimeMillis() },
         zoneIdProvider: () -> ZoneId
-    ): Flow<RecapReport> = combine(events, currentTracks) { eventList, trackList ->
-        val now = nowMs()
-        val zoneId = zoneIdProvider()
-        val scopedEvents = when (period) {
-            StatsPeriod.Last7Days,
-            StatsPeriod.ThisMonth,
-            StatsPeriod.ThisYear -> {
-                val liveRange = StatsPeriodRangeCalculator.rangeFor(period, now, zoneId)
-                eventList.filter {
-                    it.startedAtMs >= liveRange.startMs && it.startedAtMs < liveRange.endMs
-                }
+    ): Flow<RecapReport> = combine(
+        events,
+        currentTracks.map { LibraryIndex(it) }
+    ) { rows, library -> rows to library }.transformLatest { (rows, library) ->
+        while (true) {
+            val now = nowMs()
+            val zone = zoneIdProvider()
+            val range = StatsPeriodRangeCalculator.rangeFor(period, now, zone)
+            val scoped = when (period) {
+                StatsPeriod.AllTime, is StatsPeriod.Custom -> rows
+                else -> rows.filter { it.startedAtMs in range.startMs until range.endMs }
             }
-            else -> eventList
+            emit(aggregate(period, scoped, library, now))
+            if (period != StatsPeriod.Last7Days) break
+            val expiry = scoped.minOfOrNull { it.startedAtMs }?.let {
+                StatsPeriodRangeCalculator.firstExpiredMs(it)
+            }
+            // A clock correction can put a recorded play in the future.
+            val arrival = rows.asSequence().map { it.startedAtMs }.filter { it > now }.minOrNull()
+            val next = listOfNotNull(expiry, arrival).minOrNull() ?: break
+            val after = nowMs()
+            if (next > after) delay((next - after).takeIf { it > 0L } ?: Long.MAX_VALUE)
         }
-        calculate(period, scopedEvents, trackList, now)
     }
 
     /** Overload keeping fixed-[ZoneId] injection convenient and unambiguous for callers/tests. */
