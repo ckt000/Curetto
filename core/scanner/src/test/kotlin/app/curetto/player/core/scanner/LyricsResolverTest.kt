@@ -59,8 +59,10 @@ class LyricsResolverTest {
     @Test
     fun readsTtmlAfterALongXmlComment() = runTest {
         val uri = "content://media/external/file/7"
-        val bytes = ("<!--" + "comment ".repeat(100) + "-->" +
-            "<tt><body><p begin=\"0s\" dur=\"1s\">Line</p></body></tt>").toByteArray()
+        val bytes = (
+            "<!--" + "comment ".repeat(100) + "-->" +
+                "<tt><body><p begin=\"0s\" dur=\"1s\">Line</p></body></tt>"
+            ).toByteArray()
         val selected = selectReadableLyricsCandidate(listOf(uri to 3)) { bytes }
         assertEquals(uri to 3, selected)
         val lyrics = LyricsResolver.resolve(selected?.first, "Embedded", { bytes })

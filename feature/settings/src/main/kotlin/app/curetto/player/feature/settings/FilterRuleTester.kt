@@ -22,26 +22,24 @@ fun evaluateFilterRules(
     rules: List<FilterRule>,
     text: String,
     onEachRule: () -> Unit = {}
-): List<RuleTestEvaluation> {
-    return rules.map { rule ->
-        onEachRule()
-        when (rule.matchType) {
-            RuleMatchType.CONTAINS_IGNORE_CASE -> RuleTestEvaluation(
+): List<RuleTestEvaluation> = rules.map { rule ->
+    onEachRule()
+    when (rule.matchType) {
+        RuleMatchType.CONTAINS_IGNORE_CASE -> RuleTestEvaluation(
+            rule = rule,
+            matched = text.isNotEmpty() &&
+                rule.pattern.isNotEmpty() &&
+                text.contains(rule.pattern, ignoreCase = true),
+            invalidPattern = false
+        )
+        RuleMatchType.REGEX -> {
+            val regex = FilterPatternPolicy.compileRegex(rule.pattern)
+            RuleTestEvaluation(
                 rule = rule,
-                matched = text.isNotEmpty() &&
-                    rule.pattern.isNotEmpty() &&
-                    text.contains(rule.pattern, ignoreCase = true),
-                invalidPattern = false
+                matched = regex != null &&
+                    FilterPatternPolicy.findWithBudget(regex, text),
+                invalidPattern = rule.pattern.isNotEmpty() && regex == null
             )
-            RuleMatchType.REGEX -> {
-                val regex = FilterPatternPolicy.compileRegex(rule.pattern)
-                RuleTestEvaluation(
-                    rule = rule,
-                    matched = regex != null &&
-                        FilterPatternPolicy.findWithBudget(regex, text),
-                    invalidPattern = rule.pattern.isNotEmpty() && regex == null
-                )
-            }
         }
     }
 }
