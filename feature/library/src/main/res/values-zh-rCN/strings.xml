@@ -75,6 +75,7 @@
     <string name="track_play_next">下一首播放</string>
     <string name="add_to_playlist">添加到歌单</string>
     <string name="dialog_no_playlists">还没有歌单，先新建一个吧。</string>
+    <string name="playlist_search">搜索歌单</string>
     <string name="dialog_create_and_add">创建并添加</string>
     <string name="dialog_create">创建</string>
     <string name="message_added_to_playlist">已添加到「%1$s」</string>
