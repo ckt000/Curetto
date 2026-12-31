@@ -47,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -96,6 +97,12 @@ internal fun QueueBottomSheet(
     )
     val scope = rememberCoroutineScope()
     var closing by remember { mutableStateOf(false) }
+    val currentRow = currentIndex.takeIf { it in queue.indices }
+    val listState = if (queue.isEmpty()) {
+        null
+    } else {
+        rememberLazyListState(initialFirstVisibleItemIndex = currentRow ?: 0)
+    }
     val modeToggleDescription = when (playOrderMode) {
         PlayOrderMode.SEQUENTIAL -> stringResource(R.string.order_desc_sequential)
         PlayOrderMode.SHUFFLE -> stringResource(R.string.order_desc_shuffle)
@@ -140,8 +147,24 @@ internal fun QueueBottomSheet(
                     )
                 }
             }
-            if (queue.isNotEmpty()) {
-                TextButton(
+            if (listState != null) {
+                if (currentRow != null) {
+                    IconButton(
+                        onClick = { scope.launch { listState.scrollToItem(currentRow) } },
+                        enabled = !closing,
+                        modifier = Modifier.testTag("queue_locate")
+                    ) {
+                        Icon(
+                            painter = painterResource(DesignR.drawable.ic_my_location_rounded),
+                            contentDescription = stringResource(
+                                R.string.queue_locate,
+                                currentRow + 1,
+                                queue.size
+                            )
+                        )
+                    }
+                }
+                IconButton(
                     onClick = {
                         closing = true
                         scope.launch {
@@ -157,15 +180,12 @@ internal fun QueueBottomSheet(
                 ) {
                     Icon(
                         painter = painterResource(DesignR.drawable.ic_delete),
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        contentDescription = stringResource(R.string.queue_clear_action)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(text = stringResource(R.string.queue_clear))
                 }
             }
         }
-        if (queue.isEmpty()) {
+        if (listState == null) {
             Text(
                 text = stringResource(R.string.queue_empty),
                 style = MaterialTheme.typography.bodyMedium,
@@ -173,18 +193,12 @@ internal fun QueueBottomSheet(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
             )
         } else {
-            val initialIndex = if (currentIndex in queue.indices) {
-                (currentIndex - 1).coerceAtLeast(0)
-            } else {
-                0
-            }
-            val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
             var lastOrderMode by remember { mutableStateOf(playOrderMode) }
             LaunchedEffect(playOrderMode, currentIndex) {
                 if (playOrderMode != lastOrderMode) {
                     lastOrderMode = playOrderMode
-                    if (queue.isNotEmpty() && currentIndex in queue.indices) {
-                        listState.scrollToItem((currentIndex - 1).coerceAtLeast(0))
+                    if (currentRow != null) {
+                        listState.scrollToItem(currentRow)
                     }
                 }
             }
@@ -208,6 +222,7 @@ internal fun QueueBottomSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = 420.dp)
+                    .testTag("queue_list")
             ) {
                 itemsIndexed(
                     items = queue,
@@ -218,6 +233,7 @@ internal fun QueueBottomSheet(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .testTag("queue_row_$index")
                             .clickable(enabled = !closing) {
                                 closing = true
                                 // Select before hiding so queue mutations mid-animation cannot
@@ -285,7 +301,11 @@ internal fun QueueBottomSheet(
                         ) {
                             Icon(
                                 painter = painterResource(DesignR.drawable.ic_close),
-                                contentDescription = stringResource(R.string.queue_remove)
+                                contentDescription = stringResource(
+                                    R.string.queue_remove,
+                                    track.title,
+                                    index + 1
+                                )
                             )
                         }
                     }

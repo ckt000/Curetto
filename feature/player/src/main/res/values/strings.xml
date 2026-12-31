@@ -9,8 +9,10 @@
     <string name="lyrics_collapse">Collapse lyrics</string>
     <string name="queue_title">Queue (%1$d)</string>
     <string name="queue_empty">The queue is empty</string>
-    <string name="queue_remove">Remove from queue</string>
+    <string name="queue_remove">Remove “%1$s” at position %2$d from queue</string>
     <string name="queue_clear">Clear</string>
+    <string name="queue_locate">Jump to current song, %1$d of %2$d</string>
+    <string name="queue_clear_action">Clear queue</string>
     <string name="action_queue">Queue</string>
     <string name="action_previous">Previous</string>
     <string name="action_next">Next</string>
