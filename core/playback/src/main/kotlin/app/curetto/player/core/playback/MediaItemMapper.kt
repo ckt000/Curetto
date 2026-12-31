@@ -15,8 +15,9 @@ private const val KEY_CONTENT_URI = "app.curetto.player.extra.CONTENT_URI"
 private const val KEY_DURATION_MS = "app.curetto.player.extra.DURATION_MS"
 private const val KEY_IS_HIRES = "app.curetto.player.extra.IS_HIRES"
 private const val KEY_HAS_ARTWORK = "app.curetto.player.extra.HAS_ARTWORK"
+private const val KEY_QUEUE_ENTRY_ID = "queue_entry_id"
 
-internal fun TrackSummary.toMediaItem(): MediaItem {
+internal fun TrackSummary.toMediaItem(entryId: Long = 0L): MediaItem {
     val extras = Bundle().apply {
         putString(KEY_TRACK_FINGERPRINT, trackFingerprint)
         putString(KEY_SEMANTIC_KEY, semanticKey)
@@ -27,6 +28,9 @@ internal fun TrackSummary.toMediaItem(): MediaItem {
         putLong(KEY_DURATION_MS, durationMs)
         putBoolean(KEY_IS_HIRES, isHiRes)
         putBoolean(KEY_HAS_ARTWORK, hasArtwork)
+        if (entryId > 0L) {
+            putLong(KEY_QUEUE_ENTRY_ID, entryId)
+        }
     }
     val artistText = artists
         .filter { it.isNotBlank() }
@@ -50,6 +54,9 @@ internal fun TrackSummary.toMediaItem(): MediaItem {
         .setMediaMetadata(metadata)
         .build()
 }
+
+internal fun MediaItem.queueEntryId(): Long =
+    mediaMetadata.extras?.getLong(KEY_QUEUE_ENTRY_ID, 0L) ?: 0L
 
 /**
  * Restores the minimal snapshot the playback tracker needs. Callers must only pass non-null

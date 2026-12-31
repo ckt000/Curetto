@@ -75,7 +75,8 @@ class LocalDeviceStateStoreImpl @Inject constructor(
             repeatMode = saved.repeatMode,
             currentIndex = saved.currentIndex,
             originalFileIds = saved.originalFileIds,
-            positionMs = saved.positionMs.coerceAtLeast(0L)
+            positionMs = saved.positionMs.coerceAtLeast(0L),
+            manualQueueCounts = saved.manualQueueCounts
         )
     }
 
@@ -91,7 +92,8 @@ class LocalDeviceStateStoreImpl @Inject constructor(
                     repeatMode = queue.repeatMode,
                     currentIndex = if (queue.currentIndex >= 0) queue.currentIndex else -1,
                     originalFileIds = queue.originalFileIds,
-                    positionMs = queue.positionMs.coerceAtLeast(0L)
+                    positionMs = queue.positionMs.coerceAtLeast(0L),
+                    manualQueueCounts = queue.manualQueueCounts
                 )
             }
             current.copy(savedQueue = saved)
@@ -103,7 +105,8 @@ class LocalDeviceStateStoreImpl @Inject constructor(
         currentIndex: Int,
         playOrderMode: PlayOrderMode,
         repeatMode: RepeatMode,
-        positionMs: Long
+        positionMs: Long,
+        manualQueueCounts: Map<Long, Int>?
     ) {
         dataStore.updateData { current ->
             val existing = current.savedQueue ?: return@updateData current
@@ -114,7 +117,8 @@ class LocalDeviceStateStoreImpl @Inject constructor(
                     currentIndex = if (currentIndex >= 0) currentIndex else -1,
                     playOrderMode = playOrderMode.name,
                     repeatMode = repeatMode.name,
-                    positionMs = positionMs.coerceAtLeast(0L)
+                    positionMs = positionMs.coerceAtLeast(0L),
+                    manualQueueCounts = manualQueueCounts ?: existing.manualQueueCounts
                 )
             )
         }

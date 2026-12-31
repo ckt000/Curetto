@@ -122,8 +122,11 @@ internal class MediaControllerConnector(
         }
         val restoreIndex = restoredState.currentIndex
         val restoreRepeatMode = restoredState.repeatMode
+        val restoredEntryIds = restoredState.queueEntryIds
         val mediaItems = withContext(Dispatchers.Default) {
-            restoredQueue.map { track -> track.toMediaItem() }
+            restoredQueue.mapIndexed { index, track ->
+                track.toMediaItem(entryId = restoredEntryIds.getOrNull(index) ?: 0L)
+            }
         }
         if (!controller.isConnected) return
         if (!pendingRestoredQueue || controller.mediaItemCount > 0) {

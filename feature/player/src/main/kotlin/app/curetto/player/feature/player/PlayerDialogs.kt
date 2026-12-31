@@ -84,10 +84,11 @@ internal fun QueueBottomSheet(
     currentIndex: Int,
     playOrderMode: PlayOrderMode,
     onDismiss: () -> Unit,
-    onSelect: (Int) -> Unit,
-    onRemove: (Int) -> Unit,
+    onSelect: (Int, Long?, Long?) -> Unit,
+    onRemove: (Int, Long?, Long?) -> Unit,
     onCyclePlayOrderMode: () -> Unit,
-    onClear: () -> Unit
+    onClear: () -> Unit,
+    queueEntryIds: List<Long> = emptyList()
 ) {
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -188,12 +189,18 @@ internal fun QueueBottomSheet(
                 }
             }
             // Keys must not embed the index: removing a row would then re-key every row below it.
-            val itemKeys = remember(queue) {
+            val itemKeys = remember(queue, queueEntryIds) {
                 val seen = HashMap<Long, Int>()
-                queue.map { track ->
-                    val occurrence = seen.getOrDefault(track.fileId, 0)
-                    seen[track.fileId] = occurrence + 1
-                    "${track.fileId}_$occurrence"
+                val seenEntryIds = HashSet<Long>()
+                queue.mapIndexed { index, track ->
+                    val entryId = queueEntryIds.getOrNull(index) ?: 0L
+                    if (entryId > 0L && seenEntryIds.add(entryId)) {
+                        "entry_$entryId"
+                    } else {
+                        val occurrence = seen.getOrDefault(track.fileId, 0)
+                        seen[track.fileId] = occurrence + 1
+                        "${track.fileId}_$occurrence"
+                    }
                 }
             }
             LazyColumn(
@@ -207,6 +214,7 @@ internal fun QueueBottomSheet(
                     key = { index, _ -> itemKeys[index] }
                 ) { index, track ->
                     val isCurrent = index == currentIndex
+                    val entryId = queueEntryIds.getOrNull(index)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -214,7 +222,7 @@ internal fun QueueBottomSheet(
                                 closing = true
                                 // Select before hiding so queue mutations mid-animation cannot
                                 // redirect this tap to a stale index.
-                                onSelect(index)
+                                onSelect(index, track.fileId, entryId)
                                 scope.launch {
                                     try {
                                         sheetState.hide()
@@ -272,7 +280,7 @@ internal fun QueueBottomSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         IconButton(
-                            onClick = { onRemove(index) },
+                            onClick = { onRemove(index, track.fileId, entryId) },
                             enabled = !closing
                         ) {
                             Icon(

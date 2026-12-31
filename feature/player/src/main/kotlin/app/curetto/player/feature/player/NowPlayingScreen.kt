@@ -84,8 +84,10 @@ fun NowPlayingScreen(
     val onSkipPrevious: () -> Unit = remember(viewModel) { viewModel::skipPrevious }
     val onCyclePlayOrderMode: () -> Unit = remember(viewModel) { viewModel::cyclePlayOrderMode }
     val onCycleRepeatMode: () -> Unit = remember(viewModel) { viewModel::cycleRepeatMode }
-    val onSkipToQueueIndex: (Int) -> Unit = remember(viewModel) { viewModel::skipToQueueIndex }
-    val onRemoveFromQueue: (Int) -> Unit = remember(viewModel) { viewModel::removeFromQueue }
+    val onSkipToQueueIndex: (Int, Long?, Long?) -> Unit =
+        remember(viewModel) { viewModel::skipToQueueIndex }
+    val onRemoveFromQueue: (Int, Long?, Long?) -> Unit =
+        remember(viewModel) { viewModel::removeFromQueue }
     val onClearQueue: () -> Unit = remember(viewModel) { viewModel::clearQueue }
     val onSetSleepMinutes: (Int) -> Unit = remember(viewModel) { viewModel::setSleepTimerMinutes }
     val onSleepAfterCurrentTrack: () -> Unit =
@@ -142,8 +144,8 @@ private fun NowPlayingContent(
     onSkipPrevious: () -> Unit,
     onCyclePlayOrderMode: () -> Unit,
     onCycleRepeatMode: () -> Unit,
-    onSkipToQueueIndex: (Int) -> Unit,
-    onRemoveFromQueue: (Int) -> Unit,
+    onSkipToQueueIndex: (Int, Long?, Long?) -> Unit,
+    onRemoveFromQueue: (Int, Long?, Long?) -> Unit,
     onClearQueue: () -> Unit,
     onSetSleepMinutes: (Int) -> Unit,
     onSleepAfterCurrentTrack: () -> Unit,
@@ -499,6 +501,7 @@ private fun NowPlayingContent(
     if (showQueue) {
         QueueBottomSheet(
             queue = state.queue,
+            queueEntryIds = state.queueEntryIds,
             currentIndex = state.currentIndex,
             playOrderMode = state.playOrderMode,
             onDismiss = onDismissQueue,

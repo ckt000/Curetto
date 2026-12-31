@@ -21,6 +21,18 @@ internal class ManualQueueTracker {
 
     fun snapshot(): Map<Long, Int> = counts
 
+    fun snapshotCopy(): Map<Long, Int> = HashMap(counts)
+
+    fun restore(saved: Map<Long, Int>) {
+        counts.clear()
+        saved.forEach { (fileId, count) ->
+            if (count > 0) {
+                counts[fileId] = count
+            }
+        }
+        lastPruneIndex = Int.MIN_VALUE
+    }
+
     fun increment(fileId: Long) {
         counts[fileId] = (counts[fileId] ?: 0) + 1
     }
@@ -209,7 +221,9 @@ internal class PlaybackQueueOrderer(
         currentIdx: Int,
         originalSnapshot: List<TrackSummary>,
         manuallyQueuedCounts: Map<Long, Int>,
-        mode: PlayOrderMode
+        mode: PlayOrderMode,
+        currentOriginalIndex: Int? = null,
+        entryIdProvider: (TrackSummary) -> Long = { 0L }
     ): LiveReorderPlan? = withContext(Dispatchers.Default) {
         when (
             val plan = prepareLiveReorderTracks(
@@ -217,7 +231,8 @@ internal class PlaybackQueueOrderer(
                 currentIdx = currentIdx,
                 originalSnapshot = originalSnapshot,
                 manuallyQueuedCounts = manuallyQueuedCounts,
-                mode = mode
+                mode = mode,
+                currentOriginalIndex = currentOriginalIndex
             )
         ) {
             null -> null
@@ -225,15 +240,21 @@ internal class PlaybackQueueOrderer(
                 currentFileId = plan.currentFileId,
                 keepNextFileId = plan.keepNextFileId,
                 expectedIds = plan.expectedIds,
-                beforeItems = plan.beforeTracks.map { track -> track.toMediaItem() },
-                afterItems = plan.afterTracks.map { track -> track.toMediaItem() }
+                beforeItems = plan.beforeTracks.map { track ->
+                    track.toMediaItem(entryId = entryIdProvider(track))
+                },
+                afterItems = plan.afterTracks.map { track ->
+                    track.toMediaItem(entryId = entryIdProvider(track))
+                }
             )
             is LiveReorderTracksPlan.Reordered -> LiveReorderPlan.Reordered(
                 currentFileId = plan.currentFileId,
                 keepNextFileId = plan.keepNextFileId,
                 expectedIds = plan.expectedIds,
                 upcomingTracks = plan.upcomingTracks,
-                upcomingItems = plan.upcomingTracks.map { track -> track.toMediaItem() }
+                upcomingItems = plan.upcomingTracks.map { track ->
+                    track.toMediaItem(entryId = entryIdProvider(track))
+                }
             )
         }
     }
@@ -243,7 +264,8 @@ internal class PlaybackQueueOrderer(
         currentIdx: Int,
         originalSnapshot: List<TrackSummary>,
         manuallyQueuedCounts: Map<Long, Int>,
-        mode: PlayOrderMode
+        mode: PlayOrderMode,
+        currentOriginalIndex: Int? = null
     ): LiveReorderTracksPlan? {
         val currentTrack = visibleQueue.getOrNull(currentIdx) ?: return null
         val currentFileId = currentTrack.fileId
@@ -294,7 +316,13 @@ internal class PlaybackQueueOrderer(
             ?: visibleQueue
 
         if (mode == PlayOrderMode.SEQUENTIAL) {
-            val originalIndex = baseSnapshot.indexOfFirst { it.fileId == currentFileId }
+            val originalIndex = currentOriginalIndex
+                ?.takeIf { idx ->
+                    baseSnapshot === originalSnapshot &&
+                        idx in baseSnapshot.indices &&
+                        baseSnapshot[idx].fileId == currentFileId
+                }
+                ?: baseSnapshot.indexOfFirst { it.fileId == currentFileId }
             if (originalIndex < 0) return null
             // Consume manual-next duplicates from upcoming tracks first, then earlier ones.
             val after = removeOneOccurrencePerCount(

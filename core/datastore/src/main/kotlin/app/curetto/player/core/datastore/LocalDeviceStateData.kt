@@ -17,7 +17,8 @@ data class SavedPlaybackQueueData(
     val repeatMode: String = "",
     val currentIndex: Int = -1,
     val originalFileIds: List<Long> = emptyList(),
-    val positionMs: Long = 0L
+    val positionMs: Long = 0L,
+    val manualQueueCounts: Map<Long, Int> = emptyMap()
 )
 
 /**

@@ -70,6 +70,7 @@ data class AudioOutputInfo(
 data class PlaybackState(
     val currentTrack: TrackSummary? = null,
     val queue: List<TrackSummary> = emptyList(),
+    val queueEntryIds: List<Long> = emptyList(),
     val currentIndex: Int = -1,
     val isPlaying: Boolean = false,
     val positionMs: Long = 0L,
