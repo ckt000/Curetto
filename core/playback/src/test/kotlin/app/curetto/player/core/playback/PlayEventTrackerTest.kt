@@ -4,6 +4,9 @@ import app.curetto.player.core.model.PlayEndReason
 import app.curetto.player.core.model.PlayEventRecord
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -71,6 +74,54 @@ class PlayEventTrackerTest {
         assertEquals(records.first().eventUuid, records.last().eventUuid)
         assertEquals(30_500L, records.last().listenedMs)
         assertEquals(8000L, tracker.nextCheckpointDelayMs(30_000L))
+    }
+
+    @Test
+    fun `a slow checkpoint finishes before the final write`() = runTest {
+        val tracker = newTracker()
+        tracker.onTrackChanged(snapshot())
+        tracker.onPlayingChanged(true)
+        advance(30_000L)
+        tracker.checkpointIfQualified()
+        advance(5_000L)
+        tracker.onPlayingChanged(false)
+        tracker.onPlaybackStopped(PlayEndReason.COMPLETED)
+
+        val pending = Channel<PlayEventRecord>(Channel.UNLIMITED)
+        records.forEach { pending.trySend(it) }
+        pending.close()
+        val rows = mutableMapOf<String, PlayEventRecord>()
+        drainPlayEvents(pending, onFailure = { throw it }) { record ->
+            if (record.listenedMs == 30_000L) delay(500L)
+            rows[record.eventUuid] = record
+        }
+
+        assertEquals(3, records.size)
+        assertEquals(35_000L, rows.values.single().listenedMs)
+        assertEquals(PlayEndReason.COMPLETED, rows.values.single().endReason)
+    }
+
+    @Test
+    fun `a failed checkpoint does not discard the final write`() = runTest {
+        val tracker = newTracker()
+        tracker.onTrackChanged(snapshot())
+        tracker.onPlayingChanged(true)
+        advance(30_000L)
+        tracker.checkpointIfQualified()
+        advance(5_000L)
+        tracker.onPlaybackStopped(PlayEndReason.COMPLETED)
+
+        val pending = Channel<PlayEventRecord>(Channel.UNLIMITED)
+        records.forEach { pending.trySend(it) }
+        pending.close()
+        var failures = 0
+        val saved = mutableListOf<PlayEventRecord>()
+        drainPlayEvents(pending, onFailure = { failures++ }) { record ->
+            if (record.listenedMs == 30_000L) error("Write failed")
+            saved.add(record)
+        }
+        assertEquals(1, failures)
+        assertEquals(PlayEndReason.COMPLETED, saved.single().endReason)
     }
 
     @Test
