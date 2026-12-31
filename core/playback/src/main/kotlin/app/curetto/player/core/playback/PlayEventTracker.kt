@@ -105,6 +105,18 @@ class PlayEventTracker(
         }
     }
 
+    fun nextCheckpointDelayMs(intervalMs: Long): Long? {
+        val session = activeSession ?: return null
+        if (!playing) return null
+        flushListening()
+        val target = if (session.eventUuid == null) {
+            PlayValidity.thresholdMs(session.snapshot.durationMs)
+        } else {
+            session.lastCheckpointedListenedMs + intervalMs
+        }
+        return (target - session.listenedMs).coerceAtLeast(1L)
+    }
+
     /**
      * Emits an intermediate checkpoint once the active session qualifies as a valid play so an
      * abrupt process kill cannot lose it. Later checkpoints and finalization reuse the same

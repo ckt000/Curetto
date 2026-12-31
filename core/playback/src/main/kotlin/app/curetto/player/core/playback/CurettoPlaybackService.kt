@@ -141,6 +141,7 @@ class CurettoPlaybackService : MediaSessionService() {
                 isManualSelection = manualSelection,
                 previousEndReason = endReasonForTransition(reason)
             )
+            if (exoPlayer.isPlaying) startPlayEventCheckpoints()
             persistServiceQueueState()
         }
 
@@ -161,12 +162,12 @@ class CurettoPlaybackService : MediaSessionService() {
                 if (durationMs > 0L) {
                     playEventTracker.onDurationResolved(durationMs)
                 }
+            }
+            playEventTracker.onPlayingChanged(isPlaying)
+            if (isPlaying) {
                 startPlayEventCheckpoints()
             } else {
                 stopPlayEventCheckpoints()
-            }
-            playEventTracker.onPlayingChanged(isPlaying)
-            if (!isPlaying) {
                 persistServiceQueueState()
             }
         }
@@ -177,6 +178,7 @@ class CurettoPlaybackService : MediaSessionService() {
                 val durationMs = exoPlayer.duration
                 if (durationMs > 0L) {
                     playEventTracker.onDurationResolved(durationMs)
+                    if (exoPlayer.isPlaying) startPlayEventCheckpoints()
                 }
             } else if (playbackState == Player.STATE_ENDED) {
                 playEventTracker.onPlaybackStopped(PlayEndReason.COMPLETED)
@@ -576,10 +578,13 @@ class CurettoPlaybackService : MediaSessionService() {
     }
 
     private fun startPlayEventCheckpoints() {
-        if (playEventCheckpointJob?.isActive == true) return
+        stopPlayEventCheckpoints()
         playEventCheckpointJob = serviceScope.launch {
             while (true) {
-                delay(PLAY_EVENT_CHECKPOINT_INTERVAL_MS)
+                val waitMs = playEventTracker.nextCheckpointDelayMs(
+                    PLAY_EVENT_CHECKPOINT_INTERVAL_MS
+                ) ?: break
+                delay(waitMs)
                 playEventTracker.checkpointIfQualified()
             }
         }

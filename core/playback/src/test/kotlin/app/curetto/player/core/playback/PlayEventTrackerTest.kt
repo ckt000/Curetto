@@ -53,6 +53,27 @@ class PlayEventTrackerTest {
     )
 
     @Test
+    fun `resuming at 29 seconds leaves one second to the first checkpoint`() {
+        val tracker = newTracker()
+        tracker.onTrackChanged(snapshot())
+        tracker.onPlayingChanged(true)
+        advance(29_000L)
+        tracker.onPlayingChanged(false)
+        advance(90_000L)
+        tracker.onPlayingChanged(true)
+        assertEquals(1000L, tracker.nextCheckpointDelayMs(30_000L))
+        advance(1000L)
+        tracker.checkpointIfQualified()
+        assertEquals(30_000L, records.single().listenedMs)
+        assertEquals(30_000L, tracker.nextCheckpointDelayMs(30_000L))
+        advance(500L)
+        tracker.onTrackChanged(snapshot(durationMs = 10_000L))
+        assertEquals(records.first().eventUuid, records.last().eventUuid)
+        assertEquals(30_500L, records.last().listenedMs)
+        assertEquals(8000L, tracker.nextCheckpointDelayMs(30_000L))
+    }
+
+    @Test
     fun `paused time is excluded and one event is recorded`() {
         val tracker = newTracker()
         val trackA = snapshot()
